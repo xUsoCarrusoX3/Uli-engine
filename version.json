@@ -2,7 +2,7 @@
   "version": "v3.3.1-2",
   "displayVersion": "v3.3.1-2",
   "tag": "v3.3.1-2",
-  "commit": "30bc0b06cde5",
+  "commit": "82846e46f839",
   "sourceHash": "6bba0000d71c447cc2784b8a39fe18f91ff358e5f72767a231ccbd534df1c74a",
   "releaseUrl": "https://github.com/xUsoCarrusoX3/Uli-engine/releases/tag/v3.3.1-2",
   "release_url": "https://github.com/xUsoCarrusoX3/Uli-engine/releases/tag/v3.3.1-2",
@@ -10,17 +10,17 @@
     "windows_lite": {
       "name": "UlisegasEngine-windows-v3.3.1-2-LITE.tar.xz",
       "url": "https://github.com/xUsoCarrusoX3/Uli-engine/releases/download/v3.3.1-2/UlisegasEngine-windows-v3.3.1-2-LITE.tar.xz",
-      "size": 68638944
+      "size": 68650500
     },
     "windows_full": {
       "name": "UlisegasEngine-windows-v3.3.1-2-FULL.tar.xz",
       "url": "https://github.com/xUsoCarrusoX3/Uli-engine/releases/download/v3.3.1-2/UlisegasEngine-windows-v3.3.1-2-FULL.tar.xz",
-      "size": 205193892
+      "size": 205210588
     },
     "windows_patch": {
       "name": "UlisegasEngine-windows-v3.3.1-2-patch.zip",
       "url": "https://github.com/xUsoCarrusoX3/Uli-engine/releases/download/v3.3.1-2/UlisegasEngine-windows-v3.3.1-2-patch.zip",
-      "size": 23703575
+      "size": 23705850
     },
     "android_lite": {
       "name": "UlisegasEngine-android-v3.3.1-2-LITE.apk",
