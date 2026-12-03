@@ -1,36 +1,36 @@
 {
-  "version": "v3.3.1-4",
-  "displayVersion": "v3.3.1-4",
-  "tag": "v3.3.1-4",
-  "commit": "b754302804ef",
-  "sourceHash": "98ceecaac01b96b7974d491f1cbbf7702e0535f059f94fa8dc58ba41da16ab85",
-  "releaseUrl": "https://github.com/xUsoCarrusoX3/Uli-engine/releases/tag/v3.3.1-4",
-  "release_url": "https://github.com/xUsoCarrusoX3/Uli-engine/releases/tag/v3.3.1-4",
+  "version": "v3.3.1-6",
+  "displayVersion": "v3.3.1-6",
+  "tag": "v3.3.1-6",
+  "commit": "c60328160972",
+  "sourceHash": "291096f772f9a6ec63f68209c38ccd80c4d6cd5070cce4376b9eea49d7601b3f",
+  "releaseUrl": "https://github.com/xUsoCarrusoX3/Uli-engine/releases/tag/v3.3.1-6",
+  "release_url": "https://github.com/xUsoCarrusoX3/Uli-engine/releases/tag/v3.3.1-6",
   "assets": {
     "windows_lite": {
-      "name": "UlisegasEngine-windows-v3.3.1-4-LITE.tar.xz",
-      "url": "https://github.com/xUsoCarrusoX3/Uli-engine/releases/download/v3.3.1-4/UlisegasEngine-windows-v3.3.1-4-LITE.tar.xz",
-      "size": 68648968
+      "name": "UlisegasEngine-windows-v3.3.1-6-LITE.tar.xz",
+      "url": "https://github.com/xUsoCarrusoX3/Uli-engine/releases/download/v3.3.1-6/UlisegasEngine-windows-v3.3.1-6-LITE.tar.xz",
+      "size": 68668212
     },
     "windows_full": {
-      "name": "UlisegasEngine-windows-v3.3.1-4-FULL.tar.xz",
-      "url": "https://github.com/xUsoCarrusoX3/Uli-engine/releases/download/v3.3.1-4/UlisegasEngine-windows-v3.3.1-4-FULL.tar.xz",
-      "size": 205208796
+      "name": "UlisegasEngine-windows-v3.3.1-6-FULL.tar.xz",
+      "url": "https://github.com/xUsoCarrusoX3/Uli-engine/releases/download/v3.3.1-6/UlisegasEngine-windows-v3.3.1-6-FULL.tar.xz",
+      "size": 205226952
     },
     "windows_patch": {
-      "name": "UlisegasEngine-windows-v3.3.1-4-patch.zip",
-      "url": "https://github.com/xUsoCarrusoX3/Uli-engine/releases/download/v3.3.1-4/UlisegasEngine-windows-v3.3.1-4-patch.zip",
-      "size": 23722722
+      "name": "UlisegasEngine-windows-v3.3.1-6-patch.zip",
+      "url": "https://github.com/xUsoCarrusoX3/Uli-engine/releases/download/v3.3.1-6/UlisegasEngine-windows-v3.3.1-6-patch.zip",
+      "size": 23732392
     },
     "android_lite": {
-      "name": "UlisegasEngine-android-v3.3.1-4-LITE.apk",
-      "url": "https://github.com/xUsoCarrusoX3/Uli-engine/releases/download/v3.3.1-4/UlisegasEngine-android-v3.3.1-4-LITE.apk",
-      "size": 95255137
+      "name": "UlisegasEngine-android-v3.3.1-6-LITE.apk",
+      "url": "https://github.com/xUsoCarrusoX3/Uli-engine/releases/download/v3.3.1-6/UlisegasEngine-android-v3.3.1-6-LITE.apk",
+      "size": 95279713
     },
     "android_full": {
-      "name": "UlisegasEngine-android-v3.3.1-4-FULL.apk",
-      "url": "https://github.com/xUsoCarrusoX3/Uli-engine/releases/download/v3.3.1-4/UlisegasEngine-android-v3.3.1-4-FULL.apk",
-      "size": 239273587
+      "name": "UlisegasEngine-android-v3.3.1-6-FULL.apk",
+      "url": "https://github.com/xUsoCarrusoX3/Uli-engine/releases/download/v3.3.1-6/UlisegasEngine-android-v3.3.1-6-FULL.apk",
+      "size": 239302259
     }
   }
 }
