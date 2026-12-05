@@ -4,7 +4,7 @@
   "updateName": "",
   "releaseName": "",
   "tag": "v3.7.1",
-  "commit": "347f7f0dd98e",
+  "commit": "421693728558",
   "sourceHash": "a302f8df4e74adf3ca1f892fd3072a1acafe8593a32155b180f66675c33db9ac",
   "releaseUrl": "https://github.com/xUsoCarrusoX3/Uli-engine/releases/tag/v3.7.1",
   "release_url": "https://github.com/xUsoCarrusoX3/Uli-engine/releases/tag/v3.7.1",
@@ -12,22 +12,22 @@
     "windows_lite": {
       "name": "UlisegasEngine-windows-v3.7.1-LITE.tar.xz",
       "url": "https://github.com/xUsoCarrusoX3/Uli-engine/releases/download/v3.7.1/UlisegasEngine-windows-v3.7.1-LITE.tar.xz",
-      "size": 70415972
+      "size": 70411308
     },
     "windows_full": {
       "name": "UlisegasEngine-windows-v3.7.1-FULL.tar.xz",
       "url": "https://github.com/xUsoCarrusoX3/Uli-engine/releases/download/v3.7.1/UlisegasEngine-windows-v3.7.1-FULL.tar.xz",
-      "size": 207076348
+      "size": 207070124
     },
     "windows_patch": {
       "name": "UlisegasEngine-windows-v3.7.1-patch.zip",
       "url": "https://github.com/xUsoCarrusoX3/Uli-engine/releases/download/v3.7.1/UlisegasEngine-windows-v3.7.1-patch.zip",
-      "size": 24039517
+      "size": 24040436
     },
     "android_lite": {
       "name": "UlisegasEngine-android-v3.7.1-LITE.apk",
       "url": "https://github.com/xUsoCarrusoX3/Uli-engine/releases/download/v3.7.1/UlisegasEngine-android-v3.7.1-LITE.apk",
-      "size": 96838021
+      "size": 96842117
     },
     "android_full": {
       "name": "UlisegasEngine-android-v3.7.1-FULL.apk",
