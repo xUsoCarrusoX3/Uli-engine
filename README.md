@@ -16,7 +16,7 @@
 - **PC & Mobile Friendly** with widescreen support, touch controls, gamepad support, and an in-app auto-updater for both Windows and Android.
 
 ## Downloads
-Grab the latest builds from the [Releases](https://github.com/xUsoCarrusoX3/Uli-engine/releases/latest) page:
+Grab the latest builds from the [Releases](https://github.com/xUsoCarrusoX3/Uli-engine/releases/latest) page (releases are titled **Uli Engine**, formerly **Ulisegas Engine**):
 - **LITE** (Windows / Android): engine + essential files only, smaller download.
 - **FULL** (Windows / Android): includes all base game weeks, music, and charts for offline play.
 - **Windows Patch**: smaller update archive if you already have Uli Engine installed on PC.
