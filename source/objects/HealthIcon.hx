@@ -1,0 +1,423 @@
+package objects;
+
+import openfl.display.BitmapData;
+import openfl.geom.Matrix;
+import flixel.graphics.FlxGraphic;
+
+class HealthIcon extends FlxSprite
+{
+	public var sprTracker:FlxSprite;
+	private var isPlayer:Bool = false;
+	private var char:String = '';
+	private var modDir:String = null;
+	private var resolvedOverride:String = null;
+	public var resolvedDiskPath:String = null;
+	public var onlineIconLocked:Bool = false;
+
+	public function new(char:String = 'face', isPlayer:Bool = false, ?allowGPU:Bool = true)
+	{
+		super();
+		this.isPlayer = isPlayer;
+		changeIcon(char, allowGPU);
+		scrollFactor.set();
+	}
+
+	override function update(elapsed:Float)
+	{
+		super.update(elapsed);
+
+		if (sprTracker != null)
+			setPosition(sprTracker.x + sprTracker.width + 12, sprTracker.y - 30);
+	}
+
+	static function resolveCodenameIconGraphic(cneKey:String):FlxGraphic
+	{
+		if (cneKey == null || cneKey.length == 0) return null;
+		var noExt:String = haxe.io.Path.withoutExtension(cneKey);
+		var xmlExists:Bool = backend.CNECompact.CneAssets.exists('$noExt.xml') #if sys || sys.FileSystem.exists('$noExt.xml') #end;
+		var jsonExists:Bool = backend.CNECompact.CneAssets.exists('$noExt.json') #if sys || sys.FileSystem.exists('$noExt.json') #end;
+		var txtExists:Bool = backend.CNECompact.CneAssets.exists('$noExt.txt') #if sys || sys.FileSystem.exists('$noExt.txt') #end;
+
+		if (xmlExists || jsonExists || txtExists)
+		{
+			var atlasCacheKey = '__diskicon::cne_atlas::' + cneKey;
+			var cachedAtlasGfx:FlxGraphic = Paths.currentTrackedAssets.get(atlasCacheKey);
+			if (Paths.isGraphicValid(cachedAtlasGfx))
+			{
+				if (!Paths.localTrackedAssets.contains(atlasCacheKey))
+					Paths.localTrackedAssets.push(atlasCacheKey);
+				return cachedAtlasGfx;
+			}
+
+			var srcGfx:FlxGraphic = backend.CNECompact.CnePaths.getGraphic(cneKey);
+			if (srcGfx != null)
+			{
+				var framesCol:flixel.graphics.frames.FlxAtlasFrames = null;
+				if (xmlExists)
+				{
+					var xmlTxt:String = backend.CNECompact.CneAssets.getText('$noExt.xml');
+					if (xmlTxt != null) framesCol = flixel.graphics.frames.FlxAtlasFrames.fromSparrow(srcGfx, xmlTxt);
+				}
+				else if (txtExists)
+				{
+					var packTxt:String = backend.CNECompact.CneAssets.getText('$noExt.txt');
+					if (packTxt != null) framesCol = flixel.graphics.frames.FlxAtlasFrames.fromSpriteSheetPacker(srcGfx, packTxt);
+				}
+				else if (jsonExists)
+				{
+					var jsonTxt:String = backend.CNECompact.CneAssets.getText('$noExt.json');
+					if (jsonTxt != null)
+					{
+						try { framesCol = flixel.graphics.frames.FlxAtlasFrames.fromTexturePackerJson(srcGfx, jsonTxt); } catch (_:Dynamic) { framesCol = null; }
+						if (framesCol == null)
+							try { framesCol = flixel.graphics.frames.FlxAtlasFrames.fromAseprite(srcGfx, jsonTxt); } catch (_:Dynamic) { framesCol = null; }
+					}
+				}
+
+				if (framesCol != null && framesCol.frames != null && framesCol.frames.length > 0)
+				{
+					var preferPrefix:String = null;
+					var dir:String = haxe.io.Path.directory(cneKey);
+					var dataXmlPath:String = (dir != null && dir.length > 0) ? (dir + '/data.xml') : 'data.xml';
+					var dataXmlTxt:String = backend.CNECompact.CneAssets.getText(dataXmlPath);
+					if (dataXmlTxt != null)
+					{
+						try
+						{
+							var root = Xml.parse(dataXmlTxt).firstElement();
+							if (root != null)
+							{
+								for (n in root.elementsNamed('anim'))
+								{
+									if (n.get('name') == 'neutral' && n.exists('anim'))
+									{
+										preferPrefix = n.get('anim');
+										break;
+									}
+								}
+							}
+						}
+						catch (_:Dynamic) {}
+					}
+
+					var chosen:flixel.graphics.frames.FlxFrame = null;
+					for (pref in [preferPrefix, 'neutral', 'idle', '0000'])
+					{
+						if (pref == null || pref.length == 0) continue;
+						for (fr in framesCol.frames)
+						{
+							if (fr != null && fr.name != null && StringTools.startsWith(fr.name, pref))
+							{
+								chosen = fr;
+								break;
+							}
+						}
+						if (chosen != null) break;
+					}
+					if (chosen == null) chosen = framesCol.frames[0];
+					if (chosen != null)
+					{
+						try
+						{
+							var painted:BitmapData = chosen.paint();
+							if (painted != null)
+							{
+								var bakedGfx:FlxGraphic = Paths.cacheBitmap(atlasCacheKey, null, painted, false, atlasCacheKey);
+								if (Paths.isGraphicValid(bakedGfx))
+								{
+									if (!Paths.localTrackedAssets.contains(atlasCacheKey))
+										Paths.localTrackedAssets.push(atlasCacheKey);
+									return bakedGfx;
+								}
+							}
+						}
+						catch (_:Dynamic) {}
+					}
+				}
+			}
+		}
+
+		return backend.CNECompact.CnePaths.getGraphic(cneKey);
+	}
+
+	private var iconOffsets:Array<Float> = [0, 0];
+	public function changeIcon(char:String, ?allowGPU:Bool = true, ?preResolvedName:String = null) {
+		if (onlineIconLocked) return;
+		var curMod:String = (Mods.currentModDirectory != null) ? Mods.currentModDirectory : '';
+		var needsGraphicReload:Bool = (this.graphic == null || this.graphic.isDestroyed || !Paths.isGraphicValid(this.graphic)
+			|| (this.graphic.key != null && this.graphic.key.indexOf('flixel/images/logo/default') >= 0));
+		if(needsGraphicReload || this.char != char || this.modDir != curMod || (preResolvedName != null && this.resolvedOverride != preResolvedName)) {
+			var name:String = preResolvedName;
+			var graphic:FlxGraphic = null;
+			var foundDiskPath:String = null;
+			if (name != null && StringTools.startsWith(name, 'cne::'))
+			{
+				var cneKey = name.substr(5);
+				graphic = resolveCodenameIconGraphic(cneKey);
+				#if sys
+				var cneDisk:String = backend.CNECompact.CneAssets.getPath(cneKey);
+				if (cneDisk != null && sys.FileSystem.exists(cneDisk) && !sys.FileSystem.isDirectory(cneDisk))
+					foundDiskPath = cneDisk;
+				#end
+			}
+			else if (name != null && StringTools.startsWith(name, 'disk::'))
+			{
+				#if sys
+				var diskPath = name.substr(6);
+				if (diskPath.length > 0 && sys.FileSystem.exists(diskPath) && !sys.FileSystem.isDirectory(diskPath))
+				{
+					foundDiskPath = diskPath;
+					var dKey = '__diskicon::' + diskPath;
+					graphic = Paths.currentTrackedAssets.get(dKey);
+					if (!Paths.isGraphicValid(graphic))
+					{
+						try
+						{
+							var bmp = BitmapData.fromFile(diskPath);
+							if (bmp != null)
+								graphic = Paths.cacheBitmap(dKey, null, bmp, false, dKey);
+						}
+						catch (_:Dynamic) {}
+					}
+					if (Paths.isGraphicValid(graphic) && !Paths.localTrackedAssets.contains(dKey))
+						Paths.localTrackedAssets.push(dKey);
+				}
+				#end
+			}
+			else
+			{
+				var foundPsychIcon = true;
+				if (name == null)
+				{
+					name = 'icons/' + char;
+					if(!Paths.fileExists('images/' + name + '.png', IMAGE)) name = 'icons/icon-' + char; //Older versions of psych engine's support
+					if(!Paths.fileExists('images/' + name + '.png', IMAGE)) foundPsychIcon = false;
+				}
+				else if (name == 'icons/icon-face' && char != 'face' && char != 'icon-face')
+				{
+					foundPsychIcon = false;
+				}
+
+				if (foundPsychIcon)
+				{
+					graphic = Paths.image(name, false);
+					#if sys
+					if (Paths.isGraphicValid(graphic) && graphic.key != null && graphic.key.indexOf('::') < 0
+						&& !StringTools.startsWith(graphic.key, 'images/')
+						&& sys.FileSystem.exists(graphic.key) && !sys.FileSystem.isDirectory(graphic.key))
+						foundDiskPath = graphic.key;
+					#end
+				}
+
+				if (!Paths.isGraphicValid(graphic) && backend.CNECompact.isActive() && backend.CNECompact.isCodenameModFolder(curMod))
+				{
+					var cneIconPath:String = backend.CNECompact.resolveIconDiskPath(curMod, char);
+					if (cneIconPath != null)
+					{
+						graphic = resolveCodenameIconGraphic(cneIconPath);
+						#if sys
+						if (sys.FileSystem.exists(cneIconPath) && !sys.FileSystem.isDirectory(cneIconPath))
+							foundDiskPath = cneIconPath;
+						#end
+					}
+				}
+			}
+			if (foundDiskPath == null && preResolvedName != null && StringTools.startsWith(preResolvedName, 'cne::'))
+				foundDiskPath = preResolvedName.substr(5);
+			if (foundDiskPath != null)
+			{
+				var bakedIcon:FlxGraphic = backend.CNECompact.bakeCodenameIconGraphic(foundDiskPath, graphic);
+				if (Paths.isGraphicValid(bakedIcon))
+					graphic = bakedIcon;
+			}
+			if (!Paths.isGraphicValid(graphic))
+			{
+				foundDiskPath = null;
+				graphic = Paths.image('icons/icon-face', false);
+			}
+
+			if (!Paths.isGraphicValid(graphic))
+			{
+				makeGraphic(300, 150, FlxColor.TRANSPARENT);
+				loadGraphic(this.graphic, true, 150, 150);
+				iconOffsets[0] = 0;
+				iconOffsets[1] = 0;
+				updateHitbox();
+				animation.add(char, [0, 1], 0, false, isPlayer);
+				animation.play(char);
+				this.char = char;
+				this.modDir = curMod;
+				this.resolvedOverride = preResolvedName;
+				this.resolvedDiskPath = null;
+				antialiasing = false;
+				return;
+			}
+
+			var ratio = graphic.width / Math.max(1.0, graphic.height);
+			var iSize:Float = (ratio >= 2.5) ? Math.round(ratio) : ((ratio >= 1.35) ? 2.0 : 1.0);
+			var frameW = Std.int(Math.max(1, Math.floor(graphic.width / iSize)));
+			var frameH = Std.int(Math.max(1, Math.floor(graphic.height)));
+
+			var forcePixelNoAA = char.endsWith('-pixel') || char.endsWith('-angry') || ((frameW <= 75 && frameH <= 75) && frameW > 0 && frameH > 0);
+			if (frameW > 175 || frameH > 175 || graphic.width > 2048 || graphic.height > 2048 || (frameW > 0 && frameH > 0 && frameW < 100 && frameH < 100))
+			{
+				var fitKey = '__iconfit::' + graphic.key;
+				var fitGfx:FlxGraphic = Paths.currentTrackedAssets.get(fitKey);
+				if (!Paths.isGraphicValid(fitGfx) && graphic.bitmap != null)
+				{
+					var srcBmp:BitmapData = graphic.bitmap;
+					var tempSrc:BitmapData = null;
+					#if sys
+					if (srcBmp.image == null && foundDiskPath != null && sys.FileSystem.exists(foundDiskPath) && !sys.FileSystem.isDirectory(foundDiskPath))
+					{
+						try
+						{
+							var rawBytes = sys.io.File.getBytes(foundDiskPath);
+							if (rawBytes != null)
+							{
+								tempSrc = BitmapData.fromBytes(rawBytes);
+								if (tempSrc != null) srcBmp = tempSrc;
+							}
+						}
+						catch (_:Dynamic) {}
+					}
+					#end
+					if (srcBmp != null && srcBmp.image != null)
+					{
+						var isTinyPixel = (frameW < 100 && frameH < 100);
+						var scale = 150.0 / Math.max(frameW, frameH);
+						var newFrameW = Std.int(Math.max(1, Math.round(frameW * scale)));
+						var newFrameH = Std.int(Math.max(1, Math.round(frameH * scale)));
+						var count = Std.int(iSize);
+						var resized = new BitmapData(newFrameW * count, newFrameH, true, 0);
+						var mat = new Matrix();
+						mat.scale((newFrameW * count) / srcBmp.width, newFrameH / srcBmp.height);
+						resized.draw(srcBmp, mat, null, null, null, !isTinyPixel);
+						fitGfx = Paths.cacheBitmap(fitKey, null, resized, false, fitKey);
+					}
+					if (tempSrc != null)
+					{
+						try { tempSrc.disposeImage(); tempSrc.dispose(); } catch (_:Dynamic) {}
+					}
+				}
+				if (Paths.isGraphicValid(fitGfx))
+				{
+					if (!Paths.localTrackedAssets.contains(fitKey))
+						Paths.localTrackedAssets.push(fitKey);
+					graphic = fitGfx;
+					iSize = Math.max(1, Math.round(graphic.width / graphic.height));
+					frameW = Std.int(Math.max(1, Math.floor(graphic.width / iSize)));
+					frameH = Std.int(Math.max(1, Math.floor(graphic.height)));
+				}
+			}
+
+			loadGraphic(graphic, true, frameW, frameH);
+			iconOffsets[0] = (width - 150) / iSize;
+			iconOffsets[1] = (height - 150) / iSize;
+			updateHitbox();
+
+			if (frames != null && frames.frames != null && frames.frames.length > 0)
+			{
+				animation.add(char, [for(i in 0...frames.frames.length) i], 0, false, isPlayer);
+				animation.play(char);
+			}
+			this.char = char;
+			this.modDir = curMod;
+			this.resolvedOverride = preResolvedName;
+			this.resolvedDiskPath = foundDiskPath;
+
+			if(forcePixelNoAA)
+				antialiasing = false;
+			else
+				antialiasing = ClientPrefs.data.antialiasing;
+		}
+	}
+
+	public static var POSITION_OFFSET:Float = 26;
+	public var autoAdjustOffset:Bool = true;
+	public var autoUpdate:Bool = true;
+	public var bopEvery:Int = 4;
+	public var shouldBop:Bool = true;
+	public var playerId(get, never):Int;
+	inline function get_playerId():Int return isPlayer ? 0 : 1;
+	public var characterId(get, never):String;
+	inline function get_characterId():String return char;
+	public var vsliceIconOffset:Array<Float> = [0.0, 0.0];
+
+	override function updateHitbox()
+	{
+		super.updateHitbox();
+		if(autoAdjustOffset)
+		{
+			offset.x = iconOffsets[0] - vsliceIconOffset[0];
+			offset.y = iconOffsets[1] - vsliceIconOffset[1];
+		}
+	}
+
+	public function configure(data:Dynamic)
+	{
+		if (data == null) return;
+		if (states.PlayState.instance != null
+			&& ((this == states.PlayState.instance.iconP1 && states.PlayState.instance.isOnlineBfSkinLocked())
+				|| (this == states.PlayState.instance.iconP2 && states.PlayState.instance.isOnlineDadSkinLocked())))
+			return;
+		var newId:String = null;
+		if (Reflect.hasField(data, 'id') && Reflect.field(data, 'id') != null)
+			newId = Std.string(Reflect.field(data, 'id'));
+		if (newId != null && newId.length > 0)
+			changeIcon(newId);
+		if (Reflect.hasField(data, 'shouldBop') && Reflect.field(data, 'shouldBop') != null)
+		{
+			shouldBop = (Reflect.field(data, 'shouldBop') == true);
+			if (!shouldBop) bopEvery = 0;
+			else if (bopEvery <= 0) bopEvery = 4;
+		}
+		if (Reflect.hasField(data, 'scale') && Reflect.field(data, 'scale') != null)
+		{
+			var sc:Float = Std.parseFloat(Std.string(Reflect.field(data, 'scale')));
+			if (!Math.isNaN(sc) && sc > 0)
+			{
+				scale.set(sc, sc);
+				updateHitbox();
+			}
+		}
+		if (Reflect.hasField(data, 'flipX') && Reflect.field(data, 'flipX') != null)
+			flipX = (Reflect.field(data, 'flipX') == true);
+		if (Reflect.hasField(data, 'isPixel') && Reflect.field(data, 'isPixel') != null)
+			antialiasing = (Reflect.field(data, 'isPixel') == true) ? false : ClientPrefs.data.antialiasing;
+		if (Reflect.hasField(data, 'offsets') && Std.isOfType(Reflect.field(data, 'offsets'), Array))
+		{
+			var offs:Array<Dynamic> = cast Reflect.field(data, 'offsets');
+			if (offs.length >= 2)
+			{
+				var ox:Float = Std.parseFloat(Std.string(offs[0]));
+				var oy:Float = Std.parseFloat(Std.string(offs[1]));
+				vsliceIconOffset = [Math.isNaN(ox) ? 0.0 : ox, Math.isNaN(oy) ? 0.0 : oy];
+				updateHitbox();
+			}
+		}
+		else if (Reflect.hasField(data, 'offsetX') || Reflect.hasField(data, 'offsetY'))
+		{
+			var ox:Float = Reflect.hasField(data, 'offsetX') ? Std.parseFloat(Std.string(Reflect.field(data, 'offsetX'))) : vsliceIconOffset[0];
+			var oy:Float = Reflect.hasField(data, 'offsetY') ? Std.parseFloat(Std.string(Reflect.field(data, 'offsetY'))) : vsliceIconOffset[1];
+			vsliceIconOffset = [Math.isNaN(ox) ? 0.0 : ox, Math.isNaN(oy) ? 0.0 : oy];
+			updateHitbox();
+		}
+	}
+
+	public function updateHealthIcon(hp:Float)
+	{
+		if (animation == null || animation.curAnim == null) return;
+		var maxFrame:Int = (animation.curAnim.numFrames > 0) ? (animation.curAnim.numFrames - 1) : 0;
+		if (hp < 0.4 && maxFrame >= 1)
+			animation.curAnim.curFrame = 1;
+		else if (hp > 1.6 && maxFrame >= 2)
+			animation.curAnim.curFrame = 2;
+		else
+			animation.curAnim.curFrame = 0;
+	}
+
+	public function getCharacter():String {
+		return char;
+	}
+}

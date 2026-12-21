@@ -1,0 +1,1088 @@
+package backend;
+
+import haxe.Json;
+import haxe.io.Path;
+import sys.FileSystem;
+import sys.io.File;
+import sys.io.Process;
+import sys.thread.Mutex;
+import sys.thread.Thread;
+import flixel.util.FlxColor;
+#if android
+import lime.system.JNI;
+#elseif desktop
+import lime.ui.FileDialog;
+import lime.ui.FileDialogType;
+#end
+
+typedef ModImportInfo = {
+	valid:Bool,
+	error:String,
+	archivePath:String,
+	archiveExt:String,
+	layout:String,
+	stripPrefix:String,
+	folderName:String,
+	modName:String,
+	description:String,
+	color:Int,
+	restart:Bool,
+	weeksCount:Int,
+	songsCount:Int,
+	fileCount:Int,
+	totalBytes:Float,
+	hasPackJson:Bool,
+	previewIconPath:String,
+	previewDir:String,
+	existsAlready:Bool
+};
+
+private typedef ArchiveEntryInfo = {
+	rawPath:String,
+	normPath:String,
+	size:Float,
+	isDir:Bool
+};
+
+class ModImporter
+{
+	static final MOD_MARKERS:Array<String> = [
+		'weeks', 'data', 'songs', 'images', 'characters', 'stages',
+		'scripts', 'custom_events', 'custom_notetypes', 'shaders',
+		'music', 'sounds', 'videos', 'fonts', 'achievements', 'language',
+		'content'
+	];
+
+	static final CODENAME_ICON_PRIORITY:Array<String> = [
+		'icon.png', 'icon64.png', 'icon32.png', 'icon24.png', 'icon16.png', 'data/config/icon.png'
+	];
+
+	#if android
+	public static function startPicker(onPicked:String->Void, onCancelled:Void->Void, onError:String->Void)
+	{
+		try
+		{
+			var fn = JNI.createStaticMethod('com/ulisegas/ulisegasengine/MainActivity', 'openModArchivePicker', '()V');
+			fn();
+		}
+		catch (e:Dynamic)
+		{
+			if (onError != null) onError('Could not open file picker: $e');
+		}
+	}
+
+	public static function pollAndroidPicker():{path:String, cancelled:Bool, error:String}
+	{
+		var out = {path: '', cancelled: false, error: ''};
+		try
+		{
+			var getPath = JNI.createStaticMethod('com/ulisegas/ulisegasengine/MainActivity', 'consumePendingImportArchivePath', '()Ljava/lang/String;');
+			var getCancel = JNI.createStaticMethod('com/ulisegas/ulisegasengine/MainActivity', 'consumeImportCancelled', '()Z');
+			var getErr = JNI.createStaticMethod('com/ulisegas/ulisegasengine/MainActivity', 'consumeImportError', '()Ljava/lang/String;');
+			var p:String = getPath();
+			var c = getCancel() == true;
+			var e:String = getErr();
+			out.path = (p != null) ? p : '';
+			out.cancelled = c;
+			out.error = (e != null) ? e : '';
+		}
+		catch (_:Dynamic) {}
+		return out;
+	}
+
+	public static function hasPendingExternalArchive():Bool
+	{
+		try
+		{
+			var fn = JNI.createStaticMethod('com/ulisegas/ulisegasengine/MainActivity', 'hasPendingExternalArchive', '()Z');
+			return fn() == true;
+		}
+		catch (_:Dynamic) {}
+		return false;
+	}
+
+	public static function pollExternalArchive():{active:Bool, path:String, error:String}
+	{
+		var out = {active: false, path: '', error: ''};
+		try
+		{
+			var isPending = JNI.createStaticMethod('com/ulisegas/ulisegasengine/MainActivity', 'hasPendingExternalArchive', '()Z');
+			var getPath = JNI.createStaticMethod('com/ulisegas/ulisegasengine/MainActivity', 'consumePendingExternalArchivePath', '()Ljava/lang/String;');
+			var getErr = JNI.createStaticMethod('com/ulisegas/ulisegasengine/MainActivity', 'consumeExternalArchiveError', '()Ljava/lang/String;');
+			out.active = isPending() == true;
+			var p:String = getPath();
+			var e:String = getErr();
+			out.path = (p != null) ? p : '';
+			out.error = (e != null) ? e : '';
+		}
+		catch (_:Dynamic) {}
+		return out;
+	}
+
+	public static function cleanupCachedArchive(archivePath:String)
+	{
+		if (archivePath == null || archivePath.length == 0) return;
+		try
+		{
+			var fn = JNI.createStaticMethod('com/ulisegas/ulisegasengine/MainActivity', 'deleteImportCacheFile', '(Ljava/lang/String;)V');
+			fn(archivePath);
+		}
+		catch (_:Dynamic) {}
+	}
+	#elseif desktop
+	public static function startPicker(onPicked:String->Void, onCancelled:Void->Void, onError:String->Void)
+	{
+		try
+		{
+			var dlg = new FileDialog();
+			dlg.onSelect.add(function(path:String) {
+				if (path != null && path.trim().length > 0)
+				{
+					if (onPicked != null) onPicked(path);
+				}
+				else
+				{
+					if (onCancelled != null) onCancelled();
+				}
+			});
+			dlg.onCancel.add(function() {
+				if (onCancelled != null) onCancelled();
+			});
+			var ok:Bool = dlg.browse(FileDialogType.OPEN, 'zip,rar,7z', null, Language.getPhrase('import_mod_dialog_title', 'Import Mod Archive (.zip / .rar)'));
+			if (!ok && onError != null)
+				onError('Native file picker is not supported on this platform.');
+		}
+		catch (e:Dynamic)
+		{
+			if (onError != null) onError('Could not open file dialog: $e');
+		}
+	}
+
+	public static function cleanupCachedArchive(archivePath:String)
+	{
+		// desktop reads directly from the user-selected file; never delete it
+	}
+	#end
+
+	public static function cleanupPreview(info:ModImportInfo)
+	{
+		if (info != null && info.previewDir != null && info.previewDir.length > 0 && FileSystem.exists(info.previewDir))
+		{
+			deleteDirRecursive(info.previewDir);
+		}
+	}
+
+	static var _cbMutex:Mutex = new Mutex();
+	static var _pendingCallbacks:Array<Void->Void> = [];
+
+	static function queueMainThread(cb:Void->Void)
+	{
+		if (cb == null) return;
+		_cbMutex.acquire();
+		_pendingCallbacks.push(cb);
+		_cbMutex.release();
+	}
+
+	public static function pollMainThreadCallbacks()
+	{
+		var batch:Array<Void->Void> = null;
+		_cbMutex.acquire();
+		if (_pendingCallbacks.length > 0)
+		{
+			batch = _pendingCallbacks.copy();
+			_pendingCallbacks.resize(0);
+		}
+		_cbMutex.release();
+		if (batch != null)
+		{
+			for (fn in batch)
+				fn();
+		}
+	}
+
+	public static function inspectAsync(archivePath:String, onDone:ModImportInfo->Void)
+	{
+		Thread.create(function() {
+			var info:ModImportInfo = inspectArchive(archivePath);
+			queueMainThread(function() {
+				if (onDone != null) onDone(info);
+			});
+		});
+	}
+
+	public static function extractAsync(info:ModImportInfo, onDone:Bool->String->Void)
+	{
+		Thread.create(function() {
+			var err:String = null;
+			var ok = false;
+			try
+			{
+				err = performExtract(info);
+				ok = (err == null || err.length == 0);
+			}
+			catch (e:Dynamic)
+			{
+				ok = false;
+				err = Std.string(e);
+			}
+			cleanupPreview(info);
+			cleanupCachedArchive(info.archivePath);
+			queueMainThread(function() {
+				if (onDone != null) onDone(ok, err);
+			});
+		});
+	}
+
+	static function makeInvalidInfo(archivePath:String, error:String):ModImportInfo
+	{
+		return {
+			valid: false,
+			error: error,
+			archivePath: archivePath,
+			archiveExt: Path.extension(archivePath != null ? archivePath : '').toUpperCase(),
+			layout: '',
+			stripPrefix: '',
+			folderName: '',
+			modName: '',
+			description: '',
+			color: 0xFF5B7CFF,
+			restart: false,
+			weeksCount: 0,
+			songsCount: 0,
+			fileCount: 0,
+			totalBytes: 0,
+			hasPackJson: false,
+			previewIconPath: null,
+			previewDir: null,
+			existsAlready: false
+		};
+	}
+
+	static function inspectArchive(archivePath:String):ModImportInfo
+	{
+		if (archivePath == null || archivePath.trim().length == 0 || !FileSystem.exists(archivePath))
+			return makeInvalidInfo(archivePath, 'Archive file not found.');
+
+		var entries:Array<ArchiveEntryInfo> = [];
+		var listErr:String = null;
+
+		#if android
+		try
+		{
+			var listFn = JNI.createStaticMethod('com/ulisegas/ulisegasengine/MainActivity', 'listModArchiveEntries', '(Ljava/lang/String;)Ljava/lang/String;');
+			var jsonStr:String = listFn(archivePath);
+			var parsed:Dynamic = Json.parse(jsonStr);
+			if (parsed.error != null)
+				listErr = Std.string(parsed.error);
+			else if (parsed.entries != null)
+			{
+				var arr:Array<Dynamic> = cast parsed.entries;
+				for (item in arr)
+				{
+					var raw = Std.string(item.p);
+					var norm:String = normalizePath(raw);
+					if (norm.length == 0 || isIgnoredPath(norm)) continue;
+					entries.push({
+						rawPath: raw,
+						normPath: norm,
+						size: (item.s != null) ? Std.parseFloat(Std.string(item.s)) : 0,
+						isDir: item.d == true || raw.endsWith('/') || raw.endsWith('\\')
+					});
+				}
+			}
+		}
+		catch (e:Dynamic)
+		{
+			listErr = 'Failed to inspect archive: $e';
+		}
+		#elseif desktop
+		try
+		{
+			var out = "";
+			var errOut = "";
+			var code = -1;
+
+			#if windows
+			var lowArc = archivePath.toLowerCase();
+			var unrarPath:String = getUnrarPath();
+			if (lowArc.endsWith('.rar') && unrarPath != null)
+			{
+				var res = runProcessNoWindow(unrarPath, ['lb', archivePath]);
+				out = res.stdout;
+				errOut = res.stderr;
+				code = res.code;
+			}
+			#end
+
+			if (code != 0 || out.trim().length == 0)
+			{
+				var res = runProcessNoWindow('tar', ['-tf', archivePath]);
+				out = res.stdout;
+				errOut = res.stderr;
+				code = res.code;
+			}
+
+			if (code != 0 && out.trim().length == 0)
+			{
+				listErr = errOut.trim().length > 0 ? errOut.trim() : 'Unsupported or corrupted archive.';
+			}
+			else
+			{
+				for (line in out.replace('\r', '').split('\n'))
+				{
+					var raw:String = line;
+					if (raw.trim().length == 0) continue;
+					var isDir = raw.endsWith('/') || raw.endsWith('\\');
+					var norm:String = normalizePath(raw);
+					if (norm.length == 0 || isIgnoredPath(norm)) continue;
+					entries.push({
+						rawPath: raw,
+						normPath: norm,
+						size: 0,
+						isDir: isDir
+					});
+				}
+			}
+		}
+		catch (e:Dynamic)
+		{
+			listErr = 'Could not inspect archive: $e';
+		}
+		#end
+
+		if (listErr != null)
+			return makeInvalidInfo(archivePath, listErr);
+
+		var fileEntries:Array<ArchiveEntryInfo> = [for (e in entries) if (!e.isDir && !e.normPath.endsWith('/')) e];
+		if (fileEntries.length == 0)
+			return makeInvalidInfo(archivePath, 'The selected archive is empty.');
+
+		// determine archive filename stem as fallback mod name
+		var archiveStem:String = Path.withoutExtension(Path.withoutDirectory(archivePath.replace('\\', '/')));
+
+		// classify layout: case 1 (root contains pack.json or mod folders) vs case 2
+		var rootHasPack = false;
+		var rootMarkers:Map<String, Bool> = new Map();
+		var topDirs:Map<String, Array<ArchiveEntryInfo>> = new Map();
+
+		for (e in fileEntries)
+		{
+			var parts:Array<String> = e.normPath.split('/');
+			if (parts.length == 1)
+			{
+				var fnLower = parts[0].toLowerCase();
+				if (fnLower == 'pack.json' || fnLower == '_polymod_meta.json')
+					rootHasPack = true;
+			}
+			else if (parts.length >= 2)
+			{
+				var topLower = parts[0].toLowerCase();
+				if (MOD_MARKERS.contains(topLower))
+					rootMarkers.set(topLower, true);
+				if (!topDirs.exists(parts[0]))
+					topDirs.set(parts[0], []);
+				topDirs.get(parts[0]).push(e);
+			}
+		}
+
+		var rootMarkerCount:Int = Lambda.count(rootMarkers);
+		var layout = '';
+		var stripPrefix = '';
+		var candidateFolder = '';
+
+		if (rootHasPack || rootMarkerCount > 0)
+		{
+			layout = 'root';
+			stripPrefix = '';
+			candidateFolder = archiveStem;
+		}
+		else
+		{
+			var bestPrefix = '';
+			var bestFolder = '';
+			var bestLayout = '';
+			var bestScore = 0;
+
+			for (topName => subEntries in topDirs)
+			{
+				if (topName.toLowerCase() == 'mods')
+				{
+					var nestedDirs:Map<String, Array<ArchiveEntryInfo>> = new Map();
+					for (se in subEntries)
+					{
+						var ps:Array<String> = se.normPath.split('/');
+						if (ps.length >= 3)
+						{
+							if (!nestedDirs.exists(ps[1])) nestedDirs.set(ps[1], []);
+							nestedDirs.get(ps[1]).push(se);
+						}
+					}
+					for (modSub => modFiles in nestedDirs)
+					{
+						var score:Int = scoreSubtree(modFiles, 2);
+						if (score > bestScore)
+						{
+							bestScore = score;
+							bestPrefix = topName + '/' + modSub + '/';
+							bestFolder = modSub;
+							bestLayout = 'nested_mods';
+						}
+					}
+				}
+				else
+				{
+					var score:Int = scoreSubtree(subEntries, 1);
+					if (score > bestScore)
+					{
+						bestScore = score;
+						bestPrefix = topName + '/';
+						bestFolder = topName;
+						bestLayout = 'folder';
+					}
+				}
+			}
+
+			if (bestScore > 0)
+			{
+				layout = bestLayout;
+				stripPrefix = bestPrefix;
+				candidateFolder = bestFolder;
+			}
+		}
+
+		if (layout.length == 0)
+			return makeInvalidInfo(archivePath, 'This archive does not look like a Psych Engine mod (missing pack.json or folders like weeks/, data/, songs/, images/).');
+
+		var rawPackJson:String = null;
+		var rawPackPng:String = null;
+		var relPackJson:String = null;
+		var relPackPng:String = null;
+		var metaFormat = '';
+		var iconPriority = 99;
+		var hasCodenameMarkers = false;
+		var weeksSet:Map<String, Bool> = new Map();
+		var songsSet:Map<String, Bool> = new Map();
+		var scopedFileCount = 0;
+		var totalBytes:Float = 0;
+
+		for (e in fileEntries)
+		{
+			var rel:String = e.normPath;
+			if (stripPrefix.length > 0)
+			{
+				if (!rel.startsWith(stripPrefix)) continue;
+				rel = rel.substr(stripPrefix.length);
+			}
+			if (rel.length == 0) continue;
+
+			scopedFileCount++;
+			totalBytes += e.size;
+
+			var lower = rel.toLowerCase();
+			if (lower == 'pack.json')
+			{
+				rawPackJson = e.rawPath;
+				relPackJson = rel;
+				metaFormat = 'psych';
+			}
+			else if (lower == '_polymod_meta.json' && metaFormat != 'psych')
+			{
+				rawPackJson = e.rawPath;
+				relPackJson = rel;
+				metaFormat = 'polymod';
+			}
+			else if (lower == 'data/config/modpack.ini' && metaFormat == '')
+			{
+				rawPackJson = e.rawPath;
+				relPackJson = rel;
+				metaFormat = 'codename_ini';
+				hasCodenameMarkers = true;
+			}
+			else if (lower == 'pack.png')
+			{
+				rawPackPng = e.rawPath;
+				relPackPng = rel;
+				iconPriority = 0;
+			}
+			else if (lower == '_polymod_icon.png' && iconPriority > 1)
+			{
+				rawPackPng = e.rawPath;
+				relPackPng = rel;
+				iconPriority = 1;
+			}
+			else
+			{
+				var cneIdx:Int = CODENAME_ICON_PRIORITY.indexOf(lower);
+				if (cneIdx >= 0 && iconPriority > (cneIdx + 2))
+				{
+					rawPackPng = e.rawPath;
+					relPackPng = rel;
+					iconPriority = cneIdx + 2;
+				}
+			}
+
+			if (lower == 'data/global.hx' || lower == 'content/order.txt'
+				|| (lower.startsWith('data/characters/') && lower.endsWith('.xml'))
+				|| (lower.startsWith('data/stages/') && lower.endsWith('.xml'))
+				|| (lower.startsWith('songs/') && (lower.endsWith('/meta.json') || lower.contains('/charts/'))))
+			{
+				hasCodenameMarkers = true;
+			}
+
+			if ((lower.startsWith('weeks/') && lower.endsWith('.json'))
+				|| (lower.startsWith('data/weeks/weeks/') && lower.endsWith('.xml'))
+				|| (lower.startsWith('data/week data/') && lower.endsWith('.json')))
+			{
+				weeksSet.set(lower, true);
+			}
+			else if (lower.startsWith('songs/'))
+			{
+				var parts:Array<String> = rel.split('/');
+				if (parts.length >= 3) songsSet.set(parts[1].toLowerCase(), true);
+			}
+			else if (lower.startsWith('content/'))
+			{
+				var parts:Array<String> = rel.split('/');
+				if (parts.length >= 5 && parts[2].toLowerCase() == 'songs')
+				{
+					songsSet.set((parts[1] + '/' + parts[3]).toLowerCase(), true);
+					hasCodenameMarkers = true;
+				}
+				else if (lower.contains('/data/weeks/weeks/') && lower.endsWith('.xml'))
+				{
+					weeksSet.set(lower, true);
+					hasCodenameMarkers = true;
+				}
+			}
+			else if (lower.startsWith('data/'))
+			{
+				var parts:Array<String> = rel.split('/');
+				if (parts.length >= 3 && !['events', 'scripts', 'notetypes', 'config', 'states', 'characters', 'stages', 'weeks', 'week data'].contains(parts[1].toLowerCase()))
+					songsSet.set(parts[1].toLowerCase(), true);
+			}
+		}
+
+		#if desktop
+		if (totalBytes <= 0)
+		{
+			try totalBytes = FileSystem.stat(archivePath).size catch (_:Dynamic) {}
+		}
+		#end
+
+		// extract pack.json + pack.png to a temporary preview directory
+		var previewDir = Path.addTrailingSlash(getTempPreviewRoot()) + 'preview_' + Std.string(Math.round(haxe.Timer.stamp() * 1000)) + '/';
+		ensureDirRecursive(previewDir);
+
+		var wantedRel:Array<String> = [];
+		var wantedRaw:Array<String> = [];
+		if (relPackJson != null) { wantedRel.push(relPackJson); wantedRaw.push(rawPackJson); }
+		if (relPackPng != null) { wantedRel.push(relPackPng); wantedRaw.push(rawPackPng); }
+
+		if (wantedRel.length > 0)
+		{
+			#if android
+			try
+			{
+				var extFn = JNI.createStaticMethod(
+					'com/ulisegas/ulisegasengine/MainActivity',
+					'extractModArchiveEntries',
+					'(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;'
+				);
+				extFn(archivePath, stripPrefix, previewDir, Json.stringify(wantedRel));
+			}
+			catch (_:Dynamic) {}
+			#elseif desktop
+			var unrarPath:String = getUnrarPath();
+			var lowArc = archivePath.toLowerCase();
+			for (rawItem in wantedRaw)
+			{
+				try
+				{
+					var extractedPreview = false;
+					#if windows
+					if (lowArc.endsWith('.rar') && unrarPath != null)
+					{
+						runProcessNoWindow(unrarPath, ['x', '-y', archivePath, previewDir]);
+						extractedPreview = true;
+					}
+					#end
+					if (!extractedPreview)
+					{
+						runProcessNoWindow('tar', ['-xf', archivePath, '-C', previewDir, rawItem]);
+					}
+				}
+				catch (_:Dynamic) {}
+			}
+			#end
+		}
+
+		var packJsonFile:String = (relPackJson != null) ? (previewDir + (stripPrefix.length > 0 && #if desktop true #else false #end ? stripPrefix + relPackJson : relPackJson)) : null;
+		var packPngFile:String = (relPackPng != null) ? (previewDir + (stripPrefix.length > 0 && #if desktop true #else false #end ? stripPrefix + relPackPng : relPackPng)) : null;
+		if (packJsonFile != null && !FileSystem.exists(packJsonFile)) packJsonFile = null;
+		if (packPngFile != null && !FileSystem.exists(packPngFile)) packPngFile = null;
+
+		var modName:String = candidateFolder;
+		var modDesc = '';
+		var modColor:Int = 0xFF5B7CFF;
+		var modRestart = false;
+		var hasPackJson:Bool = (packJsonFile != null);
+
+		if (hasPackJson)
+		{
+			try
+			{
+				var raw = File.getContent(packJsonFile);
+				if (metaFormat == 'codename_ini')
+				{
+					var sections = CNECompact.parseIniString(raw);
+					var common = sections.get('Common');
+					var pDesc = '';
+					if (common != null)
+					{
+						if (common.exists('NAME') && common.get('NAME').trim().length > 0)
+							modName = common.get('NAME').trim();
+						if (common.exists('DESCRIPTION'))
+							pDesc = common.get('DESCRIPTION').trim();
+						if (common.exists('COLOR'))
+						{
+							var rgb = CNECompact.parsePackColorRGB(common.get('COLOR'));
+							modColor = FlxColor.fromRGB(rgb[0], rgb[1], rgb[2]);
+						}
+					}
+					modDesc = '[Codename Mod] ' + (pDesc.length > 0 ? pDesc : 'Codename Engine mod package.');
+					if (common == null || !common.exists('COLOR')) modColor = 0xFF9C35D5;
+				}
+				else
+				{
+					var pack:Dynamic = tjson.TJSON.parse(raw);
+					if (pack != null)
+					{
+						if (metaFormat == 'polymod')
+						{
+							if (pack.title != null && Std.string(pack.title).trim().length > 0)
+								modName = Std.string(pack.title).trim();
+							var pDesc:String = (pack.description != null) ? Std.string(pack.description).trim() : '';
+							modDesc = '[V-Slice Mod] ' + pDesc;
+							modColor = 0xFF58A6FF;
+						}
+						else
+						{
+							if (pack.name != null && Std.string(pack.name).trim().length > 0)
+								modName = Std.string(pack.name).trim();
+							if (pack.description != null)
+								modDesc = Std.string(pack.description).trim();
+							if (pack.color != null && Std.isOfType(pack.color, Array))
+							{
+								var c:Array<Dynamic> = cast pack.color;
+								if (c.length >= 3)
+									modColor = FlxColor.fromRGB(Std.int(c[0]), Std.int(c[1]), Std.int(c[2]));
+							}
+							if (pack.restart == true) modRestart = true;
+						}
+					}
+				}
+			}
+			catch (_:Dynamic) {}
+		}
+		else if (hasCodenameMarkers)
+		{
+			modDesc = '[Codename Mod] Detected Codename Engine mod structure.';
+			modColor = 0xFF9C35D5;
+		}
+
+		var sanitizedFolder:String = sanitizeFolderName(candidateFolder);
+		if (sanitizedFolder.length == 0 || Mods.ignoreModFolders.contains(sanitizedFolder.toLowerCase()))
+			sanitizedFolder = sanitizeFolderName(modName);
+		if (sanitizedFolder.length == 0 || Mods.ignoreModFolders.contains(sanitizedFolder.toLowerCase()))
+			sanitizedFolder = 'ImportedMod';
+
+		var destModPath:String = Paths.mods(sanitizedFolder);
+		var existsAlready = FileSystem.exists(destModPath);
+
+		return {
+			valid: true,
+			error: null,
+			archivePath: archivePath,
+			archiveExt: Path.extension(archivePath.replace('\\', '/')).toUpperCase(),
+			layout: layout,
+			stripPrefix: stripPrefix,
+			folderName: sanitizedFolder,
+			modName: modName,
+			description: modDesc.length > 0 ? modDesc : 'No description provided in pack.json.',
+			color: modColor,
+			restart: modRestart,
+			weeksCount: Lambda.count(weeksSet),
+			songsCount: Lambda.count(songsSet),
+			fileCount: scopedFileCount,
+			totalBytes: totalBytes,
+			hasPackJson: hasPackJson,
+			previewIconPath: packPngFile,
+			previewDir: previewDir,
+			existsAlready: existsAlready
+		};
+	}
+
+	static function scoreSubtree(entries:Array<ArchiveEntryInfo>, depthOffset:Int):Int
+	{
+		var hasPack = false;
+		var markers:Map<String, Bool> = new Map();
+		for (e in entries)
+		{
+			var parts:Array<String> = e.normPath.split('/');
+			if (parts.length == depthOffset + 1)
+			{
+				var fnLower = parts[depthOffset].toLowerCase();
+				if (fnLower == 'pack.json' || fnLower == '_polymod_meta.json')
+					hasPack = true;
+			}
+			else if (parts.length >= depthOffset + 2)
+			{
+				var subLower = parts[depthOffset].toLowerCase();
+				if (MOD_MARKERS.contains(subLower))
+					markers.set(subLower, true);
+				if (subLower == 'data' && parts.length == depthOffset + 3
+					&& parts[depthOffset + 1].toLowerCase() == 'config'
+					&& parts[depthOffset + 2].toLowerCase() == 'modpack.ini')
+					hasPack = true;
+			}
+		}
+		var score:Int = (hasPack ? 10 : 0) + Lambda.count(markers) * 3;
+		return score;
+	}
+
+	static function performExtract(info:ModImportInfo):String
+	{
+		if (info == null || !info.valid) return 'Invalid mod package.';
+		#if android
+		mobile.StorageUtil.ensureDirectories();
+		#end
+		var modsRoot:String = Paths.mods();
+		ensureDirRecursive(modsRoot);
+
+		var finalDest:String = modsRoot + info.folderName;
+		var stageDir = modsRoot + '.import_stage_' + Std.string(Math.round(haxe.Timer.stamp() * 1000));
+		if (FileSystem.exists(stageDir)) deleteDirRecursive(stageDir);
+		ensureDirRecursive(stageDir);
+
+		#if android
+		var extFn = JNI.createStaticMethod(
+			'com/ulisegas/ulisegasengine/MainActivity',
+			'extractModArchiveEntries',
+			'(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;'
+		);
+		var result:String = extFn(info.archivePath, info.stripPrefix, stageDir, '');
+		if (result != 'OK')
+		{
+			deleteDirRecursive(stageDir);
+			return (result != null && result.length > 0) ? result : 'Extraction failed.';
+		}
+		#elseif desktop
+		var extractedOk = false;
+		var errOut = "";
+
+		#if windows
+		var lowArc = info.archivePath.toLowerCase();
+		var unrarPath:String = getUnrarPath();
+		if (lowArc.endsWith('.rar') && unrarPath != null)
+		{
+			try
+			{
+				var res = runProcessNoWindow(unrarPath, ['x', '-y', info.archivePath, stageDir]);
+				errOut = res.stderr;
+				if (res.code == 0) extractedOk = true;
+			}
+			catch (_:Dynamic) {}
+		}
+		#end
+
+		if (!extractedOk)
+		{
+			try
+			{
+				var res = runProcessNoWindow('tar', ['-xf', info.archivePath, '-C', stageDir]);
+				errOut = res.stderr;
+				if (res.code == 0) extractedOk = true;
+			}
+			catch (_:Dynamic) {}
+		}
+
+		if (!extractedOk)
+		{
+			var fallbackOk = false;
+			try
+			{
+				var checkTarget:String = stageDir;
+				if (info.stripPrefix != null && info.stripPrefix.length > 0)
+					checkTarget = stageDir + '/' + info.stripPrefix.substr(0, info.stripPrefix.length - 1);
+				if (FileSystem.exists(checkTarget) && FileSystem.isDirectory(checkTarget) && FileSystem.readDirectory(checkTarget).length > 0)
+				{
+					fallbackOk = true;
+				}
+				else if (FileSystem.exists(stageDir) && FileSystem.isDirectory(stageDir) && FileSystem.readDirectory(stageDir).length > 0)
+				{
+					fallbackOk = true;
+				}
+			}
+			catch (_:Dynamic) {}
+
+			#if windows
+			if (!fallbackOk)
+			{
+				var lowArc = info.archivePath.toLowerCase();
+				if (lowArc.endsWith('.zip'))
+				{
+					// fallback 1: pure Haxe zip reader (avoids Windows bsdtar huffman table bugs)
+					try
+					{
+						deleteDirRecursive(stageDir);
+						ensureDirRecursive(stageDir);
+						var inp = sys.io.File.read(info.archivePath, true);
+						var entries = haxe.zip.Reader.readZip(inp);
+						inp.close();
+						for (entry in entries)
+						{
+							var fName:String = entry.fileName != null ? entry.fileName.replace('\\', '/') : '';
+							if (fName.length == 0) continue;
+							while (fName.startsWith('/')) fName = fName.substr(1);
+							if (fName.contains('..')) continue;
+							var destPath = stageDir + '/' + fName;
+							if (fName.endsWith('/'))
+							{
+								ensureDirRecursive(destPath);
+							}
+							else
+							{
+								var slashIdx:Int = destPath.lastIndexOf('/');
+								if (slashIdx > 0) ensureDirRecursive(destPath.substr(0, slashIdx));
+								haxe.zip.Tools.uncompress(entry);
+								sys.io.File.saveBytes(destPath, entry.data);
+							}
+						}
+						fallbackOk = true;
+					}
+					catch (_:Dynamic)
+					{
+						fallbackOk = false;
+					}
+					// fallback 2:.NET ZipFile via PowerShell (handles Deflate64 / Zip64 edge cases)
+					if (!fallbackOk)
+					{
+						try
+						{
+							deleteDirRecursive(stageDir);
+							ensureDirRecursive(stageDir);
+							var psArc = info.archivePath.replace("'", "''");
+							var psDst = stageDir.replace("'", "''");
+							var psCmd = "Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory('" + psArc + "', '" + psDst + "')";
+							var psProc = new Process('powershell', ['-NoProfile', '-NonInteractive', '-Command', psCmd]);
+							var psErr:String = psProc.stderr.readAll().toString();
+							var psCode:Int = psProc.exitCode();
+							psProc.close();
+							if (psCode == 0) fallbackOk = true;
+							else if (psErr.trim().length > 0) errOut = psErr;
+						}
+						catch (_:Dynamic) {}
+					}
+				}
+			}
+			#end
+			if (!fallbackOk)
+			{
+				deleteDirRecursive(stageDir);
+				return errOut.trim().length > 0 ? errOut.trim() : 'Extraction failed.';
+			}
+		}
+
+		// clean __MACOSX if created
+		if (FileSystem.exists(stageDir + '/__MACOSX'))
+			deleteDirRecursive(stageDir + '/__MACOSX');
+		#end
+
+		var sourceRoot:String = stageDir;
+		#if desktop
+		if (info.stripPrefix.length > 0)
+		{
+			var candidate = stageDir + '/' + info.stripPrefix.substr(0, info.stripPrefix.length - 1);
+			if (FileSystem.exists(candidate) && FileSystem.isDirectory(candidate))
+				sourceRoot = candidate;
+			else
+			{
+				deleteDirRecursive(stageDir);
+				return 'Expected wrapped mod folder "${info.stripPrefix}" was not found after extraction.';
+			}
+		}
+		#end
+
+		if (FileSystem.exists(finalDest))
+			deleteDirRecursive(finalDest);
+
+		var moved = false;
+		try
+		{
+			FileSystem.rename(sourceRoot, finalDest);
+			moved = FileSystem.exists(finalDest);
+		}
+		catch (_:Dynamic)
+		{
+			moved = false;
+		}
+		if (!moved)
+			copyDirRecursive(sourceRoot, finalDest);
+
+		if (FileSystem.exists(stageDir))
+			deleteDirRecursive(stageDir);
+
+		return null;
+	}
+
+	static function normalizePath(raw:String):String
+	{
+		var s = raw.replace('\\', '/').trim();
+		while (s.startsWith('./')) s = s.substr(2);
+		while (s.startsWith('/')) s = s.substr(1);
+		return s;
+	}
+
+	static function isIgnoredPath(norm:String):Bool
+	{
+		var lower = norm.toLowerCase();
+		return lower.startsWith('__macosx/') || lower == '__macosx' || lower.endsWith('/.ds_store') || lower == '.ds_store' || lower.endsWith('/thumbs.db') || lower.contains('..');
+	}
+
+	static function sanitizeFolderName(raw:String):String
+	{
+		if (raw == null) return '';
+		var bad = ~/[<>:"\/\\|?*\x00-\x1F]/g;
+		var s = bad.replace(raw.trim(), '_');
+		while (s.endsWith('.') || s.endsWith(' ')) s = s.substr(0, s.length - 1);
+		return s.trim();
+	}
+
+	static function getTempPreviewRoot():String
+	{
+		#if android
+		return mobile.StorageUtil.getModsDirectory() + '.preview_tmp';
+		#else
+		var tmp:String = Sys.getEnv('TEMP');
+		if (tmp == null || tmp.length == 0) tmp = Sys.getEnv('TMP');
+		if (tmp == null || tmp.length == 0) tmp = '.';
+		return Path.addTrailingSlash(tmp) + 'UlisegasModPreview';
+		#end
+	}
+
+	static function ensureDirRecursive(dir:String)
+	{
+		if (dir == null || dir.length == 0) return;
+		var clean = dir.replace('\\', '/');
+		if (clean.endsWith('/')) clean = clean.substr(0, clean.length - 1);
+		if (clean.length == 0 || FileSystem.exists(clean)) return;
+
+		var parts:Array<String> = clean.split('/');
+		var cur = clean.startsWith('/') ? '/' : '';
+		for (i in 0...parts.length)
+		{
+			var part:String = parts[i];
+			if (part.length == 0) continue;
+			if (i == 0 && part.endsWith(':'))
+				cur = part;
+			else
+				cur += (cur.length == 0 || cur.endsWith('/') ? '' : '/') + part;
+			if (!FileSystem.exists(cur) && !cur.endsWith(':'))
+			{
+				try FileSystem.createDirectory(cur) catch (_:Dynamic) {}
+			}
+		}
+	}
+
+	static function copyDirRecursive(src:String, dst:String)
+	{
+		ensureDirRecursive(dst);
+		for (entry in FileSystem.readDirectory(src))
+		{
+			var sp = src + '/' + entry;
+			var dp = dst + '/' + entry;
+			if (FileSystem.isDirectory(sp))
+				copyDirRecursive(sp, dp);
+			else
+				File.copy(sp, dp);
+		}
+	}
+
+	static function deleteDirRecursive(dir:String)
+	{
+		if (dir == null || !FileSystem.exists(dir)) return;
+		var clean = dir.replace('\\', '/');
+		if (clean.endsWith('/')) clean = clean.substr(0, clean.length - 1);
+		try
+		{
+			for (entry in FileSystem.readDirectory(clean))
+			{
+				var full = clean + '/' + entry;
+				if (FileSystem.isDirectory(full))
+					deleteDirRecursive(full);
+				else
+					FileSystem.deleteFile(full);
+			}
+			FileSystem.deleteDirectory(clean);
+		}
+		catch (_:Dynamic) {}
+	}
+
+	static function runProcessNoWindow(cmd:String, args:Array<String>):{code:Int, stdout:String, stderr:String}
+	{
+		var outStr = "";
+		var errStr = "";
+		var code = -1;
+		#if sys
+		try
+		{
+			var proc = new sys.io.Process(cmd, args);
+			var outBytes = new haxe.io.BytesOutput();
+			var errBytes = new haxe.io.BytesOutput();
+
+			var t1 = sys.thread.Thread.create(function() {
+				try
+				{
+					var b = proc.stdout.readAll();
+					outBytes.writeBytes(b, 0, b.length);
+				}
+				catch (_:Dynamic) {}
+			});
+			var t2 = sys.thread.Thread.create(function() {
+				try
+				{
+					var b = proc.stderr.readAll();
+					errBytes.writeBytes(b, 0, b.length);
+				}
+				catch (_:Dynamic) {}
+			});
+
+			code = proc.exitCode();
+			proc.close();
+
+			outStr = outBytes.getBytes().toString();
+			errStr = errBytes.getBytes().toString();
+		}
+		catch (_:Dynamic) {}
+		#end
+		return {code: code, stdout: outStr, stderr: errStr};
+	}
+
+	static function getUnrarPath():String
+	{
+		#if windows
+		var candidates:Array<String> = [
+			'C:/Program Files/WinRAR/UnRAR.exe',
+			'C:/Program Files/WinRAR/WinRAR.exe',
+			'C:/Program Files (x86)/WinRAR/UnRAR.exe',
+			'C:/Program Files/7-Zip/7z.exe',
+			'C:/Program Files (x86)/7-Zip/7z.exe'
+		];
+		for (c in candidates)
+		{
+			if (FileSystem.exists(c)) return c;
+		}
+		#end
+		return null;
+	}
+}

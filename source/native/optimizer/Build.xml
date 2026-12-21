@@ -1,0 +1,82 @@
+<xml>
+	<pragma once="true" />
+	<set name="OPT_ROOT" value="${this_dir}" />
+	<set name="VORBIS_ROOT" value="${OPT_ROOT}/../vorbisenc" />
+	<set name="HXCPP_CACHE_MB" value="12288" unless="HXCPP_CACHE_MB" />
+	<set name="ULI_ORIG_HXCPP_CONFIG" value="${HXCPP_CONFIG}" if="HXCPP_CONFIG" />
+	<set name="HXCPP_CONFIG" value="${OPT_ROOT}/../toolchain/uli_exes.xml" if="android || windows" unless="debug" />
+
+	<files id="ulisegas_optimizer_cpp">
+		<tag value="release" if="android" unless="debug" />
+		<compilerflag value="-O3" unless="windows" />
+		<compilerflag value="-I${VORBIS_ROOT}/include" />
+		<compilerflag value="-I${VORBIS_ROOT}/src" />
+		<compilerflag value="-wd4244" if="windows" />
+		<compilerflag value="-wd4305" if="windows" />
+		<compilerflag value="-wd4267" if="windows" />
+		<compilerflag value="-wd4996" if="windows" />
+		<file name="${OPT_ROOT}/NativePngCodec.cpp" />
+		<file name="${OPT_ROOT}/NativeVorbisBridge.cpp" />
+		<file name="${OPT_ROOT}/NativeLanUtil.cpp" />
+		<file name="${OPT_ROOT}/astc_decomp.cpp" />
+		<file name="${OPT_ROOT}/NativeAstcDecoder.cpp" />
+	</files>
+
+	<files id="ulisegas_vorbisenc">
+		<tag value="release" if="android" unless="debug" />
+		<compilerflag value="-O3" unless="windows" />
+		<compilerflag value="-I${VORBIS_ROOT}/include" />
+		<compilerflag value="-I${VORBIS_ROOT}/src" />
+		<compilerflag value="-wd4244" if="windows" />
+		<compilerflag value="-wd4305" if="windows" />
+		<compilerflag value="-wd4267" if="windows" />
+		<compilerflag value="-wd4996" if="windows" />
+		<compilerflag value="-Wno-unused-variable" unless="windows" />
+		<compilerflag value="-Wno-unused-function" unless="windows" />
+		<file name="${VORBIS_ROOT}/src/bitwise.c" />
+		<file name="${VORBIS_ROOT}/src/framing.c" />
+		<file name="${VORBIS_ROOT}/src/mdct.c" />
+		<file name="${VORBIS_ROOT}/src/smallft.c" />
+		<file name="${VORBIS_ROOT}/src/block.c" />
+		<file name="${VORBIS_ROOT}/src/envelope.c" />
+		<file name="${VORBIS_ROOT}/src/window.c" />
+		<file name="${VORBIS_ROOT}/src/lsp.c" />
+		<file name="${VORBIS_ROOT}/src/lpc.c" />
+		<file name="${VORBIS_ROOT}/src/analysis.c" />
+		<file name="${VORBIS_ROOT}/src/synthesis.c" />
+		<file name="${VORBIS_ROOT}/src/psy.c" />
+		<file name="${VORBIS_ROOT}/src/info.c" />
+		<file name="${VORBIS_ROOT}/src/floor1.c" />
+		<file name="${VORBIS_ROOT}/src/floor0.c" />
+		<file name="${VORBIS_ROOT}/src/res0.c" />
+		<file name="${VORBIS_ROOT}/src/mapping0.c" />
+		<file name="${VORBIS_ROOT}/src/registry.c" />
+		<file name="${VORBIS_ROOT}/src/codebook.c" />
+		<file name="${VORBIS_ROOT}/src/sharedbook.c" />
+		<file name="${VORBIS_ROOT}/src/lookup.c" />
+		<file name="${VORBIS_ROOT}/src/bitrate.c" />
+		<file name="${VORBIS_ROOT}/src/vorbisenc.c" />
+	</files>
+
+	<files id="haxe">
+		<!-- Force Clang on Android to consume the generated hxcpp.h.gch PCH (-Os / -fdata-sections are applied post-toolchain in uli_exes.xml) -->
+		<compilerflag value="-include" if="android" unless="NO_PRECOMPILED_HEADERS" />
+		<compilerflag value="hxcpp.h" if="android" unless="NO_PRECOMPILED_HEADERS" />
+	</files>
+
+	<target id="haxe">
+		<files id="ulisegas_optimizer_cpp" />
+		<files id="ulisegas_vorbisenc" />
+		<flag value="-fuse-ld=lld" if="android" unless="debug" />
+		<flag value="-Wl,--gc-sections" if="android" unless="fast_dev" />
+		<flag value="-Wl,--icf=safe" if="android" unless="debug || fast_dev" />
+		<flag value="-Wl,--pack-dyn-relocs=android" if="android" unless="debug || fast_dev" />
+		<flag value="-Wl,-O2" if="android" unless="debug || fast_dev" />
+		<flag value="-OPT:REF,ICF" if="windows" unless="debug || fast_dev" />
+		<flag value="/INCREMENTAL" if="windows fast_dev" unless="debug" />
+		<lib name="-latomic" if="android" />
+		<lib name="iphlpapi.lib" if="windows" />
+		<lib name="ws2_32.lib" if="windows" />
+		<lib name="shell32.lib" if="windows" />
+	</target>
+</xml>

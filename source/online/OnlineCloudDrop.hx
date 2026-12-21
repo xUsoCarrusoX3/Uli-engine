@@ -1,0 +1,593 @@
+package online;
+
+import haxe.io.Bytes;
+#if sys
+import sys.FileSystem;
+import sys.io.File;
+import sys.net.Host;
+import sys.ssl.Socket as SslSocket;
+#end
+
+using StringTools;
+
+class OnlineCloudDrop
+{
+	public static inline final MAX_PART_BYTES:Int = 10 * 1024 * 1024; // 10 MB per bundle part: faster failover & far fewer catbox/host mid-stream drops
+	public static var lastError:String = '';
+	#if sys
+	static var _cooldownMutex:sys.thread.Mutex = new sys.thread.Mutex();
+	static var _hostCooldownUntil:Map<String, Float> = new Map();
+	static inline final HOST_COOLDOWN_SEC:Float = 120.0;
+
+	static function isHostCooledDown(hostKey:String):Bool
+	{
+		var now = Sys.time();
+		_cooldownMutex.acquire();
+		var until:Null<Float> = _hostCooldownUntil.get(hostKey);
+		_cooldownMutex.release();
+		return until != null && now < until;
+	}
+
+	static function markHostFailed(hostKey:String)
+	{
+		_cooldownMutex.acquire();
+		_hostCooldownUntil.set(hostKey, Sys.time() + HOST_COOLDOWN_SEC);
+		_cooldownMutex.release();
+	}
+
+	static function markHostHealthy(hostKey:String)
+	{
+		_cooldownMutex.acquire();
+		_hostCooldownUntil.remove(hostKey);
+		_cooldownMutex.release();
+	}
+	#end
+
+	public static function extractHostKey(url:String):String
+	{
+		if (url == null) return '';
+		var low = url.toLowerCase();
+		if (low.indexOf('tmpfiles.org') >= 0) return 'tmpfiles';
+		if (low.indexOf('litterbox.catbox.moe') >= 0) return 'litterbox';
+		if (low.indexOf('catbox.moe') >= 0) return 'catbox';
+		if (low.indexOf('uguu.se') >= 0) return 'uguu';
+		if (low.indexOf('x0.at') >= 0) return 'x0';
+		if (low.indexOf('ulisegas-online-backup.netlify.app') >= 0) return 'netlify';
+		return '';
+	}
+
+	public static function markProviderBlocked(keyOrUrl:String)
+	{
+		#if sys
+		if (keyOrUrl == null || keyOrUrl.length == 0) return;
+		var key = keyOrUrl.indexOf('://') >= 0 ? extractHostKey(keyOrUrl) : keyOrUrl.trim().toLowerCase();
+		if (key.length > 0) markHostFailed(key);
+		#end
+	}
+
+	public static function isAllowedDropUrl(url:String):Bool
+	{
+		if (url == null) return false;
+		var u = url.trim();
+		if (!u.startsWith('https://')) return false;
+		var rest = u.substr(8);
+		var slash = rest.indexOf('/');
+		var host = (slash >= 0 ? rest.substr(0, slash) : rest).toLowerCase();
+		return host == 'catbox.moe' || host.endsWith('.catbox.moe')
+			|| host == 'uguu.se' || host.endsWith('.uguu.se')
+			|| host == 'tmpfiles.org' || host.endsWith('.tmpfiles.org')
+			|| host == 'x0.at'
+			|| host == '0x0.st'
+			|| host == 'ulisegas-online-backup.netlify.app';
+	}
+
+	#if sys
+	public static function uploadBundleFile(filePath:String, ?onProgress:Float->Void, ?outMeta:{host:String, err:String}, ?excludeKeys:Array<String>):String
+	{
+		if (filePath == null || !FileSystem.exists(filePath))
+		{
+			var missErr = 'missing bundle file';
+			lastError = missErr;
+			if (outMeta != null) outMeta.err = missErr;
+			return null;
+		}
+		var errBuf:Array<String> = [];
+		var maxFracSeen = 0.0;
+		var monoProg:Float->Void = (onProgress == null) ? null : function(f:Float)
+		{
+			if (f > maxFracSeen) maxFracSeen = f;
+			onProgress(maxFracSeen);
+		};
+
+		// prioritize globally operational & direct binary hosts first, skipping explicitly failed hosts when failing over for a blocked peer
+		var providers:Array<{key:String, host:String, path:String, field:String, extra:Map<String, String>}> = [
+			{key: 'tmpfiles', host: 'tmpfiles.org', path: '/api/v1/upload', field: 'file', extra: null},
+			{key: 'catbox', host: 'catbox.moe', path: '/user/api.php', field: 'fileToUpload', extra: ['reqtype' => 'fileupload']},
+			{key: 'litterbox', host: 'litterbox.catbox.moe', path: '/resources/internals/api.php', field: 'fileToUpload', extra: ['reqtype' => 'fileupload', 'time' => '1h']},
+			{key: 'x0', host: 'x0.at', path: '/', field: 'file', extra: null},
+			{key: 'uguu', host: 'uguu.se', path: '/upload?output=text', field: 'files[]', extra: null},
+			{key: 'netlify', host: 'ulisegas-online-backup.netlify.app', path: '/api/drop', field: 'file', extra: null}
+		];
+
+		// try healthy hosts first; pass 2: retry any cooled-down hosts only if every healthy host failed
+		for (pass in 0...2)
+		{
+			for (prov in providers)
+			{
+				if (excludeKeys != null && excludeKeys.contains(prov.key)) continue;
+				var cooled:Bool = isHostCooledDown(prov.key);
+				if (pass == 0 && cooled) continue;
+				if (pass == 1 && !cooled) continue;
+				var pErr = {err: ''};
+				var url = uploadMultipartHttps(prov.host, prov.path, prov.field, filePath, monoProg, pErr, prov.extra);
+				if (url != null && isAllowedDropUrl(url))
+				{
+					markHostHealthy(prov.key);
+					lastError = '';
+					if (outMeta != null) { outMeta.host = prov.host; outMeta.err = errBuf.join('; '); }
+					return url;
+				}
+				markHostFailed(prov.key);
+				if (pErr.err.length > 0) errBuf.push('${prov.key}: ' + pErr.err);
+			}
+		}
+
+		var finalErr = errBuf.length > 0 ? errBuf.join(' | ') : 'upload returned invalid URL';
+		lastError = finalErr;
+		if (outMeta != null) outMeta.err = finalErr;
+		return null;
+	}
+
+	public static function downloadAndFeed(url:String, onFrame:Bytes->Void, ?isCancelled:Void->Bool, ?onProgress:Int->Int->Void, ?outErr:{err:String}, ?fedFramesRef:{count:Int}):Bool
+	{
+		if (!isAllowedDropUrl(url) || onFrame == null)
+		{
+			var msg = 'blocked or invalid URL';
+			lastError = msg;
+			if (outErr != null) outErr.err = msg;
+			return false;
+		}
+		var curUrl = url.trim();
+		var streamBuf = Bytes.alloc(262144);
+		var streamLen = 0;
+		var readTmp = Bytes.alloc(131072);
+		var totalRead = 0;
+		var expectedTotalLen = -1;
+		var lastProgReport = 0;
+		var framesSeenThisCall = 0;
+		var skipFrames:Int = (fedFramesRef != null && fedFramesRef.count > 0) ? fedFramesRef.count : 0;
+
+		function pushData(src:Bytes, len:Int):Bool
+		{
+			if (len <= 0) return true;
+			var needed = streamLen + len;
+			if (needed > streamBuf.length)
+			{
+				var cap = streamBuf.length * 2;
+				while (cap < needed) cap *= 2;
+				var grown = Bytes.alloc(cap);
+				if (streamLen > 0) grown.blit(0, streamBuf, 0, streamLen);
+				streamBuf = grown;
+			}
+			streamBuf.blit(streamLen, src, 0, len);
+			streamLen = needed;
+
+			var consumed = 0;
+			while (streamLen - consumed >= 4)
+			{
+				var fLen = readU32BE(streamBuf, consumed);
+				if (fLen < 0 || fLen > 2097152) return false;
+				if (streamLen - consumed < 4 + fLen) break;
+				var frame = streamBuf.sub(consumed + 4, fLen);
+				consumed += 4 + fLen;
+				framesSeenThisCall++;
+				if (framesSeenThisCall > skipFrames)
+				{
+					if (fedFramesRef != null) fedFramesRef.count = framesSeenThisCall;
+					onFrame(frame);
+				}
+			}
+			if (consumed > 0)
+			{
+				var rem = streamLen - consumed;
+				if (rem > 0) streamBuf.blit(0, streamBuf, consumed, rem);
+				streamLen = rem;
+			}
+			return true;
+		}
+
+		var redirectCount = 0;
+		var resumeCount = 0;
+		while (redirectCount < 4 && resumeCount <= 3)
+		{
+			if (isCancelled != null && isCancelled())
+			{
+				if (outErr != null) outErr.err = 'cancelled';
+				return false;
+			}
+			var parsed = parseHttpsUrl(curUrl);
+			if (parsed == null)
+			{
+				var msg = 'bad HTTPS URL';
+				lastError = msg;
+				if (outErr != null) outErr.err = msg;
+				return false;
+			}
+
+			var sock:SslSocket = null;
+			var wantResume = (totalRead > 0 && expectedTotalLen > 0 && totalRead < expectedTotalLen);
+			try
+			{
+				sock = new SslSocket();
+				sock.verifyCert = false;
+				try { sock.setHostname(parsed.host); } catch (_:Dynamic) {}
+				sock.setTimeout(15.0);
+				sock.connect(new Host(parsed.host), parsed.port);
+				sock.setTimeout(35.0);
+
+				var rangeHdr = wantResume ? ('Range: bytes=$totalRead-\r\n') : '';
+				var req = 'GET ${parsed.path} HTTP/1.1\r\n'
+					+ 'Host: ${parsed.host}\r\n'
+					+ 'User-Agent: curl/8.7.1 (UliEngine)\r\n'
+					+ 'Accept: */*\r\n'
+					+ rangeHdr
+					+ 'Connection: close\r\n\r\n';
+				sock.output.writeString(req);
+				sock.output.flush();
+
+				var statusLine = sock.input.readLine();
+				var statusParts = statusLine.split(' ');
+				var statusCode:Int = statusParts.length >= 2 ? Std.parseInt(statusParts[1]) : 0;
+				var location:String = null;
+				var isChunked = false;
+				var contentLength = -1;
+				while (true)
+				{
+					var line = sock.input.readLine();
+					if (line.length == 0) break;
+					var low = line.toLowerCase();
+					if (low.startsWith('location:')) location = line.substr(9).trim();
+					else if (low.startsWith('transfer-encoding:') && low.indexOf('chunked') >= 0) isChunked = true;
+					else if (low.startsWith('content-length:'))
+					{
+						var cl = Std.parseInt(line.substr(15).trim());
+						if (cl != null) contentLength = cl;
+					}
+				}
+
+				if ((statusCode == 301 || statusCode == 302 || statusCode == 303 || statusCode == 307 || statusCode == 308) && location != null)
+				{
+					try { sock.close(); } catch (_:Dynamic) {}
+					if (location.startsWith('/')) curUrl = 'https://${parsed.host}$location';
+					else curUrl = location;
+					if (!isAllowedDropUrl(curUrl))
+					{
+						var msg = 'disallowed redirect host';
+						lastError = msg;
+						if (outErr != null) outErr.err = msg;
+						return false;
+					}
+					redirectCount++;
+					continue;
+				}
+				if (statusCode < 200 || statusCode >= 300)
+				{
+					try { sock.close(); } catch (_:Dynamic) {}
+					var msg = 'HTTP $statusCode from ${parsed.host}';
+					lastError = msg;
+					if (outErr != null) outErr.err = msg;
+					return false;
+				}
+
+				if (wantResume && statusCode != 206)
+				{
+					// host ignored range header and sent full body from byte 0: reset byte parser, keep skipFrames
+					streamLen = 0;
+					totalRead = 0;
+					framesSeenThisCall = 0;
+					skipFrames = (fedFramesRef != null && fedFramesRef.count > 0) ? fedFramesRef.count : 0;
+					expectedTotalLen = contentLength;
+				}
+				else if (!wantResume && contentLength > 0)
+				{
+					expectedTotalLen = contentLength;
+				}
+
+				var bodyTarget:Int = (wantResume && statusCode == 206 && expectedTotalLen > 0)
+					? expectedTotalLen
+					: ((contentLength > 0) ? (totalRead + contentLength) : -1);
+				var droppedEarly = false;
+
+				if (isChunked)
+				{
+					while (true)
+					{
+						if (isCancelled != null && isCancelled()) { try { sock.close(); } catch (_:Dynamic) {} return false; }
+						var sizeLine = sock.input.readLine().trim();
+						var semi = sizeLine.indexOf(';');
+						if (semi >= 0) sizeLine = sizeLine.substr(0, semi).trim();
+						var chunkLen = Std.parseInt('0x' + sizeLine);
+						if (chunkLen == null || chunkLen <= 0) break;
+						var remChunk:Int = chunkLen;
+						while (remChunk > 0)
+						{
+							var want = Std.int(Math.min(readTmp.length, remChunk));
+							var n = sock.input.readBytes(readTmp, 0, want);
+							if (n <= 0) break;
+							if (!pushData(readTmp, n)) { try { sock.close(); } catch (_:Dynamic) {} return false; }
+							remChunk -= n;
+							totalRead += n;
+							if (onProgress != null && (totalRead - lastProgReport >= 131072 || remChunk == 0))
+							{
+								lastProgReport = totalRead;
+								try { onProgress(totalRead, expectedTotalLen); } catch (_:Dynamic) {}
+							}
+						}
+						try { sock.input.readLine(); } catch (_:Dynamic) {}
+					}
+				}
+				else
+				{
+					while (bodyTarget < 0 || totalRead < bodyTarget)
+					{
+						if (isCancelled != null && isCancelled()) { try { sock.close(); } catch (_:Dynamic) {} return false; }
+						var want = (bodyTarget >= 0) ? Std.int(Math.min(readTmp.length, bodyTarget - totalRead)) : readTmp.length;
+						var n = 0;
+						try { n = sock.input.readBytes(readTmp, 0, want); }
+						catch (_:haxe.io.Eof) { droppedEarly = (bodyTarget > 0 && totalRead < bodyTarget); break; }
+						if (n <= 0) { droppedEarly = (bodyTarget > 0 && totalRead < bodyTarget); break; }
+						if (!pushData(readTmp, n))
+						{
+							var fMsg = 'corrupt frame length in bundle';
+							lastError = fMsg;
+							if (outErr != null) outErr.err = fMsg;
+							try { sock.close(); } catch (_:Dynamic) {}
+							return false;
+						}
+						totalRead += n;
+						if (onProgress != null && (totalRead - lastProgReport >= 131072 || (bodyTarget >= 0 && totalRead >= bodyTarget)))
+						{
+							lastProgReport = totalRead;
+							try { onProgress(totalRead, expectedTotalLen); } catch (_:Dynamic) {}
+						}
+					}
+				}
+
+				try { sock.close(); } catch (_:Dynamic) {}
+				if (droppedEarly && expectedTotalLen > 0 && totalRead > 0 && totalRead < expectedTotalLen && resumeCount < 3)
+				{
+					resumeCount++;
+					Sys.sleep(0.35 * resumeCount);
+					continue;
+				}
+				if (totalRead <= 0)
+				{
+					var msg = 'empty response body from ${parsed.host}';
+					lastError = msg;
+					if (outErr != null) outErr.err = msg;
+					return false;
+				}
+				if (streamLen != 0)
+				{
+					var msg = 'truncated bundle ($streamLen leftover bytes)';
+					lastError = msg;
+					if (outErr != null) outErr.err = msg;
+					return false;
+				}
+				return true;
+			}
+			catch (e:Dynamic)
+			{
+				if (sock != null) try { sock.close(); } catch (_:Dynamic) {}
+				if (expectedTotalLen > 0 && totalRead > 0 && totalRead < expectedTotalLen && resumeCount < 3)
+				{
+					resumeCount++;
+					Sys.sleep(0.40 * resumeCount);
+					continue;
+				}
+				var msg = '${parsed.host}: ' + Std.string(e);
+				lastError = msg;
+				if (outErr != null) outErr.err = msg;
+				return false;
+			}
+		}
+		return false;
+	}
+
+	static function uploadMultipartHttps(host:String, path:String, fieldName:String, filePath:String, ?onProgress:Float->Void, ?outErr:{err:String}, ?extraFields:Map<String, String>):String
+	{
+		var sock:SslSocket = null;
+		var inp:sys.io.FileInput = null;
+		try
+		{
+			var fileSize:Int = FileSystem.stat(filePath).size;
+			if (fileSize <= 0)
+			{
+				if (outErr != null) outErr.err = 'empty part file';
+				return null;
+			}
+
+			var boundary = '----UliEngineDrop' + Std.random(99999999);
+			var preBuf = new StringBuf();
+			if (extraFields != null)
+			{
+				for (fk => fv in extraFields)
+				{
+					preBuf.add('--');
+					preBuf.add(boundary);
+					preBuf.add('\r\nContent-Disposition: form-data; name="');
+					preBuf.add(fk);
+					preBuf.add('"\r\n\r\n');
+					preBuf.add(fv);
+					preBuf.add('\r\n');
+				}
+			}
+			preBuf.add('--');
+			preBuf.add(boundary);
+			preBuf.add('\r\nContent-Disposition: form-data; name="');
+			preBuf.add(fieldName);
+			preBuf.add('"; filename="mod_bundle.upak"\r\nContent-Type: application/octet-stream\r\n\r\n');
+			var prefix = Bytes.ofString(preBuf.toString());
+			var suffix = Bytes.ofString('\r\n--$boundary--\r\n');
+			var contentLen:Int = prefix.length + fileSize + suffix.length;
+
+			sock = new SslSocket();
+			sock.verifyCert = false;
+			try { sock.setHostname(host); } catch (_:Dynamic) {}
+			sock.setTimeout(12.0);
+			sock.connect(new Host(host), 443);
+			sock.setTimeout(30.0);
+
+			var headers = 'POST $path HTTP/1.1\r\n'
+				+ 'Host: $host\r\n'
+				+ 'User-Agent: curl/8.7.1 (UliEngine)\r\n'
+				+ 'Accept: */*\r\n'
+				+ 'Content-Type: multipart/form-data; boundary=$boundary\r\n'
+				+ 'Content-Length: $contentLen\r\n'
+				+ 'Connection: close\r\n\r\n';
+			sock.output.writeString(headers);
+			sock.output.writeFullBytes(prefix, 0, prefix.length);
+
+			inp = File.read(filePath, true);
+			var buf = Bytes.alloc(262144);
+			var sent = 0;
+			var lastCbBytes = 0;
+			while (sent < fileSize)
+			{
+				var toRead = Std.int(Math.min(buf.length, fileSize - sent));
+				var n = 0;
+				try { n = inp.readBytes(buf, 0, toRead); } catch (_:haxe.io.Eof) { break; }
+				if (n <= 0) break;
+				sock.output.writeFullBytes(buf, 0, n);
+				sent += n;
+				if (onProgress != null && (sent - lastCbBytes >= 131072 || sent >= fileSize))
+				{
+					lastCbBytes = sent;
+					onProgress(sent / Math.max(1, fileSize));
+				}
+			}
+			inp.close();
+			inp = null;
+
+			sock.output.writeFullBytes(suffix, 0, suffix.length);
+			sock.output.flush();
+
+			// parse HTTP status & response headers immediately instead of waiting on EOF
+			var statusLine = sock.input.readLine();
+			var stParts = statusLine.split(' ');
+			var statusCode:Int = stParts.length >= 2 ? Std.parseInt(stParts[1]) : 0;
+			var isChunked = false;
+			var respLen = -1;
+			while (true)
+			{
+				var hLine = sock.input.readLine();
+				if (hLine.length == 0) break;
+				var low = hLine.toLowerCase();
+				if (low.startsWith('transfer-encoding:') && low.indexOf('chunked') >= 0) isChunked = true;
+				else if (low.startsWith('content-length:'))
+				{
+					var cl = Std.parseInt(hLine.substr(15).trim());
+					if (cl != null) respLen = cl;
+				}
+			}
+
+			var bodyStr = '';
+			if (isChunked || respLen < 0)
+			{
+				for (_ in 0...16)
+				{
+					var ln:String = null;
+					try { ln = sock.input.readLine(); } catch (_:Dynamic) { break; }
+					if (ln == null) break;
+					var tr = ln.trim();
+					if (tr.startsWith('https://')) { bodyStr = tr; break; }
+					if (bodyStr.length < 512) bodyStr += tr + ' ';
+				}
+			}
+			else if (respLen > 0)
+			{
+				var maxRead = Std.int(Math.min(respLen, 4096));
+				var rbuf = Bytes.alloc(maxRead);
+				var got = 0;
+				while (got < maxRead)
+				{
+					var n = 0;
+					try { n = sock.input.readBytes(rbuf, got, maxRead - got); } catch (_:Dynamic) { break; }
+					if (n <= 0) break;
+					got += n;
+				}
+				bodyStr = rbuf.sub(0, got).toString();
+			}
+			try { sock.close(); } catch (_:Dynamic) {}
+			sock = null;
+
+			if (statusCode < 200 || statusCode >= 300)
+			{
+				if (outErr != null)
+				{
+					var snippet = bodyStr.trim();
+					if (snippet.length > 80) snippet = snippet.substr(0, 80);
+					outErr.err = 'HTTP $statusCode' + (snippet.length > 0 ? ' ($snippet)' : '');
+				}
+				return null;
+			}
+
+			for (line in bodyStr.split('\n'))
+			{
+				var t = line.trim();
+				if (t.startsWith('https://')) return t;
+				var jsonUrlIdx = t.indexOf('"https://tmpfiles.org/');
+				if (jsonUrlIdx < 0) jsonUrlIdx = t.indexOf('"http://tmpfiles.org/');
+				if (jsonUrlIdx >= 0)
+				{
+					var sub = t.substr(jsonUrlIdx + 1);
+					var qEnd = sub.indexOf('"');
+					if (qEnd > 0)
+					{
+						var rawTmp = sub.substr(0, qEnd).replace('http://tmpfiles.org/', 'https://tmpfiles.org/');
+						if (rawTmp.indexOf('https://tmpfiles.org/dl/') < 0)
+							rawTmp = rawTmp.replace('https://tmpfiles.org/', 'https://tmpfiles.org/dl/');
+						return rawTmp;
+					}
+				}
+			}
+			if (outErr != null) outErr.err = 'HTTP $statusCode without URL';
+			return null;
+		}
+		catch (e:Dynamic)
+		{
+			if (inp != null) try { inp.close(); } catch (_:Dynamic) {}
+			if (sock != null) try { sock.close(); } catch (_:Dynamic) {}
+			if (outErr != null) outErr.err = Std.string(e);
+			return null;
+		}
+	}
+
+	static function parseHttpsUrl(url:String):{host:String, port:Int, path:String}
+	{
+		if (url == null || !url.startsWith('https://')) return null;
+		var rest = url.substr(8);
+		var slash = rest.indexOf('/');
+		var hostPort = slash >= 0 ? rest.substr(0, slash) : rest;
+		var path = slash >= 0 ? rest.substr(slash) : '/';
+		var colon = hostPort.indexOf(':');
+		var host = colon >= 0 ? hostPort.substr(0, colon) : hostPort;
+		var port = colon >= 0 ? Std.parseInt(hostPort.substr(colon + 1)) : 443;
+		if (port == null || port <= 0) port = 443;
+		return {host: host, port: port, path: path};
+	}
+
+	public static inline function writeU32BE(b:Bytes, pos:Int, val:Int)
+	{
+		b.set(pos, (val >>> 24) & 0xFF);
+		b.set(pos + 1, (val >>> 16) & 0xFF);
+		b.set(pos + 2, (val >>> 8) & 0xFF);
+		b.set(pos + 3, val & 0xFF);
+	}
+
+	static inline function readU32BE(b:Bytes, pos:Int):Int
+	{
+		return (b.get(pos) << 24) | (b.get(pos + 1) << 16) | (b.get(pos + 2) << 8) | b.get(pos + 3);
+	}
+	#end
+}

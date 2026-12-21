@@ -1,0 +1,17 @@
+<xml>
+	<section id="exes">
+		<include name="${ULI_ORIG_HXCPP_CONFIG}" section="exes" noerror="true" if="ULI_ORIG_HXCPP_CONFIG" />
+		<compiler id="android-gcc" if="android" unless="debug">
+			<flag value="-Os" tag="optim-std" />
+			<flag value="-O3" tag="release" />
+			<flag value="-fdata-sections" />
+			<flag value="-fmerge-all-constants" />
+		</compiler>
+		<compiler id="MSVC" if="windows" unless="debug">
+			<flag value="-Gy" />
+			<flag value="-Gw" />
+			<flag value="-GF" />
+			<flag value="-Zc:inline" unless="HXCPP_OPTIMIZE_LINK || HXCPP_LTCG_INCREMENTAL" />
+		</compiler>
+	</section>
+</xml>
