@@ -99,7 +99,7 @@ function isSupportedClientVersion(rawVersion) {
   const major = parseInt(m[1], 10);
   const minor = parseInt(m[2], 10);
   const patch = m[3] ? parseInt(m[3], 10) : 0;
-  return major > 5 || (major === 5 && (minor > 2 || (minor === 2 && patch >= 2)));
+  return major > 5 || (major === 5 && minor >= 3);
 }
 
 function matchesDraftBetaAllowlist(rawVersion, rawCommit, rawSourceHash) {
@@ -1644,14 +1644,14 @@ function handleJsonMessage(client, msg) {
           }
         }
 
-        // 2. Restrict server to Uli Engine v5.2.2+ builds
+        // 2. Restrict server to Uli Engine v5.3+ builds
         if (!isSupportedClientVersion(rawVersion)) {
           sendJson(client.ws, {
             t: 'error',
             code: 'OUTDATED_VERSION',
-            message: `Update required! Only Uli Engine v5.2.2+ can connect to Ulisegas Online (your build: ${rawVersion || 'unknown'}). Please update to v5.2.2+.`
+            message: `Update required! Only Uli Engine v5.3+ can connect to Ulisegas Online (your build: ${rawVersion || 'unknown'}). Please update to v5.3+.`
           });
-          setTimeout(() => { try { client.ws.close(4001, 'Outdated version (requires v5.2.2+)'); } catch (_) {} }, 800);
+          setTimeout(() => { try { client.ws.close(4001, 'Outdated version (requires v5.3+)'); } catch (_) {} }, 800);
           return;
         }
 
