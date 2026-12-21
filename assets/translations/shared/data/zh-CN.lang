@@ -1203,3 +1203,8 @@ changelog_v5111_3_title: "音频清理修复与 Codename 自定义加载界面"
 changelog_v5111_3_desc: "恢复了 Windows 端引擎声音覆盖类的编译优先级，修复退出 Codename 暂停菜单时的空指针崩溃，并通用支持通过 freeplaySongs.json 与 images/loading 加载自定义加载界面。"
 changelog_v5111_4_title: "V-Slice 视觉与本地化选项修复"
 changelog_v5111_4_desc: "优化了 V-Slice modchart 缩放、替代动作及对话/过场位置表现，并修复切换翻译语言后 Scroll Type 与 Scroll Speed 选项无法生效的问题。"
+
+changelog_sec_v53_main: "v5.3 更新内容"
+changelog_v53_1_title: "新增更多性能优化选项"
+changelog_v53_2_title: "修复 CNE 联机问题"
+changelog_v53_3_title: "新增切换服务器选项"

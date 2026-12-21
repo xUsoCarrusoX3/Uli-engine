@@ -1203,3 +1203,8 @@ changelog_v5111_3_title: "音声終了時の修正とCodenameローディング�
 changelog_v5111_3_desc: "Windows版の音声オーバーライド優先度を修正してCodenameポーズ終了時のクラッシュを解消し、freeplaySongs.jsonおよびimages/loadingからのカスタムローディング画面に汎用対応しました。"
 changelog_v5111_4_title: "V-Slice演出と翻訳時の設定修正"
 changelog_v5111_4_desc: "V-SliceのModchart拡縮・差分アニメーション・会話やカットシーン位置を改善し、翻訳言語使用時のScroll TypeとScroll Speed設定が正しく機能するよう修正しました。"
+
+changelog_sec_v53_main: "v5.3 の新機能"
+changelog_v53_1_title: "最適化設定を追加"
+changelog_v53_2_title: "CNE オンラインの修正"
+changelog_v53_3_title: "サーバー切替オプションを追加"

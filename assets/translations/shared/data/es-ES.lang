@@ -1219,3 +1219,8 @@ changelog_v5111_3_title: "Corrección de audio y pantallas de carga Codename"
 changelog_v5111_3_desc: "Se restauraron los overrides de sonido en Windows, se corrigió un crash al salir del menú de pausa en mods Codename y se añadió soporte general para sus pantallas de carga personalizadas."
 changelog_v5111_4_title: "Paridad V-Slice y opciones traducidas"
 changelog_v5111_4_desc: "Se mejoraron el escalado en modcharts, animaciones alternativas y posición de diálogos/cinemáticas V-Slice, y se corrigieron las opciones Scroll Type y Scroll Speed al usar traducciones."
+
+changelog_sec_v53_main: "Novedades en v5.3"
+changelog_v53_1_title: "Más opciones de optimización añadidas"
+changelog_v53_2_title: "Correcciones en CNE Online"
+changelog_v53_3_title: "Opción para cambiar de servidor añadida"

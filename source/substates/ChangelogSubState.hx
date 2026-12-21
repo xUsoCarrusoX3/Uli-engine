@@ -30,29 +30,23 @@ class ChangelogSubState extends MusicBeatSubstate
 	// confirm these notes with the user before shipping a release
 	public static final ENTRIES:Array<ChangelogEntry> = [
 		{
-			sectionKey: 'changelog_sec_v522_main',
-			sectionDef: 'What\'s New in v5.2.2',
-			titleKey: 'changelog_v522_1_title',
-			titleDef: 'Fixed VLC on PC (again)',
-			descKey: 'changelog_v522_1_desc',
+			sectionKey: 'changelog_sec_v53_main',
+			sectionDef: 'What\'s New in v5.3',
+			titleKey: 'changelog_v53_1_title',
+			titleDef: 'Added more optimization settings',
+			descKey: 'changelog_v53_1_desc',
 			descDef: ''
 		},
 		{
-			titleKey: 'changelog_v522_2_title',
-			titleDef: 'Fixed android video support',
-			descKey: 'changelog_v522_2_desc',
+			titleKey: 'changelog_v53_2_title',
+			titleDef: 'CNE Online fixes',
+			descKey: 'changelog_v53_2_desc',
 			descDef: ''
 		},
 		{
-			titleKey: 'changelog_v522_3_title',
-			titleDef: 'Fixed online issues',
-			descKey: 'changelog_v522_3_desc',
-			descDef: ''
-		},
-		{
-			titleKey: 'changelog_v522_4_title',
-			titleDef: 'Added Song Favorites',
-			descKey: 'changelog_v522_4_desc',
+			titleKey: 'changelog_v53_3_title',
+			titleDef: 'Added an option to change server',
+			descKey: 'changelog_v53_3_desc',
 			descDef: ''
 		}
 	];
