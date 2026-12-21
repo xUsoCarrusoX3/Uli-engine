@@ -1865,21 +1865,21 @@ class OnlineManager
 	}
 
 	#if sys
-	static function fetchOfficialServerUrls():Array<String>
+	static function fetchRawHttpsText(host:String, path:String, ?acceptHeader:String):String
 	{
-		var out:Array<String> = [];
 		try
 		{
 			var sock = new sys.ssl.Socket();
 			sock.verifyCert = false;
-			sock.setHostname(SERVERS_LIST_HOST);
+			sock.setHostname(host);
 			sock.setTimeout(5.0);
-			sock.connect(new sys.net.Host(SERVERS_LIST_HOST), 443);
+			sock.connect(new sys.net.Host(host), 443);
 			sock.handshake();
 
-			var req = 'GET $SERVERS_LIST_PATH HTTP/1.1\r\n'
-				+ 'Host: $SERVERS_LIST_HOST\r\n'
-				+ 'User-Agent: UlisegasEngine/2.1\r\n'
+			var req = 'GET $path HTTP/1.0\r\n'
+				+ 'Host: $host\r\n'
+				+ 'User-Agent: UliEngine/5.3\r\n'
+				+ (acceptHeader != null ? ('Accept: ' + acceptHeader + '\r\n') : '')
 				+ 'Connection: close\r\n\r\n';
 			var reqBytes = Bytes.ofString(req);
 			sock.output.writeFullBytes(reqBytes, 0, reqBytes.length);
@@ -1894,7 +1894,7 @@ class OnlineManager
 					var n = sock.input.readBytes(chunk, 0, chunk.length);
 					if (n <= 0) break;
 					buf.addBytes(chunk, 0, n);
-					if (buf.length > 16384) break;
+					if (buf.length > 262144) break;
 				}
 			}
 			catch (_:Dynamic) {}
@@ -1902,34 +1902,93 @@ class OnlineManager
 
 			var resp = buf.getBytes().toString();
 			var sep = resp.indexOf('\r\n\r\n');
-			if (sep >= 0)
+			if (sep < 0) return null;
+			var header = resp.substr(0, sep);
+			if (header.indexOf(' 200 ') < 0 && header.indexOf(' 200\r') < 0) return null;
+			return resp.substr(sep + 4);
+		}
+		catch (_:Dynamic)
+		{
+			return null;
+		}
+	}
+
+	static function fetchOfficialServerUrls():Array<String>
+	{
+		var out:Array<String> = [];
+		var namedList:Array<{name:String, url:String}> = [];
+
+		// 1. Discover every online_server* folder on GitHub and read its own data.json ({name, url})
+		var folders:Array<String> = [];
+		var dirBody = fetchRawHttpsText('api.github.com', '/repos/xUsoCarrusoX3/Uli-engine/contents', 'application/vnd.github+json');
+		if (dirBody != null && dirBody.length > 0)
+		{
+			try
 			{
-				var body = resp.substr(sep + 4);
-				var namedList:Array<{name:String, url:String}> = [];
-				for (line in body.split('\n'))
+				var entries:Dynamic = haxe.Json.parse(dirBody);
+				if (Std.isOfType(entries, Array))
 				{
-					var t = line.trim();
-					if (t.length == 0 || t.startsWith('#')) continue;
-					var label:String = '';
-					var rawAddr:String = t;
-					var pipeIdx = t.indexOf('|');
-					if (pipeIdx > 0)
+					for (ent in (cast entries : Array<Dynamic>))
 					{
-						label = t.substr(0, pipeIdx).trim();
-						rawAddr = t.substr(pipeIdx + 1).trim();
-					}
-					if ((rawAddr.startsWith('wss://') || rawAddr.startsWith('ws://')) && !out.contains(rawAddr))
-					{
-						out.push(rawAddr);
-						if (label.length > 0)
-							namedList.push({name: label, url: rawAddr});
+						if (ent == null || ent.type != 'dir' || ent.name == null) continue;
+						var dirName:String = Std.string(ent.name).trim();
+						if (dirName.startsWith('online_server') && !folders.contains(dirName))
+							folders.push(dirName);
 					}
 				}
-				if (namedList.length > 0)
-					_remoteNamedServers = namedList;
+			}
+			catch (_:Dynamic) {}
+		}
+		if (folders.length == 0)
+			folders = ['online_server', 'online_server_rust'];
+
+		for (folder in folders)
+		{
+			var metaBody = fetchRawHttpsText(SERVERS_LIST_HOST, '/xUsoCarrusoX3/Uli-engine/main/$folder/data.json');
+			if (metaBody == null || metaBody.length == 0) continue;
+			try
+			{
+				var meta:Dynamic = haxe.Json.parse(metaBody);
+				if (meta == null) continue;
+				var label:String = meta.name != null ? Std.string(meta.name).trim() : '';
+				var rawAddr:String = meta.url != null ? normalizeServerUrl(Std.string(meta.url)) : '';
+				if (label.length > 0)
+				{
+					if (rawAddr.length > 0 && !out.contains(rawAddr))
+						out.push(rawAddr);
+					namedList.push({name: label, url: rawAddr});
+				}
+			}
+			catch (_:Dynamic) {}
+		}
+
+		// 2. Also keep reading online_server/servers.txt as fallback / extra failover URLs
+		var body = fetchRawHttpsText(SERVERS_LIST_HOST, SERVERS_LIST_PATH);
+		if (body != null && body.length > 0)
+		{
+			for (line in body.split('\n'))
+			{
+				var t = line.trim();
+				if (t.length == 0 || t.startsWith('#')) continue;
+				var label:String = '';
+				var rawAddr:String = t;
+				var pipeIdx = t.indexOf('|');
+				if (pipeIdx > 0)
+				{
+					label = t.substr(0, pipeIdx).trim();
+					rawAddr = t.substr(pipeIdx + 1).trim();
+				}
+				if ((rawAddr.startsWith('wss://') || rawAddr.startsWith('ws://')) && !out.contains(rawAddr))
+				{
+					out.push(rawAddr);
+					if (label.length > 0)
+						namedList.push({name: label, url: rawAddr});
+				}
 			}
 		}
-		catch (_:Dynamic) {}
+
+		if (namedList.length > 0)
+			_remoteNamedServers = namedList;
 		if (out.length == 0)
 			out.push(DEFAULT_SERVER_URL);
 		return out;
