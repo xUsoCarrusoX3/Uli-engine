@@ -5,45 +5,87 @@
 <h1 align="center">Uli Engine</h1>
 
 <p align="center">
-  A Friday Night Funkin' engine based on Psych Engine 1.0.4, focused on multiplayer, broad mod compatibility, and quality-of-life tools across Windows and Android.
+  Cross-platform <b>Friday Night Funkin'</b> engine built on <b>Psych Engine 1.0.4</b> for <b>Windows</b> and <b>Android</b>.
 </p>
 
-> Note: Codename Engine and V-Slice compatibility are actively worked on and still WIP — some mods may have bugs or missing features.
+---
 
-## Features
+## Highlights
+* **Online & Local Wi-Fi (LAN) Multiplayer** — Up to 8 players across Windows & Android with live song/mod sharing, P2P transfers, custom skins, voice chat, emotes, and chat.
+* **Multi-Engine Mod Compatibility** — Psych Engine `0.6.3 – 1.0.4`, plus **Codename Engine** and **V-Slice** compatibility layers.
+* **Native C++ Mod Optimizer** — Shrinks heavy mod images and audio right inside the engine.
+* **Built-In Mod Importer** — Import `.zip`, `.rar`, `.7z`, and `.tar` mods directly from the Mods Menu.
+* **Visual Editors** — Stage Creator, Modchart Editor, Character Editor, and live `1K–9K` Chart Recorder.
+* **Mobile & Controller Ready** — Widescreen support, touch controls, gamepad support, and performance tuning for low-RAM devices.
+* **Open Online Backend (`online_server/`)** — Self-hostable Node.js/WebSocket server for community & regional nodes (e.g., Asia/China, Europe, Americas).
 
-- **Online & LAN Multiplayer** — Up to 8 players across Windows and Android with crossplay, room mod/song sharing, in-game chat, emotes, custom skins, and Notes Only mode.
-- **Mod Compatibility** — Supports Psych Engine (`0.6.3` - `1.0.4`), plus WIP compatibility layers for Codename Engine (`CNECompact`) and V-Slice mods.
-- **Multi-Key Support** — Play 1K up to 20K charts, plus a **Multi-Key Port** modifier to generate charts with as many keys as you want.
-- **Extra Modifiers** — Overchart, Multi-Key Port, Notes Only, and standard gameplay modifiers.
-- **Extra Graphics Settings** — Unlock FPS and shader quality controls.
-- **Built-in Mod Importer & Optimizer** — Import `.zip`, `.rar`, `.7z`, or `.tar` mods directly from the Mods menu, and compress heavy textures/audio without external tools.
-- **Extra Editors** — Stage Creator and Modchart Editor alongside the Psych editors.
-- **Windows & Android Ready** — Widescreen scaling, updated touch controls, gamepad support, and an in-app auto-updater for both platforms.
+---
 
 ## Downloads
+Get the latest **Windows** and **Android** builds from [**Releases**](https://github.com/xUsoCarrusoX3/Uli-engine/releases/latest).
 
-Grab the latest Windows and Android builds from the [Releases](https://github.com/xUsoCarrusoX3/Uli-engine/releases/latest) page (formerly **Ulisegas Engine**).
+---
+
+## Building from Source
+
+### Prerequisites
+* **Haxe 4.3.x**
+* **Windows**: Visual Studio Build Tools (`Desktop development with C++`)
+* **Android**: Android SDK (`platform-33`), NDK (`r25c` / `r26+`), and JDK 17
+
+### Setup & Compile
+1. Install Haxe libraries using the scripts in [`setup/`](setup/):
+   * Windows: `setup\windows.bat`
+   * Linux / macOS: `setup/unix.sh`
+2. Compile with Lime:
+   ```bash
+   # Windows (64-bit)
+   lime build windows -release -DFULL_ASSETS
+
+   # Android
+   lime build android -release -DFULL_ASSETS
+   ```
+See [`docs/BUILDING.md`](docs/BUILDING.md) for additional setup details.
+
+---
+
+## Self-Hosting an Online Server (Regional / Community Nodes)
+The multiplayer backend lives in [`online_server/`](online_server/) and can be self-hosted as a standalone or regional node (for example, low-latency nodes in Asia, Europe, or the Americas):
+
+```bash
+cd online_server
+npm install
+npm start
+```
+
+Or with Docker:
+```bash
+cd online_server
+docker build -t uli-online-server .
+docker run -p 2567:2567 uli-online-server
+```
+
+The server listens on port `2567` by default (`ws://localhost:2567`). See [`online_server/README.md`](online_server/README.md) for environment variables and connecting to a self-hosted node.
+
+---
 
 ## Credits
 
 ### Uli Engine
-- **Mitu** - Owner
+* **xUsoCarrusoX3** — Creator & Maintainer.
 
-### Psych Engine
-- **Shadow Mario** - Main Programmer and Head of Psych Engine
-- **Riveren** - Main Artist and Animator of Psych Engine
-- **crowplexus**, **EliteMasterEric**, **MAJigsaw77**, **CheemsAndFriends**, **SqirraRNG**, **Keoiki**, **Kamizeta**, **MaxNeton**, **iFlicky**, **superpowers04**, **KadeDev**, **bbpanzu** and all other contributors
+### Psych Engine & Upstream Contributors
+* **Shadow Mario** — Main Programmer and Head of Psych Engine.
+* **Riveren** — Main Artist and Animator of Psych Engine.
+* **crowplexus**, **EliteMasterEric**, **MAJigsaw77**, **CheemsAndFriends**, **SqirraRNG**, **Keoiki**, **Kamizeta**, **MaxNeton**, **iFlicky**, **superpowers04**, **KadeDev**, **bbpanzu**.
 
 ### Friday Night Funkin'
-- **The Funkin' Crew Inc.** (**ninjamuffin99**, **PhantomArcade**, **evilsk8r**, **Kawai Sprite**, and contributors) - Original game, characters, music, and art
+* **The Funkin' Crew Inc.** (**ninjamuffin99**, **PhantomArcade**, **evilsk8r**, **Kawai Sprite**, and contributors) — Creators of the original **Friday Night Funkin'** game, characters, music, and artwork.
+
+---
 
 ## License & Disclaimer
+Uli Engine is an **unofficial, non-commercial fan project** built on **Psych Engine 1.0.4** and **Friday Night Funkin'**, and is not affiliated with or endorsed by **The Funkin' Crew Inc.**
 
-Uli Engine is an unofficial, non-commercial fan project based on Psych Engine 1.0.4 and Friday Night Funkin' (Apache License 2.0). It is not affiliated with or endorsed by The Funkin' Crew Inc.
-
-- Upstream FNF & Psych Engine code: Apache License 2.0
-- Original Friday Night Funkin' assets & trademarks: All Rights Reserved by The Funkin' Crew Inc.
-- Uli Engine additions & builds: All Rights Reserved by Mitu (`xUsoCarrusoX3`), free for personal non-commercial play and modding
-
-Check [LICENSE](LICENSE) for the full terms and third-party notices.
+* **Source Code** (`source/`, `online_server/`, `templates/`, `setup/`): Licensed under the **Apache License 2.0** (see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE)).
+* **Original Friday Night Funkin' Assets & Trademarks** (`assets/`): **All Rights Reserved** by **The Funkin' Crew Inc.** and their respective rights holders (excluded from the Apache License 2.0).

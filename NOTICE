@@ -1,0 +1,28 @@
+Uli Engine
+Copyright 2024-2026 Uli Engine Contributors (xUsoCarrusoX3)
+
+This product includes software and derivative works from the following projects:
+
+1. Psych Engine (v1.0.4)
+   Copyright 2021-2025 Shadow Mario and Psych Engine Contributors
+   Licensed under the Apache License, Version 2.0
+   https://github.com/ShadowMario/FNF-PsychEngine
+
+2. Friday Night Funkin' (Source Code)
+   Copyright 2020-2026 The Funkin' Crew Inc.
+   Source code licensed under the Apache License, Version 2.0.
+   Original game assets, characters, music, sound effects, and trademarks
+   remain All Rights Reserved by The Funkin' Crew Inc. and their respective
+   licensors, and are NOT covered by the Apache License 2.0.
+   https://github.com/FunkinCrew/Funkin
+
+3. Core Frameworks & Libraries
+   - HaxeFlixel (MIT License) - https://haxeflixel.com
+   - OpenFL & Lime (MIT License) - https://openfl.org
+   - HScript / crowplexus hscript-iris (MIT License)
+   - linc_luajit / LuaJIT (MIT License)
+   - hxvlc / libVLC (MIT / LGPL v2.1+)
+   - Node.js `ws` WebSocket library (MIT License)
+
+Uli Engine is an unofficial, non-commercial fan project and is not affiliated
+with, endorsed by, or sponsored by The Funkin' Crew Inc.
