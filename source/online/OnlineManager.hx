@@ -4931,7 +4931,10 @@ class OnlineManager
 				var gnUrgent:Bool = (msg.kind != null && Std.string(msg.kind) == 'warn');
 				if (gnMsg.length > 0)
 				{
-					OnlineGlobalBanner.show(gnMsg, gnUrgent);
+					// Do not show server-wide admin announcements while playing solo
+					var inSoloPlay:Bool = (FlxG.state != null && Std.isOfType(FlxG.state, states.PlayState) && !isInMatch());
+					if (!inSoloPlay)
+						OnlineGlobalBanner.show(gnMsg, gnUrgent);
 					if (room != null)
 						pushLocalSystemChat(gnMsg);
 				}

@@ -1009,6 +1009,11 @@ class OnlineRoomState extends MusicBeatState
 		Paths.clearStoredMemory();
 		Paths.clearUnusedMemory(true);
 		super.create();
+		FlxG.animationTimeScale = 1.0;
+		FlxG.timeScale = 1.0;
+		#if FLX_PITCH
+		if (FlxG.sound.music != null) FlxG.sound.music.pitch = 1.0;
+		#end
 		backend.CrashRecoveryUtil.recordContext('OnlineRoomState', OnlineManager.room != null ? OnlineManager.room.id : '', '');
 		FlxG.mouse.visible = true;
 		persistentUpdate = true;
@@ -10029,6 +10034,9 @@ function spawnIsolatedLobbyChar(
 					FlxG.sound.playMusic(snd, 0.0, true);
 					if (FlxG.sound.music != null)
 						FlxG.sound.music.fadeIn(0.6, 0.0, 0.62);
+					#end
+					#if FLX_PITCH
+					if (FlxG.sound.music != null) FlxG.sound.music.pitch = 1.0;
 					#end
 					OnlineMenuState.isPlayingLobbyTheme = false;
 					_previewKey = targetKey;
