@@ -36,7 +36,9 @@ class PsychCamera extends FlxCamera
 		updateFlash(elapsed);
 		updateFade(elapsed);
 
-		var activeList:Array<BitmapFilter> = (filtersEnabled && filters != null && filters.length > 0) ? filters : null;
+		var ps = states.PlayState.instance;
+		var hudShadersBlocked:Bool = (ps != null && this == ps.camHUD && ps.isOnlineModchartLocked());
+		var activeList:Array<BitmapFilter> = (areShadersAllowed() && !hudShadersBlocked && filtersEnabled && filters != null && filters.length > 0) ? filters : null;
 		if (activeList == null)
 		{
 			if (_appliedFiltersActive || flashSprite.__filters != null)

@@ -1024,6 +1024,7 @@ class PlayState extends MusicBeatState
 
 	public inline function isOnlineModchartLocked():Bool
 	{
+		if (cne != null) return cne.isOnlineModchartLocked();
 		return isOnlineMatch() && (_onlineStrumsLocked || online.OnlineManager.isModchartsDisabled());
 	}
 
