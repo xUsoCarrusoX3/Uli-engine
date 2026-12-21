@@ -1,0 +1,28 @@
+# FNF / Psych build outputs
+APIStuff.hx
+art/buildScripts/build_x32-officialrelease.bat
+art/buildScripts/build_x64-officialrelease.bat
+art/buildScripts/test_x64-debug-officialrelease.bat
+art/build_html.bat
+art/build_html-debug.bat
+export/*
+crash/*
+modsList.txt
+.haxelib/
+
+# Editor / OS
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+*.code-workspace
+.history
+.ionide
+*.DS_Store
+vs_Community.exe
+
+# Online server local deps & data
+online_server/node_modules/
+online_server/data/
+**/__pycache__/
