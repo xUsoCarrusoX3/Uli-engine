@@ -25,6 +25,27 @@ class OnlineSettingsSubState extends BaseOptionsMenu
 			BOOL);
 		addOption(option);
 
+		var serverNames:Array<String> = online.OnlineManager.getServerPresetNames();
+		var serverOption = new Option('Change Server:',
+			"Choose which Online server to connect to.\nEach server keeps its own separate account session.",
+			'onlineServerName',
+			STRING,
+			serverNames,
+			'online_change_server');
+		serverOption.onChange = function()
+		{
+			var ok:Bool = online.OnlineManager.selectServerByName(ClientPrefs.data.onlineServerName);
+			if (!ok)
+			{
+				var fallback:String = online.OnlineManager.getSelectedServerName();
+				var idx:Int = serverOption.options.indexOf(fallback);
+				if (idx >= 0) serverOption.curOption = idx;
+				serverOption.setValue(fallback);
+				updateTextFrom(serverOption);
+			}
+		};
+		addOption(serverOption);
+
 		super();
 	}
 }

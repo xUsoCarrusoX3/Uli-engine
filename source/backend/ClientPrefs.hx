@@ -145,6 +145,7 @@ typedef AuxButtonConfig = {
 	public var disableBaseGameSongs:Bool = false;
 	public var lastSeenChangelogVersion:String = '';
 	public var onlineNickname:String = '';
+	public var onlineServerName:String = 'Official';
 	public var onlineServerUrl:String = '';
 	public var onlineLastLanIp:String = '';
 	public var onlineSkin:String = '';

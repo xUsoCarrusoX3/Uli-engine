@@ -272,8 +272,16 @@ typedef OnlineSuggestionItem =
 class OnlineManager
 {
 	public static inline final PROTOCOL_VERSION:Int = 1;
+	public static inline final DEFAULT_SERVER_NAME:String = 'Official';
 	public static inline final DEFAULT_SERVER_URL:String = 'wss://ulisegas-online-singapore.onrender.com';
 	public static inline final SECONDARY_SERVER_URL:String = 'wss://ulisegas-online-backup.netlify.app';
+	// Named servers shown in Settings -> Online -> Change Server.
+	// Edit `name` or `url` here to rename or add servers without touching menu code.
+	public static var SERVER_PRESETS:Array<{name:String, url:String}> = [
+		{name: DEFAULT_SERVER_NAME, url: DEFAULT_SERVER_URL},
+		{name: 'Rust Server', url: ''}
+	];
+	static var _remoteNamedServers:Array<{name:String, url:String}> = [];
 	static inline final SERVERS_LIST_HOST:String = 'raw.githubusercontent.com';
 	static inline final SERVERS_LIST_PATH:String = '/xUsoCarrusoX3/Uli-engine/main/online_server/servers.txt';
 	static var _resolvedCloudUrl:String = '';
@@ -1662,6 +1670,114 @@ class OnlineManager
 		return DEFAULT_SERVER_URL;
 	}
 
+	public static function getServerPresets():Array<{name:String, url:String}>
+	{
+		var out:Array<{name:String, url:String}> = [];
+		for (p in SERVER_PRESETS)
+		{
+			if (p != null && p.name != null && p.name.trim().length > 0)
+				out.push({name: p.name.trim(), url: normalizeServerUrl(p.url)});
+		}
+		if (out.length == 0)
+			out.push({name: DEFAULT_SERVER_NAME, url: DEFAULT_SERVER_URL});
+		for (rp in _remoteNamedServers)
+		{
+			if (rp == null || rp.name == null || rp.url == null) continue;
+			var rName = rp.name.trim();
+			var rUrl = normalizeServerUrl(rp.url);
+			if (rName.length == 0 || rUrl.length == 0) continue;
+			var matchedByUrl:{name:String, url:String} = null;
+			var matchedEmptyByName:{name:String, url:String} = null;
+			var existsName:Bool = false;
+			for (e in out)
+			{
+				if (e.url.length > 0 && e.url.toLowerCase() == rUrl.toLowerCase())
+				{
+					matchedByUrl = e;
+					break;
+				}
+				if (e.name.toLowerCase() == rName.toLowerCase())
+				{
+					existsName = true;
+					if (e.url.length == 0) matchedEmptyByName = e;
+				}
+			}
+			if (matchedByUrl != null)
+				matchedByUrl.name = rName;
+			else if (matchedEmptyByName != null)
+				matchedEmptyByName.url = rUrl;
+			else if (!existsName)
+				out.push({name: rName, url: rUrl});
+		}
+		return out;
+	}
+
+	public static function getServerPresetNames():Array<String>
+	{
+		var names:Array<String> = [];
+		for (p in getServerPresets())
+			names.push(p.name);
+		return names;
+	}
+
+	public static function getSelectedServerName():String
+	{
+		var wanted = (backend.ClientPrefs.data != null && backend.ClientPrefs.data.onlineServerName != null)
+			? backend.ClientPrefs.data.onlineServerName.trim()
+			: '';
+		var presets = getServerPresets();
+		if (wanted.length > 0)
+		{
+			for (p in presets)
+				if (p.name.toLowerCase() == wanted.toLowerCase())
+					return p.name;
+		}
+		var customUrl = getCustomServerUrl();
+		if (customUrl.length > 0)
+		{
+			for (p in presets)
+				if (p.url.length > 0 && p.url.toLowerCase() == customUrl.toLowerCase())
+					return p.name;
+		}
+		return presets.length > 0 ? presets[0].name : DEFAULT_SERVER_NAME;
+	}
+
+	public static function selectServerByName(rawName:String, ?afterConnected:Void->Void):Bool
+	{
+		var presets = getServerPresets();
+		var wanted = rawName != null ? rawName.trim() : '';
+		var match:{name:String, url:String} = null;
+		for (p in presets)
+		{
+			if (p.name.toLowerCase() == wanted.toLowerCase())
+			{
+				match = p;
+				break;
+			}
+		}
+		if (match == null && presets.length > 0)
+			match = presets[0];
+		if (match == null) return false;
+
+		var isDefault:Bool = (presets.length > 0 && match.name.toLowerCase() == presets[0].name.toLowerCase());
+		if (isDefault)
+		{
+			backend.ClientPrefs.data.onlineServerName = match.name;
+			setCustomServerUrl('', afterConnected);
+			return true;
+		}
+		if (match.url.length == 0)
+		{
+			backend.ClientPrefs.data.onlineServerName = presets[0].name;
+			backend.ClientPrefs.saveSettings();
+			OnlineGlobalBanner.show(match.name + ' URL is not configured yet.', true);
+			return false;
+		}
+		backend.ClientPrefs.data.onlineServerName = match.name;
+		setCustomServerUrl(match.url, afterConnected);
+		return true;
+	}
+
 	public static function setCustomServerUrl(rawUrl:String, ?afterConnected:Void->Void)
 	{
 		var clean = normalizeServerUrl(rawUrl);
@@ -1789,12 +1905,28 @@ class OnlineManager
 			if (sep >= 0)
 			{
 				var body = resp.substr(sep + 4);
+				var namedList:Array<{name:String, url:String}> = [];
 				for (line in body.split('\n'))
 				{
 					var t = line.trim();
-					if (t.length > 0 && !t.startsWith('#') && (t.startsWith('wss://') || t.startsWith('ws://')) && !out.contains(t))
-						out.push(t);
+					if (t.length == 0 || t.startsWith('#')) continue;
+					var label:String = '';
+					var rawAddr:String = t;
+					var pipeIdx = t.indexOf('|');
+					if (pipeIdx > 0)
+					{
+						label = t.substr(0, pipeIdx).trim();
+						rawAddr = t.substr(pipeIdx + 1).trim();
+					}
+					if ((rawAddr.startsWith('wss://') || rawAddr.startsWith('ws://')) && !out.contains(rawAddr))
+					{
+						out.push(rawAddr);
+						if (label.length > 0)
+							namedList.push({name: label, url: rawAddr});
+					}
 				}
+				if (namedList.length > 0)
+					_remoteNamedServers = namedList;
 			}
 		}
 		catch (_:Dynamic) {}
