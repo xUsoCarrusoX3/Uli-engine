@@ -1,0 +1,45 @@
+<?xml version='1.0' encoding='utf-8'?>
+<TextureAtlas imagePath="aBotViz.png">
+<SubTexture name="viz10000" x="312" y="0" width="68" height="196" />
+<SubTexture name="viz10001" x="762" y="0" width="68" height="169" frameX="0" frameY="-27" frameWidth="68" frameHeight="196" />
+<SubTexture name="viz10002" x="695" y="180" width="65" height="135" frameX="-3" frameY="-61" frameWidth="68" frameHeight="196" />
+<SubTexture name="viz10003" x="243" y="209" width="60" height="95" frameX="-8" frameY="-101" frameWidth="68" frameHeight="196" />
+<SubTexture name="viz10004" x="50" y="279" width="53" height="53" frameX="-15" frameY="-143" frameWidth="68" frameHeight="196" />
+<SubTexture name="viz10005" x="635" y="288" width="46" height="27" frameX="-22" frameY="-169" frameWidth="68" frameHeight="196" />
+<SubTexture name="viz20000" x="183" y="0" width="58" height="209" />
+<SubTexture name="viz20001" x="635" y="0" width="58" height="183" frameX="0" frameY="-26" frameWidth="58" frameHeight="209" />
+<SubTexture name="viz20002" x="896" y="166" width="57" height="141" frameX="-1" frameY="-68" frameWidth="58" frameHeight="209" />
+<SubTexture name="viz20003" x="312" y="198" width="54" height="99" frameX="-4" frameY="-110" frameWidth="58" frameHeight="209" />
+<SubTexture name="viz20004" x="0" y="277" width="48" height="56" frameX="-10" frameY="-153" frameWidth="58" frameHeight="209" />
+<SubTexture name="viz20005" x="368" y="296" width="43" height="27" frameX="-15" frameY="-182" frameWidth="58" frameHeight="209" />
+<SubTexture name="viz30000" x="123" y="0" width="58" height="215" />
+<SubTexture name="viz30001" x="512" y="0" width="58" height="187" frameX="0" frameY="-28" frameWidth="58" frameHeight="215" />
+<SubTexture name="viz30002" x="958" y="153" width="58" height="151" frameX="0" frameY="-64" frameWidth="58" frameHeight="215" />
+<SubTexture name="viz30003" x="454" y="192" width="55" height="100" frameX="-3" frameY="-115" frameWidth="58" frameHeight="215" />
+<SubTexture name="viz30004" x="0" y="218" width="50" height="57" frameX="-8" frameY="-158" frameWidth="58" frameHeight="215" />
+<SubTexture name="viz30005" x="439" y="294" width="45" height="22" frameX="-13" frameY="-193" frameWidth="58" frameHeight="215" />
+<SubTexture name="viz40000" x="0" y="0" width="57" height="216" />
+<SubTexture name="viz40001" x="454" y="0" width="56" height="190" frameX="0" frameY="-26" frameWidth="57" frameHeight="216" />
+<SubTexture name="viz40002" x="902" y="0" width="54" height="153" frameX="0" frameY="-63" frameWidth="57" frameHeight="216" />
+<SubTexture name="viz40003" x="512" y="189" width="52" height="101" frameX="0" frameY="-115" frameWidth="57" frameHeight="216" />
+<SubTexture name="viz40004" x="164" y="276" width="48" height="57" frameX="-1" frameY="-159" frameWidth="57" frameHeight="216" />
+<SubTexture name="viz40005" x="305" y="299" width="43" height="22" frameX="-3" frameY="-194" frameWidth="57" frameHeight="216" />
+<SubTexture name="viz60000" x="243" y="0" width="67" height="207" />
+<SubTexture name="viz60001" x="695" y="0" width="65" height="178" frameX="0" frameY="-29" frameWidth="67" frameHeight="207" />
+<SubTexture name="viz60002" x="832" y="166" width="62" height="143" frameX="0" frameY="-64" frameWidth="67" frameHeight="207" />
+<SubTexture name="viz60003" x="635" y="185" width="57" height="101" frameX="0" frameY="-106" frameWidth="67" frameHeight="207" />
+<SubTexture name="viz60004" x="59" y="217" width="51" height="60" frameX="0" frameY="-147" frameWidth="67" frameHeight="207" />
+<SubTexture name="viz60005" x="566" y="292" width="45" height="30" frameX="0" frameY="-177" frameWidth="67" frameHeight="207" />
+<SubTexture name="viz70000" x="382" y="0" width="70" height="193" frameX="0" frameY="0" frameWidth="71" frameHeight="193" />
+<SubTexture name="viz70001" x="832" y="0" width="68" height="164" frameX="0" frameY="-29" frameWidth="71" frameHeight="193" />
+<SubTexture name="viz70002" x="762" y="171" width="66" height="139" frameX="0" frameY="-54" frameWidth="71" frameHeight="193" />
+<SubTexture name="viz70003" x="572" y="187" width="61" height="103" frameX="0" frameY="-90" frameWidth="71" frameHeight="193" />
+<SubTexture name="viz70004" x="183" y="211" width="53" height="63" frameX="0" frameY="-130" frameWidth="71" frameHeight="193" />
+<SubTexture name="viz70005" x="112" y="278" width="46" height="32" frameX="0" frameY="-161" frameWidth="71" frameHeight="193" />
+<SubTexture name="viz50000" x="59" y="0" width="62" height="215" />
+<SubTexture name="viz50001" x="572" y="0" width="61" height="185" frameX="0" frameY="-30" frameWidth="62" frameHeight="215" />
+<SubTexture name="viz50002" x="958" y="0" width="59" height="151" frameX="0" frameY="-64" frameWidth="62" frameHeight="215" />
+<SubTexture name="viz50003" x="382" y="195" width="55" height="99" frameX="0" frameY="-116" frameWidth="62" frameHeight="215" />
+<SubTexture name="viz50004" x="112" y="217" width="50" height="59" frameX="0" frameY="-156" frameWidth="62" frameHeight="215" />
+<SubTexture name="viz50005" x="511" y="292" width="46" height="27" frameX="0" frameY="-188" frameWidth="62" frameHeight="215" />
+</TextureAtlas>

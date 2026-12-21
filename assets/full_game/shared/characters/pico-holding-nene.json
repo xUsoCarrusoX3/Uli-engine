@@ -1,0 +1,206 @@
+{
+	"animations": [
+		{
+			"anim": "idle",
+			"name": "idle",
+			"fps": 24,
+			"loop": false,
+			"indices": [],
+			"offsets": [
+				0,
+				0
+			]
+		},
+		{
+			"anim": "singRIGHT",
+			"name": "right",
+			"fps": 24,
+			"loop": false,
+			"indices": [],
+			"offsets": [
+				0,
+				0
+			]
+		},
+		{
+			"anim": "singDOWN",
+			"name": "down",
+			"fps": 24,
+			"loop": false,
+			"indices": [],
+			"offsets": [
+				0,
+				0
+			]
+		},
+		{
+			"anim": "singUP",
+			"name": "up",
+			"fps": 24,
+			"loop": false,
+			"indices": [],
+			"offsets": [
+				0,
+				0
+			]
+		},
+		{
+			"anim": "singLEFT",
+			"name": "left",
+			"fps": 24,
+			"loop": false,
+			"indices": [],
+			"offsets": [
+				0,
+				0
+			]
+		},
+		{
+			"anim": "singRIGHTmiss",
+			"name": "right miss",
+			"fps": 24,
+			"loop": false,
+			"indices": [],
+			"offsets": [
+				0,
+				0
+			]
+		},
+		{
+			"anim": "singDOWNmiss",
+			"name": "down miss",
+			"fps": 24,
+			"loop": false,
+			"indices": [],
+			"offsets": [
+				0,
+				0
+			]
+		},
+		{
+			"anim": "singUPmiss",
+			"name": "up miss",
+			"fps": 24,
+			"loop": false,
+			"indices": [],
+			"offsets": [
+				0,
+				0
+			]
+		},
+		{
+			"anim": "singLEFTmiss",
+			"name": "left miss",
+			"fps": 24,
+			"loop": false,
+			"indices": [],
+			"offsets": [
+				0,
+				0
+			]
+		},
+		{
+			"anim": "knifeToss",
+			"name": "nene knife",
+			"fps": 24,
+			"loop": false,
+			"indices": [],
+			"offsets": [
+				0,
+				0
+			]
+		},
+		{
+			"anim": "laughEnd",
+			"name": "laugh start",
+			"fps": 24,
+			"loop": false,
+			"indices": [],
+			"offsets": [
+				0,
+				0
+			]
+		},
+		{
+			"anim": "laughEnd-loop",
+			"name": "laugh loop",
+			"fps": 24,
+			"loop": true,
+			"indices": [],
+			"offsets": [
+				0,
+				0
+			]
+		},
+		{
+			"anim": "firstDeath",
+			"name": "intro",
+			"fps": 24,
+			"loop": false,
+			"indices": [],
+			"offsets": [
+				543,
+				0
+			],
+			"vsliceAssetPath": "characters/pico-holding-nene/picoAndNene-DEAD"
+		},
+		{
+			"anim": "deathLoop",
+			"name": "loop",
+			"fps": 24,
+			"loop": true,
+			"indices": [],
+			"offsets": [
+				543,
+				0
+			],
+			"vsliceAssetPath": "characters/pico-holding-nene/picoAndNene-DEAD"
+		},
+		{
+			"anim": "deathConfirm",
+			"name": "confirm",
+			"fps": 24,
+			"loop": false,
+			"indices": [],
+			"offsets": [
+				543,
+				0
+			],
+			"vsliceAssetPath": "characters/pico-holding-nene/picoAndNene-DEAD"
+		},
+		{
+			"anim": "deathConfirm-loop",
+			"name": "confirm loop",
+			"fps": 24,
+			"loop": true,
+			"indices": [],
+			"offsets": [
+				543,
+				0
+			],
+			"vsliceAssetPath": "characters/pico-holding-nene/picoAndNene-DEAD"
+		}
+	],
+	"vocals_file": "",
+	"no_antialiasing": false,
+	"image": "characters/pico-holding-nene",
+	"position": [
+		64,
+		23
+	],
+	"healthicon": "pico",
+	"flip_x": true,
+	"healthbar_colors": [
+		183,
+		216,
+		85
+	],
+	"camera_position": [
+		-75,
+		60
+	],
+	"sing_duration": 4.0,
+	"scale": 1.0,
+	"_editor_isPlayer": true,
+	"isVSliceChar": true
+}

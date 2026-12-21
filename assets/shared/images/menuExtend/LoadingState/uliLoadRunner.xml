@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TextureAtlas imagePath="uliLoadRunner.png">
+	<SubTexture name="uli_bf_run0000" x="6" y="6" width="147" height="116" frameX="-3" frameY="0" frameWidth="150" frameHeight="132"/>
+	<SubTexture name="uli_bf_run0001" x="159" y="6" width="149" height="120" frameX="0" frameY="0" frameWidth="150" frameHeight="132"/>
+	<SubTexture name="uli_bf_run0002" x="314" y="6" width="115" height="121" frameX="-5" frameY="-10" frameWidth="150" frameHeight="132"/>
+	<SubTexture name="uli_bf_run0003" x="435" y="6" width="110" height="121" frameX="-12" frameY="-10" frameWidth="150" frameHeight="132"/>
+	<SubTexture name="uli_bf_run0004" x="6" y="133" width="147" height="116" frameX="-3" frameY="0" frameWidth="150" frameHeight="132"/>
+	<SubTexture name="uli_bf_run0005" x="159" y="133" width="149" height="120" frameX="0" frameY="0" frameWidth="150" frameHeight="132"/>
+	<SubTexture name="uli_bf_run0006" x="314" y="6" width="115" height="121" frameX="-5" frameY="-10" frameWidth="150" frameHeight="132"/>
+	<SubTexture name="uli_bf_run0007" x="435" y="6" width="110" height="121" frameX="-12" frameY="-10" frameWidth="150" frameHeight="132"/>
+	<SubTexture name="uli_gf_run0000" x="314" y="133" width="100" height="152" frameX="-9" frameY="-1" frameWidth="113" frameHeight="157"/>
+	<SubTexture name="uli_gf_run0001" x="420" y="133" width="106" height="142" frameX="-1" frameY="-6" frameWidth="113" frameHeight="157"/>
+	<SubTexture name="uli_gf_run0002" x="532" y="133" width="98" height="140" frameX="-10" frameY="-15" frameWidth="113" frameHeight="157"/>
+	<SubTexture name="uli_gf_run0003" x="6" y="291" width="85" height="147" frameX="-26" frameY="-9" frameWidth="113" frameHeight="157"/>
+	<SubTexture name="uli_gf_run0004" x="97" y="291" width="100" height="152" frameX="-9" frameY="-1" frameWidth="113" frameHeight="157"/>
+	<SubTexture name="uli_gf_run0005" x="203" y="291" width="106" height="142" frameX="-1" frameY="-6" frameWidth="113" frameHeight="157"/>
+	<SubTexture name="uli_gf_run0006" x="315" y="291" width="98" height="140" frameX="-10" frameY="-15" frameWidth="113" frameHeight="157"/>
+	<SubTexture name="uli_gf_run0007" x="419" y="291" width="85" height="147" frameX="-26" frameY="-9" frameWidth="113" frameHeight="157"/>
+	<SubTexture name="uli_mic_stand0000" x="6" y="449" width="243" height="79" frameX="0" frameY="0" frameWidth="243" frameHeight="79"/>
+</TextureAtlas>

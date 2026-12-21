@@ -1,0 +1,45 @@
+<?xml version='1.0' encoding='utf-8'?>
+<TextureAtlas imagePath="BF_Dialogue.png">
+
+
+<SubTexture name="BF0000" x="397" y="423" width="402" height="407" pivotX="-66.25" pivotY="-60.45" />
+<SubTexture name="BF0001" x="397" y="423" width="402" height="407" />
+<SubTexture name="BF CONFUSED0000" x="801" y="423" width="396" height="407" pivotX="-72.35" pivotY="-60.45" />
+<SubTexture name="BF CONFUSED0001" x="801" y="423" width="396" height="407" />
+<SubTexture name="BF CONFUSED LOOP0000" x="823" y="0" width="400" height="421" pivotX="-69.3" pivotY="-46.6" />
+<SubTexture name="BF CONFUSED LOOP0001" x="823" y="0" width="400" height="421" />
+<SubTexture name="BF CONFUSED LOOP0002" x="0" y="423" width="395" height="414" frameX="-3" frameY="-7" frameWidth="400" frameHeight="421" />
+<SubTexture name="BF CONFUSED LOOP0003" x="0" y="423" width="395" height="414" frameX="-3" frameY="-7" frameWidth="400" frameHeight="421" />
+<SubTexture name="BF CONFUSED LOOP0004" x="801" y="423" width="396" height="407" frameX="-3" frameY="-14" frameWidth="400" frameHeight="421" />
+<SubTexture name="BF CONFUSED LOOP0005" x="801" y="423" width="396" height="407" frameX="-3" frameY="-14" frameWidth="400" frameHeight="421" />
+<SubTexture name="BF EXCITED0000" x="2426" y="417" width="414" height="412" pivotX="-60.5" pivotY="-55.1" />
+<SubTexture name="BF EXCITED0001" x="2426" y="417" width="414" height="412" />
+<SubTexture name="BF EXCITED LOOP0000" x="0" y="0" width="415" height="421" pivotX="-59.9" pivotY="-45.7" frameX="0" frameY="-1" frameWidth="415" frameHeight="423" />
+<SubTexture name="BF EXCITED LOOP0001" x="0" y="0" width="415" height="421" frameX="0" frameY="-1" frameWidth="415" frameHeight="423" />
+<SubTexture name="BF EXCITED LOOP0002" x="2029" y="0" width="412" height="415" frameX="-1" frameY="-7" frameWidth="415" frameHeight="423" />
+<SubTexture name="BF EXCITED LOOP0003" x="2029" y="0" width="412" height="415" frameX="-1" frameY="-7" frameWidth="415" frameHeight="423" />
+<SubTexture name="BF EXCITED LOOP0004" x="2842" y="417" width="414" height="412" frameX="-1" frameY="-10" frameWidth="415" frameHeight="423" />
+<SubTexture name="BF EXCITED LOOP0005" x="2842" y="417" width="414" height="412" frameX="-1" frameY="-10" frameWidth="415" frameHeight="423" />
+<SubTexture name="BF LOOP0000" x="417" y="0" width="404" height="421" pivotX="-65.05" pivotY="-46.6" />
+<SubTexture name="BF LOOP0001" x="417" y="0" width="404" height="421" />
+<SubTexture name="BF LOOP0002" x="2443" y="0" width="402" height="415" frameX="0" frameY="-6" frameWidth="404" frameHeight="421" />
+<SubTexture name="BF LOOP0003" x="2443" y="0" width="402" height="415" frameX="0" frameY="-6" frameWidth="404" frameHeight="421" />
+<SubTexture name="BF LOOP0004" x="397" y="423" width="402" height="407" frameX="-1" frameY="-14" frameWidth="404" frameHeight="421" />
+<SubTexture name="BF LOOP0005" x="397" y="423" width="402" height="407" frameX="-1" frameY="-14" frameWidth="404" frameHeight="421" />
+<SubTexture name="BF PISSED0000" x="397" y="832" width="380" height="407" pivotX="-136" pivotY="-60.45" frameX="0" frameY="0" frameWidth="381" frameHeight="407" />
+<SubTexture name="BF PISSED0001" x="397" y="832" width="380" height="407" frameX="0" frameY="0" frameWidth="381" frameHeight="407" />
+<SubTexture name="BF PISSED LOOP0000" x="1165" y="832" width="385" height="399" pivotX="-136" pivotY="-60.45" frameX="-1" frameY="-8" frameWidth="387" frameHeight="407" />
+<SubTexture name="BF PISSED LOOP0001" x="1165" y="832" width="385" height="399" frameX="-1" frameY="-8" frameWidth="387" frameHeight="407" />
+<SubTexture name="BF PISSED LOOP0002" x="779" y="832" width="384" height="403" frameX="0" frameY="-4" frameWidth="387" frameHeight="407" />
+<SubTexture name="BF PISSED LOOP0003" x="779" y="832" width="384" height="403" frameX="0" frameY="-4" frameWidth="387" frameHeight="407" />
+<SubTexture name="BF PISSED LOOP0004" x="397" y="832" width="380" height="407" frameX="0" frameY="0" frameWidth="381" frameHeight="407" />
+<SubTexture name="BF PISSED LOOP0005" x="397" y="832" width="380" height="407" frameX="0" frameY="0" frameWidth="381" frameHeight="407" />
+<SubTexture name="BF SHOCK0000" x="1199" y="423" width="396" height="407" pivotX="-72.35" pivotY="-60.45" />
+<SubTexture name="BF SHOCK0001" x="1597" y="423" width="396" height="407" />
+<SubTexture name="BF SHOCK LOOP0000" x="1225" y="0" width="400" height="421" pivotX="-69.3" pivotY="-46.6" />
+<SubTexture name="BF SHOCK LOOP0001" x="1627" y="0" width="400" height="421" />
+<SubTexture name="BF SHOCK LOOP0002" x="2847" y="0" width="395" height="415" frameX="-3" frameY="-6" frameWidth="400" frameHeight="421" />
+<SubTexture name="BF SHOCK LOOP0003" x="2029" y="417" width="395" height="415" frameX="-3" frameY="-6" frameWidth="400" frameHeight="421" />
+<SubTexture name="BF SHOCK LOOP0004" x="2426" y="831" width="396" height="407" frameX="-3" frameY="-14" frameWidth="400" frameHeight="421" />
+<SubTexture name="BF SHOCK LOOP0005" x="2824" y="831" width="396" height="407" frameX="-3" frameY="-14" frameWidth="400" frameHeight="421" />
+</TextureAtlas>

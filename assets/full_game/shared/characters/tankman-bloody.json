@@ -1,0 +1,165 @@
+{
+	"animations": [
+		{
+			"anim": "idle",
+			"name": "idle",
+			"fps": 24,
+			"loop": false,
+			"indices": [],
+			"offsets": [
+				0,
+				0
+			]
+		},
+		{
+			"anim": "singLEFT",
+			"name": "left",
+			"fps": 24,
+			"loop": false,
+			"indices": [],
+			"offsets": [
+				0,
+				0
+			]
+		},
+		{
+			"anim": "singDOWN",
+			"name": "down",
+			"fps": 24,
+			"loop": false,
+			"indices": [],
+			"offsets": [
+				0,
+				0
+			]
+		},
+		{
+			"anim": "singUP",
+			"name": "up",
+			"fps": 24,
+			"loop": false,
+			"indices": [],
+			"offsets": [
+				0,
+				0
+			]
+		},
+		{
+			"anim": "singRIGHT",
+			"name": "right",
+			"fps": 24,
+			"loop": false,
+			"indices": [],
+			"offsets": [
+				0,
+				0
+			]
+		},
+		{
+			"anim": "idle-bloody",
+			"name": "idle knife",
+			"fps": 24,
+			"loop": false,
+			"indices": [],
+			"offsets": [
+				67,
+				110
+			],
+			"vsliceAssetPath": "characters/tankman/bloody"
+		},
+		{
+			"anim": "singLEFT-bloody",
+			"name": "left knife",
+			"fps": 24,
+			"loop": false,
+			"indices": [],
+			"offsets": [
+				67,
+				110
+			],
+			"vsliceAssetPath": "characters/tankman/bloody"
+		},
+		{
+			"anim": "singDOWN-bloody",
+			"name": "down knife",
+			"fps": 24,
+			"loop": false,
+			"indices": [],
+			"offsets": [
+				67,
+				110
+			],
+			"vsliceAssetPath": "characters/tankman/bloody"
+		},
+		{
+			"anim": "singUP-bloody",
+			"name": "up knife",
+			"fps": 24,
+			"loop": false,
+			"indices": [],
+			"offsets": [
+				67,
+				110
+			],
+			"vsliceAssetPath": "characters/tankman/bloody"
+		},
+		{
+			"anim": "singRIGHT-bloody",
+			"name": "right knife",
+			"fps": 24,
+			"loop": false,
+			"indices": [],
+			"offsets": [
+				67,
+				110
+			],
+			"vsliceAssetPath": "characters/tankman/bloody"
+		},
+		{
+			"anim": "hehPrettyGood-bloody",
+			"name": "pretty good bloody",
+			"fps": 24,
+			"loop": false,
+			"indices": [],
+			"offsets": [
+				67,
+				110
+			],
+			"vsliceAssetPath": "characters/tankman/bloody"
+		},
+		{
+			"anim": "redheadsAnim",
+			"name": "redheads",
+			"fps": 24,
+			"loop": false,
+			"indices": [],
+			"offsets": [
+				67,
+				110
+			],
+			"vsliceAssetPath": "characters/tankman/bloody"
+		}
+	],
+	"vocals_file": "",
+	"no_antialiasing": false,
+	"image": "characters/tankman/basic",
+	"position": [
+		4,
+		-16
+	],
+	"healthicon": "tankman",
+	"flip_x": false,
+	"healthbar_colors": [
+		225,
+		225,
+		225
+	],
+	"camera_position": [
+		-4,
+		65
+	],
+	"sing_duration": 4.0,
+	"scale": 1.0,
+	"_editor_isPlayer": false,
+	"isVSliceChar": true
+}

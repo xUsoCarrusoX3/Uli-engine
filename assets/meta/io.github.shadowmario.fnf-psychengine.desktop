@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Ulisegas Engine
+Comment=A moddable desktop port of Ulisegas Engine
+Icon=io.github.shadowmario.fnf-psychengine
+Exec=UlisegasEngine
+Categories=Game

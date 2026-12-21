@@ -1,0 +1,68 @@
+<?xml version='1.0' encoding='utf-8'?>
+<TextureAtlas imagePath="speech_bubble.png">
+
+
+<SubTexture name="AHH speech bubble0000" x="2486" y="0" width="1231" height="408" frameX="-9" frameY="-5" frameWidth="1241" frameHeight="421" />
+<SubTexture name="AHH speech bubble0001" x="0" y="395" width="1228" height="421" frameX="-9" frameY="0" frameWidth="1241" frameHeight="421" />
+<SubTexture name="AHH speech bubble0002" x="0" y="0" width="1241" height="393" frameX="0" frameY="-15" frameWidth="1241" frameHeight="421" />
+<SubTexture name="AHH Speech Bubble middle0000" x="1243" y="378" width="1231" height="381" frameX="-9" frameY="0" frameWidth="1241" frameHeight="389" />
+<SubTexture name="AHH Speech Bubble middle0001" x="2476" y="410" width="1228" height="389" frameX="-9" frameY="0" frameWidth="1241" frameHeight="389" />
+<SubTexture name="AHH Speech Bubble middle0002" x="1243" y="0" width="1241" height="376" frameX="0" frameY="0" frameWidth="1241" frameHeight="389" />
+<SubTexture name="Speech Bubble Middle Open0000" x="3995" y="0" width="16" height="122" frameX="-589" frameY="0" frameWidth="1163" frameHeight="333" />
+<SubTexture name="Speech Bubble Middle Open0001" x="3389" y="2176" width="317" height="195" frameX="-439" frameY="-11" frameWidth="1163" frameHeight="333" />
+<SubTexture name="Speech Bubble Middle Open0002" x="0" y="2448" width="826" height="275" frameX="-158" frameY="-15" frameWidth="1163" frameHeight="333" />
+<SubTexture name="Speech Bubble Middle Open0003" x="0" y="818" width="1163" height="302" frameX="0" frameY="-30" frameWidth="1163" frameHeight="333" />
+<SubTexture name="Speech Bubble Normal Open0000" x="4013" y="0" width="40" height="118" frameX="-918" frameY="0" frameWidth="1163" frameHeight="330" />
+<SubTexture name="Speech Bubble Normal Open0001" x="3481" y="1973" width="318" height="201" frameX="-735" frameY="-5" frameWidth="1163" frameHeight="330" />
+<SubTexture name="Speech Bubble Normal Open0002" x="1125" y="2216" width="835" height="282" frameX="-287" frameY="-5" frameWidth="1163" frameHeight="330" />
+<SubTexture name="Speech Bubble Normal Open0003" x="2407" y="801" width="1163" height="314" frameX="0" frameY="-16" frameWidth="1163" frameHeight="330" />
+<SubTexture name="Speech Bubble Normal Open0004" x="2407" y="801" width="1163" height="314" frameX="0" frameY="-16" frameWidth="1163" frameHeight="330" />
+<SubTexture name="speech bubble loud open0000" x="3489" y="1676" width="334" height="295" frameX="-656" frameY="-69" frameWidth="1175" frameHeight="436" />
+<SubTexture name="speech bubble loud open0001" x="3572" y="1090" width="421" height="286" frameX="-586" frameY="-103" frameWidth="1175" frameHeight="436" />
+<SubTexture name="speech bubble loud open0002" x="1156" y="1827" width="1123" height="387" frameX="-13" frameY="-36" frameWidth="1175" frameHeight="436" />
+<SubTexture name="speech bubble loud open0003" x="1230" y="761" width="1175" height="436" />
+<SubTexture name="speech bubble Middle loud open0000" x="3571" y="1378" width="334" height="296" frameX="-417" frameY="-51" frameWidth="1137" frameHeight="412" />
+<SubTexture name="speech bubble Middle loud open0001" x="3572" y="801" width="421" height="287" frameX="-345" frameY="-95" frameWidth="1137" frameHeight="412" />
+<SubTexture name="speech bubble Middle loud open0002" x="0" y="2059" width="1123" height="387" frameX="-13" frameY="-12" frameWidth="1137" frameHeight="412" />
+<SubTexture name="speech bubble Middle loud open0003" x="2281" y="2070" width="1106" height="412" frameX="0" frameY="0" frameWidth="1137" frameHeight="412" />
+<SubTexture name="speech bubble middle0000" x="0" y="1122" width="1162" height="319" frameX="0" frameY="0" frameWidth="1167" frameHeight="319" />
+<SubTexture name="speech bubble middle0001" x="0" y="1122" width="1162" height="319" frameX="0" frameY="0" frameWidth="1167" frameHeight="319" />
+<SubTexture name="speech bubble middle0002" x="0" y="1122" width="1162" height="319" frameX="0" frameY="0" frameWidth="1167" frameHeight="319" />
+<SubTexture name="speech bubble middle0003" x="0" y="1122" width="1162" height="319" frameX="0" frameY="0" frameWidth="1167" frameHeight="319" />
+<SubTexture name="speech bubble middle0004" x="0" y="1122" width="1162" height="319" frameX="0" frameY="0" frameWidth="1167" frameHeight="319" />
+<SubTexture name="speech bubble middle0005" x="1163" y="1516" width="1160" height="309" frameX="-4" frameY="-5" frameWidth="1167" frameHeight="319" />
+<SubTexture name="speech bubble middle0006" x="1163" y="1516" width="1160" height="309" frameX="-4" frameY="-5" frameWidth="1167" frameHeight="319" />
+<SubTexture name="speech bubble middle0007" x="1163" y="1516" width="1160" height="309" frameX="-4" frameY="-5" frameWidth="1167" frameHeight="319" />
+<SubTexture name="speech bubble middle0008" x="1163" y="1516" width="1160" height="309" frameX="-4" frameY="-5" frameWidth="1167" frameHeight="319" />
+<SubTexture name="speech bubble middle0009" x="1163" y="1516" width="1160" height="309" frameX="-4" frameY="-5" frameWidth="1167" frameHeight="319" />
+<SubTexture name="speech bubble middle0010" x="0" y="1443" width="1161" height="301" frameX="-6" frameY="-6" frameWidth="1167" frameHeight="319" />
+<SubTexture name="speech bubble middle0011" x="0" y="1443" width="1161" height="301" frameX="-6" frameY="-6" frameWidth="1167" frameHeight="319" />
+<SubTexture name="speech bubble middle0012" x="0" y="1443" width="1161" height="301" frameX="-6" frameY="-6" frameWidth="1167" frameHeight="319" />
+<SubTexture name="speech bubble middle0013" x="0" y="1443" width="1161" height="301" frameX="-6" frameY="-6" frameWidth="1167" frameHeight="319" />
+<SubTexture name="speech bubble middle0014" x="0" y="1443" width="1161" height="301" frameX="-6" frameY="-6" frameWidth="1167" frameHeight="319" />
+<SubTexture name="speech bubble middle0015" x="2325" y="1767" width="1154" height="301" frameX="-10" frameY="-6" frameWidth="1167" frameHeight="319" />
+<SubTexture name="speech bubble middle0016" x="2325" y="1767" width="1154" height="301" frameX="-10" frameY="-6" frameWidth="1167" frameHeight="319" />
+<SubTexture name="speech bubble middle0017" x="2325" y="1767" width="1154" height="301" frameX="-10" frameY="-6" frameWidth="1167" frameHeight="319" />
+<SubTexture name="speech bubble middle0018" x="2325" y="1767" width="1154" height="301" frameX="-10" frameY="-6" frameWidth="1167" frameHeight="319" />
+<SubTexture name="speech bubble middle0019" x="2325" y="1767" width="1154" height="301" frameX="-10" frameY="-6" frameWidth="1167" frameHeight="319" />
+<SubTexture name="speech bubble normal0000" x="2407" y="1117" width="1162" height="328" frameX="0" frameY="0" frameWidth="1167" frameHeight="328" />
+<SubTexture name="speech bubble normal0001" x="2407" y="1117" width="1162" height="328" frameX="0" frameY="0" frameWidth="1167" frameHeight="328" />
+<SubTexture name="speech bubble normal0002" x="2407" y="1117" width="1162" height="328" frameX="0" frameY="0" frameWidth="1167" frameHeight="328" />
+<SubTexture name="speech bubble normal0003" x="2407" y="1117" width="1162" height="328" frameX="0" frameY="0" frameWidth="1167" frameHeight="328" />
+<SubTexture name="speech bubble normal0004" x="2407" y="1117" width="1162" height="328" frameX="0" frameY="0" frameWidth="1167" frameHeight="328" />
+<SubTexture name="speech bubble normal0005" x="2327" y="1447" width="1160" height="318" frameX="-4" frameY="-5" frameWidth="1167" frameHeight="328" />
+<SubTexture name="speech bubble normal0006" x="2327" y="1447" width="1160" height="318" frameX="-4" frameY="-5" frameWidth="1167" frameHeight="328" />
+<SubTexture name="speech bubble normal0007" x="2327" y="1447" width="1160" height="318" frameX="-4" frameY="-5" frameWidth="1167" frameHeight="328" />
+<SubTexture name="speech bubble normal0008" x="2327" y="1447" width="1160" height="318" frameX="-4" frameY="-5" frameWidth="1167" frameHeight="328" />
+<SubTexture name="speech bubble normal0009" x="2327" y="1447" width="1160" height="318" frameX="-4" frameY="-5" frameWidth="1167" frameHeight="328" />
+<SubTexture name="speech bubble normal0010" x="1164" y="1199" width="1161" height="315" frameX="-6" frameY="-1" frameWidth="1167" frameHeight="328" />
+<SubTexture name="speech bubble normal0011" x="1164" y="1199" width="1161" height="315" frameX="-6" frameY="-1" frameWidth="1167" frameHeight="328" />
+<SubTexture name="speech bubble normal0012" x="1164" y="1199" width="1161" height="315" frameX="-6" frameY="-1" frameWidth="1167" frameHeight="328" />
+<SubTexture name="speech bubble normal0013" x="1164" y="1199" width="1161" height="315" frameX="-6" frameY="-1" frameWidth="1167" frameHeight="328" />
+<SubTexture name="speech bubble normal0014" x="1164" y="1199" width="1161" height="315" frameX="-6" frameY="-1" frameWidth="1167" frameHeight="328" />
+<SubTexture name="speech bubble normal0015" x="0" y="1746" width="1154" height="311" frameX="-10" frameY="-5" frameWidth="1167" frameHeight="328" />
+<SubTexture name="speech bubble normal0016" x="0" y="1746" width="1154" height="311" frameX="-10" frameY="-5" frameWidth="1167" frameHeight="328" />
+<SubTexture name="speech bubble normal0017" x="0" y="1746" width="1154" height="311" frameX="-10" frameY="-5" frameWidth="1167" frameHeight="328" />
+<SubTexture name="speech bubble normal0018" x="0" y="1746" width="1154" height="311" frameX="-10" frameY="-5" frameWidth="1167" frameHeight="328" />
+<SubTexture name="speech bubble normal0019" x="0" y="1746" width="1154" height="311" frameX="-10" frameY="-5" frameWidth="1167" frameHeight="328" />
+</TextureAtlas>

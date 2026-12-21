@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TextureAtlas imagePath="menu_story_mode.png">
+	<SubTexture name="story_mode idle0000" x="4" y="433" width="610" height="110" frameX="-1" frameY="0" frameWidth="612" frameHeight="110"/>
+	<SubTexture name="story_mode idle0001" x="4" y="433" width="610" height="110" frameX="-1" frameY="0" frameWidth="612" frameHeight="110"/>
+	<SubTexture name="story_mode idle0002" x="4" y="433" width="610" height="110" frameX="-1" frameY="0" frameWidth="612" frameHeight="110"/>
+	<SubTexture name="story_mode idle0003" x="4" y="547" width="612" height="104" frameX="0" frameY="-3" frameWidth="612" frameHeight="110"/>
+	<SubTexture name="story_mode idle0004" x="4" y="547" width="612" height="104" frameX="0" frameY="-3" frameWidth="612" frameHeight="110"/>
+	<SubTexture name="story_mode idle0005" x="4" y="547" width="612" height="104" frameX="0" frameY="-3" frameWidth="612" frameHeight="110"/>
+	<SubTexture name="story_mode idle0006" x="4" y="655" width="612" height="107" frameX="0" frameY="-1" frameWidth="612" frameHeight="110"/>
+	<SubTexture name="story_mode idle0007" x="4" y="655" width="612" height="107" frameX="0" frameY="-1" frameWidth="612" frameHeight="110"/>
+	<SubTexture name="story_mode idle0008" x="4" y="655" width="612" height="107" frameX="0" frameY="-1" frameWidth="612" frameHeight="110"/>
+	<SubTexture name="story_mode selected0000" x="4" y="4" width="758" height="140" frameX="0" frameY="0" frameWidth="758" frameHeight="141"/>
+	<SubTexture name="story_mode selected0001" x="4" y="148" width="756" height="141" frameX="-1" frameY="0" frameWidth="758" frameHeight="141"/>
+	<SubTexture name="story_mode selected0002" x="4" y="293" width="756" height="136" frameX="-1" frameY="-2" frameWidth="758" frameHeight="141"/>
+</TextureAtlas>

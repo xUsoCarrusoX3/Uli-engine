@@ -1,0 +1,53 @@
+<?xml version='1.0' encoding='utf-8'?>
+<TextureAtlas imagePath="smokeRight.png">
+
+
+<SubTexture name="SmokeRight instance 10000" x="1061" y="0" width="523" height="879" frameX="-37" frameY="-48" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10001" x="1586" y="876" width="499" height="864" frameX="-40" frameY="-42" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10002" x="1586" y="876" width="499" height="864" frameX="-40" frameY="-42" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10003" x="1586" y="876" width="499" height="864" frameX="-40" frameY="-42" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10004" x="529" y="881" width="491" height="864" frameX="-38" frameY="-34" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10005" x="529" y="881" width="491" height="864" frameX="-38" frameY="-34" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10006" x="529" y="881" width="491" height="864" frameX="-38" frameY="-34" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10007" x="2112" y="874" width="511" height="868" frameX="-27" frameY="-24" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10008" x="2112" y="874" width="511" height="868" frameX="-27" frameY="-24" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10009" x="2112" y="874" width="511" height="868" frameX="-27" frameY="-24" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10010" x="1586" y="0" width="524" height="874" frameX="-19" frameY="-14" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10011" x="1586" y="0" width="524" height="874" frameX="-19" frameY="-14" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10012" x="1586" y="0" width="524" height="874" frameX="-19" frameY="-14" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10013" x="529" y="0" width="530" height="879" frameX="-5" frameY="-8" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10014" x="529" y="0" width="530" height="879" frameX="-5" frameY="-8" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10015" x="529" y="0" width="530" height="879" frameX="-5" frameY="-8" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10016" x="0" y="0" width="527" height="881" frameX="-4" frameY="-2" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10017" x="0" y="0" width="527" height="881" frameX="-4" frameY="-2" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10018" x="0" y="0" width="527" height="881" frameX="-4" frameY="-2" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10019" x="0" y="883" width="524" height="822" frameX="-4" frameY="-58" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10020" x="0" y="883" width="524" height="822" frameX="-4" frameY="-58" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10021" x="0" y="883" width="524" height="822" frameX="-4" frameY="-58" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10022" x="1022" y="1728" width="515" height="803" frameX="-9" frameY="-77" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10023" x="1022" y="1728" width="515" height="803" frameX="-9" frameY="-77" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10024" x="1022" y="1728" width="515" height="803" frameX="-9" frameY="-77" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10025" x="0" y="1707" width="513" height="807" frameX="-18" frameY="-71" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10026" x="0" y="1707" width="513" height="807" frameX="-18" frameY="-71" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10027" x="0" y="1707" width="513" height="807" frameX="-18" frameY="-71" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10028" x="2562" y="1744" width="502" height="725" frameX="-21" frameY="-153" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10029" x="2562" y="1744" width="502" height="725" frameX="-21" frameY="-153" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10030" x="2562" y="1744" width="502" height="725" frameX="-21" frameY="-153" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10031" x="526" y="1747" width="432" height="670" frameX="-34" frameY="-197" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10032" x="526" y="1747" width="432" height="670" frameX="-34" frameY="-197" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10033" x="526" y="1747" width="432" height="670" frameX="-34" frameY="-197" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10034" x="2087" y="1744" width="473" height="749" frameX="-49" frameY="-150" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10035" x="2087" y="1744" width="473" height="749" frameX="-49" frameY="-150" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10036" x="2087" y="1744" width="473" height="749" frameX="-49" frameY="-150" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10037" x="1539" y="1742" width="497" height="795" frameX="-53" frameY="-123" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10038" x="1539" y="1742" width="497" height="795" frameX="-53" frameY="-123" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10039" x="1539" y="1742" width="497" height="795" frameX="-53" frameY="-123" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10040" x="1022" y="881" width="508" height="845" frameX="-39" frameY="-81" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10041" x="1022" y="881" width="508" height="845" frameX="-39" frameY="-81" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10042" x="1022" y="881" width="508" height="845" frameX="-39" frameY="-81" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10043" x="2112" y="0" width="499" height="872" frameX="-39" frameY="-61" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10044" x="2112" y="0" width="499" height="872" frameX="-39" frameY="-61" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10045" x="2112" y="0" width="499" height="872" frameX="-39" frameY="-61" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10046" x="1061" y="0" width="523" height="879" frameX="-37" frameY="-48" frameWidth="568" frameHeight="938" />
+<SubTexture name="SmokeRight instance 10047" x="1061" y="0" width="523" height="879" frameX="-37" frameY="-48" frameWidth="568" frameHeight="938" />
+</TextureAtlas>
