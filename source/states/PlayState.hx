@@ -1576,7 +1576,7 @@ class PlayState extends MusicBeatState
 		instance = this;
 
 		PauseSubState.songName = null; //Reset to default
-		playbackRate = ClientPrefs.getGameplaySetting('songspeed');
+		playbackRate = isOnlineMatch() ? 1.0 : ClientPrefs.getGameplaySetting('songspeed');
 
 		var wantPortKeys:Int = isOnlineMatch()
 			? online.OnlineManager.matchPortKeys
@@ -2628,7 +2628,7 @@ class PlayState extends MusicBeatState
 							if (boyfriend != null) stageHs.call('addCharacter', [boyfriend, 0]);
 							if (dad != null) stageHs.call('addCharacter', [dad, 1]);
 							if (gf != null) stageHs.call('addCharacter', [gf, 2]);
-							if (dad != null && (!dad.alive || !dad.visible) && boyfriend != null)
+							if (dad != null && isDadCameraUnavailable() && boyfriend != null)
 							{
 								var bfFocus:FlxPoint = resolveVSliceCharFocus(0);
 								camPos.set(bfFocus.x, bfFocus.y);
@@ -10848,10 +10848,16 @@ case 'Change Character':
 		tweenCamIn();
 	}
 
+	inline function isDadCameraUnavailable():Bool
+	{
+		return dad == null || !dad.alive || isNotesOnlyMode()
+			|| (backend.VSliceModCompat.isActive() && backend.VSliceModCompat.activeHideOpponent);
+	}
+
 	var cameraTwn:FlxTween;
 	public function moveCamera(isDad:Bool)
 	{
-		if (isDad && (dad == null || !dad.alive || !dad.visible) && boyfriend != null)
+		if (isDad && isDadCameraUnavailable() && boyfriend != null)
 			isDad = false;
 
 		if (gf != null && gf.vsliceNeneSpeaker != null)
@@ -10991,7 +10997,7 @@ case 'Change Character':
 
 	function resolveVSliceCharFocus(charIdx:Int):FlxPoint
 	{
-		if (charIdx == 1 && (dad == null || !dad.alive || !dad.visible) && boyfriend != null)
+		if (charIdx == 1 && isDadCameraUnavailable() && boyfriend != null)
 			charIdx = 0;
 		var pt:FlxPoint = FlxPoint.get(0, 0);
 		switch (charIdx)

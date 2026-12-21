@@ -2469,6 +2469,7 @@ void main() {
 				if (p != null) {
 					p.__useArray = false;
 					var need:Int = (p.__length != null && p.__length > 0) ? p.__length : 1;
+					// matches v5.1.11 CodenameCustomShader.__updateGL so non-ShaderBuffer filter passes never read stale lengths
 					if (p.value == null || p.value.length != need) {
 						if (p.__isFloat == true) p.value = [for (_ in 0...need) 0.0];
 						else if (p.__isInt == true) p.value = [for (_ in 0...need) 0];
@@ -2662,11 +2663,7 @@ void main() {
 	public function hset(name:String, val:Dynamic):Dynamic {
 		if (name == null || this.data == null) return val;
 
-		// fast no-op check for unchanged scalar uniforms (avoids redundant GL/filter dirtying & allocations)
 		var isScalar = Std.isOfType(val, Float) || Std.isOfType(val, Int) || Std.isOfType(val, Bool);
-		if (isScalar && _uniformKinds.exists(name) && __cachedDefaults.exists(name) && __cachedDefaults.get(name) == val)
-			return val;
-
 		__cachedDefaults.set(name, val);
 		__cachedIdentity = null;
 		filterStateVersion++;
@@ -2859,10 +2856,12 @@ class CnePerQuadDrawItem extends FlxDrawQuadsItem {
 
 	public function new() {
 		super();
+		type = null;
 	}
 
 	override public function reset() {
 		super.reset();
+		type = null;
 		_quadCount = 0;
 		for (b in _floatSlotBufs) if (b != null) b.resize(0);
 		for (b in _intSlotBufs) if (b != null) b.resize(0);
@@ -3096,17 +3095,8 @@ class CneCamera extends PsychCamera {
 
 	override public function startQuadBatch(graphic:FlxGraphic, colored:Bool, hasColorOffsets:Bool = false, ?blend:BlendMode, smooth:Bool = false, ?shader:flixel.system.FlxAssets.FlxShader) {
 		var cne:CneShader = (shader != null && Std.isOfType(shader, CneShader)) ? cast shader : null;
-		if (cne == null || !cne.hasCustomVertexAttributes) {
-			if (_currentDrawItem != null && Std.isOfType(_currentDrawItem, CnePerQuadDrawItem)) {
-				// prevent FlxCamera.startQuadBatch from reading a stale _headTiles after a custom draw item
-				var prevCur = _currentDrawItem;
-				_currentDrawItem = null;
-				var nextItem = super.startQuadBatch(graphic, colored, hasColorOffsets, blend, smooth, shader);
-				prevCur.next = nextItem;
-				return nextItem;
-			}
+		if (cne == null || !cne.hasCustomVertexAttributes)
 			return super.startQuadBatch(graphic, colored, hasColorOffsets, blend, smooth, shader);
-		}
 
 		if (_currentDrawItem != null && Std.isOfType(_currentDrawItem, CnePerQuadDrawItem)) {
 			var curCne:CnePerQuadDrawItem = cast _currentDrawItem;
@@ -3175,6 +3165,87 @@ class CneCamera extends PsychCamera {
 		return super.set_zoom(Zoom);
 	}
 
+	static var _transparentBoundsW:haxe.ds.ObjectMap<FlxCamera, Float> = new haxe.ds.ObjectMap();
+	static var _transparentBoundsH:haxe.ds.ObjectMap<FlxCamera, Float> = new haxe.ds.ObjectMap();
+
+	/**
+	 * Locks transparent filtered cameras (e.g. camHUD) to exact viewport filter bounds and prevents
+	 * OpenFL 9.3.3's 1.25x __cacheBitmapData growth heuristic from shifting shader UV center (0.5, 0.5)
+	 * when notes/strums move or camera angle changes (matches v5.1.11 FunkinCamera).
+	 */
+	public static function syncTransparentFilterBounds(cam:FlxCamera) {
+		if (cam == null || cam.flashSprite == null) return;
+		var g = cam.flashSprite.graphics;
+		var hasFilters:Bool = PsychCamera.areShadersAllowed() && cam.filtersEnabled && cam.filters != null && cam.filters.length > 0;
+		if (hasFilters) {
+			var rw:Float = 0.0;
+			var rh:Float = 0.0;
+			@:privateAccess if (cam._scrollRect != null && cam._scrollRect.scrollRect != null && cam._scrollRect.scrollRect.width > 0 && cam._scrollRect.scrollRect.height > 0) {
+				rw = cam._scrollRect.scrollRect.width;
+				rh = cam._scrollRect.scrollRect.height;
+			} else {
+				var sx:Float = flixel.FlxG.scaleMode != null ? flixel.FlxG.scaleMode.scale.x : 1.0;
+				var sy:Float = flixel.FlxG.scaleMode != null ? flixel.FlxG.scaleMode.scale.y : 1.0;
+				rw = cam.width * sx * cam.initialZoom;
+				rh = cam.height * sy * cam.initialZoom;
+			}
+			if (cam.bgColor.alpha == 0) {
+				if (_transparentBoundsW.get(cam) != rw || _transparentBoundsH.get(cam) != rh) {
+					_transparentBoundsW.set(cam, rw);
+					_transparentBoundsH.set(cam, rh);
+					g.clear();
+					g.beginFill(0x000000, 0.0001);
+					g.drawRect(-0.5 * rw, -0.5 * rh, rw, rh);
+					g.endFill();
+				}
+			} else if (_transparentBoundsW.exists(cam)) {
+				_transparentBoundsW.remove(cam);
+				_transparentBoundsH.remove(cam);
+				g.clear();
+			}
+			@:privateAccess {
+				var fs = cam.flashSprite;
+				var cbd = fs.__cacheBitmapData;
+				if (cbd != null) {
+					var baseRatio:Float = (fs.__cacheBitmapRenderer != null) ? fs.__cacheBitmapRenderer.__pixelRatio : 1.0;
+					var rad:Float = Math.abs(cam.angle) * Math.PI / 180.0;
+					var cosA:Float = Math.cos(rad);
+					var sinA:Float = Math.sin(rad);
+					var boundW:Float = rw * cosA + rh * sinA;
+					var boundH:Float = rw * sinA + rh * cosA;
+					#if lime
+					var filterScale:Float = openfl.display.DisplayObjectRenderer.uliComputeFilterScale(boundW, boundH, baseRatio);
+					#else
+					var filterScale:Float = 1.0;
+					#end
+					var effRatio:Float = baseRatio * filterScale;
+					var expectedW:Int = Math.ceil(boundW * effRatio);
+					var expectedH:Int = Math.ceil(boundH * effRatio);
+					if (expectedW > cbd.width + 2 || expectedH > cbd.height + 2 || cbd.width > expectedW + 24 || cbd.height > expectedH + 24) {
+						#if lime
+						openfl.display.DisplayObjectRenderer.uliDisposeCacheBitmapData(cbd);
+						openfl.display.DisplayObjectRenderer.uliDisposeCacheBitmapData(fs.__cacheBitmapData2);
+						openfl.display.DisplayObjectRenderer.uliDisposeCacheBitmapData(fs.__cacheBitmapData3);
+						#else
+						cbd.dispose();
+						if (fs.__cacheBitmapData2 != null) fs.__cacheBitmapData2.dispose();
+						if (fs.__cacheBitmapData3 != null) fs.__cacheBitmapData3.dispose();
+						#end
+						fs.__cacheBitmap = null;
+						fs.__cacheBitmapData = null;
+						fs.__cacheBitmapData2 = null;
+						fs.__cacheBitmapData3 = null;
+						fs.__cacheBitmapRenderer = null;
+					}
+				}
+			}
+		} else if (_transparentBoundsW.exists(cam)) {
+			_transparentBoundsW.remove(cam);
+			_transparentBoundsH.remove(cam);
+			g.clear();
+		}
+	}
+
 	override function update(elapsed:Float) {
 		// run PsychCamera/FlxCamera camera steps directly and delegate filter updates solely
 		// syncCneFilters, avoiding per-frame filter list ping-pong & FBO reallocation against PsychCamera.update
@@ -3184,6 +3255,7 @@ class CneCamera extends PsychCamera {
 		updateFlash(elapsed);
 		updateFade(elapsed);
 		syncCneFilters();
+		syncTransparentFilterBounds(this);
 		updateFlashSpritePosition();
 		updateShake(elapsed);
 	}
@@ -3317,6 +3389,8 @@ class CneCamera extends PsychCamera {
 	}
 
 	override public function destroy() {
+		_transparentBoundsW.remove(this);
+		_transparentBoundsH.remove(this);
 		__cneShaders = [];
 		super.destroy();
 	}
@@ -3341,10 +3415,10 @@ class CneHudCamera extends CneCamera {
 
 	override public function drawPixels(?frame:flixel.graphics.frames.FlxFrame, ?pixels:BitmapData, matrix:flixel.math.FlxMatrix, ?transform:openfl.geom.ColorTransform, ?blend:openfl.display.BlendMode, ?smoothing:Bool = false, ?shader:flixel.system.FlxAssets.FlxShader) {
 		if (downscroll && !_altFlipped && matrix != null) {
-			// fallback for plain FlxSprite objects that do not call alterScreenPosition before offset
-			var fw:Float = (frame != null) ? frame.frame.width : (pixels != null ? pixels.width : 0.0);
-			var fh:Float = (frame != null) ? frame.frame.height : (pixels != null ? pixels.height : 0.0);
-			matrix.ty = this.height - matrix.ty - (fw * matrix.b + fh * matrix.d);
+			// fallback for plain FlxSprite objects that do not call alterScreenPosition before offset (matches v5.1.11 HudCamera)
+			var fh:Float = (frame != null && frame.frame != null) ? frame.frame.height : (pixels != null ? pixels.height : 0.0);
+			var drawnH:Float = fh * Math.sqrt(matrix.b * matrix.b + matrix.d * matrix.d);
+			matrix.ty = this.height - matrix.ty - drawnH;
 		}
 		super.drawPixels(frame, pixels, matrix, transform, blend, smoothing, shader);
 	}
@@ -3525,16 +3599,21 @@ class CneSprite extends FlxSkewedSprite {
 		if (Std.isOfType(graphic, String)) {
 			var str:String = cast graphic;
 			#if flxanimate
-			var atlasFolder:String = CnePaths.getPath('images/' + str);
-			if (str.startsWith('images/') || str.startsWith('mods/') || str.startsWith('assets/'))
-				atlasFolder = CnePaths.getPath(str);
-			if (CneAssets.exists(str + '/Animation.json') || CneAssets.exists('images/' + str + '/Animation.json')) {
+			// Strip image/data extensions so Paths.image('atlasFolder') -> 'images/atlasFolder.png' still matches Animation.json
+			var atlasBase:String = str;
+			if (atlasBase.endsWith('.png') || atlasBase.endsWith('.jpg') || atlasBase.endsWith('.jpeg') || atlasBase.endsWith('.xml') || atlasBase.endsWith('.json')) {
+				var dotIdx:Int = atlasBase.lastIndexOf('.');
+				if (dotIdx > 0) atlasBase = atlasBase.substr(0, dotIdx);
+			}
+			if (CneAssets.exists(atlasBase + '/Animation.json') || CneAssets.exists('images/' + atlasBase + '/Animation.json')) {
 				try {
-					var animJsonPath = CneAssets.exists('images/' + str + '/Animation.json')
-						? CnePaths.getPath('images/' + str + '/Animation.json')
-						: CnePaths.getPath(str + '/Animation.json');
+					var animJsonPath = CneAssets.exists('images/' + atlasBase + '/Animation.json')
+						? CnePaths.getPath('images/' + atlasBase + '/Animation.json')
+						: CnePaths.getPath(atlasBase + '/Animation.json');
 					var dir = haxe.io.Path.directory(animJsonPath);
 					animateAtlas = new FlxAnimate(this.x, this.y, dir);
+					if (animateAtlas.width > 0) this.width = animateAtlas.width;
+					if (animateAtlas.height > 0) this.height = animateAtlas.height;
 					return this;
 				} catch (_:Dynamic) { animateAtlas = null; }
 			}
@@ -6095,6 +6174,7 @@ class CneInterp extends Interp {
 					case 'state': return sess;
 					case 'health': return sess.health;
 					case 'SONG': return sess.SONG;
+					case 'introLength': return sess.introLength;
 					case 'introSprites': return sess.introSprites;
 					case 'introSounds': return sess.introSounds;
 				}
@@ -6321,6 +6401,7 @@ class CneInterp extends Interp {
 		if (target == null || !Std.isOfType(target, CneSession)) return false;
 		var sess:CneSession = cast target;
 		switch (id) {
+			case 'introLength': if (v != null) sess.introLength = Std.int(v); return true;
 			case 'introSprites': sess.introSprites = cast v; return true;
 			case 'introSounds': sess.introSounds = cast v; return true;
 			case 'defaultCamZoom': if (v != null) sess.defaultCamZoom = v * 1.0; return true;
@@ -8871,6 +8952,8 @@ class CneNote extends CneSprite {
 	inline function hasChild():Bool return nextSustain != null;
 
 	override public function draw() {
+		var negativeScroll:Bool = isSustainNote && strumRelativePos && lastScrollSpeed != null && lastScrollSpeed < 0;
+		if (negativeScroll) y -= height;
 		var st:CneStrum = strumRelativePos ? __strum : null;
 		if (st != null) {
 			x += st.x;
@@ -8881,6 +8964,7 @@ class CneNote extends CneSprite {
 		} else {
 			super.draw();
 		}
+		if (negativeScroll) y += height;
 	}
 
 	public function updateSustainClip(strum:CneStrum) {
@@ -9406,12 +9490,11 @@ class CneStrumLine extends FlxTypedGroup<CneStrum> {
 	}
 
 	public function deleteNote(note:CneNote) {
-		if (note == null) return;
+		if (note == null || !note.exists) return;
 		var ev = new CneSimpleNoteEvent(note);
-		if (CneSession.instance != null && CneSession.instance.scripts != null)
-			CneSession.instance.scripts.event('onDeleteNote', ev);
-		if (!ev.cancelled)
-			onNoteDelete.dispatch(ev);
+		// Upstream Codename Engine & v5.1.11 only dispatch `onNoteDelete` here; calling
+		// `scripts.event('onDeleteNote', ev)` as well ran scripts that do both twice (e.g. double-pushing shaderPool).
+		onNoteDelete.dispatch(ev);
 		if (!ev.cancelled) {
 			if (note.isSustainNote && note.sustainParent != null)
 				note.sustainParent.tail.remove(note);
@@ -9903,6 +9986,10 @@ class CneCharacter extends CneSprite {
 	public var onlineVirtualCharacter:String = '';
 	var _skinAlignOffX:Float = 0.0;
 	var _skinAlignOffY:Float = 0.0;
+	var _skinBaseOffX:Float = 0.0;
+	var _skinBaseOffY:Float = 0.0;
+	var _skinRefGlobalOffsetX:Float = 0.0;
+	var _skinRefGlobalOffsetY:Float = 0.0;
 	var _skinBaseScaleX:Float = 1.0;
 	var _skinBaseScaleY:Float = 1.0;
 	var _skinRefScaleX:Float = 1.0;
@@ -9915,9 +10002,12 @@ class CneCharacter extends CneSprite {
 	var _skinLipOverlay:FlxSprite = null;
 
 	public inline function syncGlobalOffset() {
-		if (onlineSkinDelegate != null) return;
 		if (globalOffset == null) return;
 		var gx:Float = (isPlayer != playerOffsets) ? globalOffset.x : -globalOffset.x;
+		if (onlineSkinDelegate != null) {
+			syncOnlineSkinDelegate();
+			return;
+		}
 		offset.set(gx, -globalOffset.y);
 	}
 
@@ -9971,8 +10061,12 @@ class CneCharacter extends CneSprite {
 		if (d == null) return;
 		var exX:Float = (!debugMode && extraOffset != null) ? extraOffset.x : 0.0;
 		var exY:Float = (!debugMode && extraOffset != null) ? extraOffset.y : 0.0;
-		d.x = this.x + _skinAlignOffX + exX;
-		d.y = this.y + _skinAlignOffY + exY;
+		var curGx:Float = (globalOffset != null) ? ((isPlayer != playerOffsets) ? globalOffset.x : -globalOffset.x) : 0.0;
+		var curGy:Float = (globalOffset != null) ? -globalOffset.y : 0.0;
+		var dGlobalX:Float = _skinBaseOffX - curGx;
+		var dGlobalY:Float = _skinBaseOffY - curGy;
+		d.x = this.x + _skinAlignOffX + dGlobalX + exX;
+		d.y = this.y + _skinAlignOffY + dGlobalY + exY;
 		var relSx:Float = (_skinRefScaleX != 0.0) ? (this.scale.x / _skinRefScaleX) : 1.0;
 		var relSy:Float = (_skinRefScaleY != 0.0) ? (this.scale.y / _skinRefScaleY) : 1.0;
 		var nextSx:Float = _skinBaseScaleX * relSx;
@@ -10105,17 +10199,36 @@ class CneCharacter extends CneSprite {
 			var drawFlipX = isRevFlip ? !ch.flipX : ch.flipX;
 			var effSx:Float = isRevFlip ? -ch.scale.x : ch.scale.x;
 			var effSy:Float = ch.scale.y;
-			var srcW:Float = (fr.sourceSize != null && fr.sourceSize.x > 0) ? fr.sourceSize.x : fw;
-			var u0:Float = fr.offset.x + minDx;
-			var u1:Float = fr.offset.x + maxDx;
-			if (drawFlipX) {
+			var frOffX:Float = (fr.offset != null) ? fr.offset.x : 0.0;
+			var frOffY:Float = (fr.offset != null) ? fr.offset.y : 0.0;
+			var u0:Float;
+			var u1:Float;
+			var v0:Float;
+			var v1:Float;
+			if (fr.angle == flixel.graphics.frames.FlxFrame.FlxFrameAngle.ANGLE_90) {
+				u0 = frOffX + (fh - maxDy);
+				u1 = frOffX + (fh - minDy);
+				v0 = frOffY + minDx;
+				v1 = frOffY + maxDx;
+			} else if (fr.angle == flixel.graphics.frames.FlxFrame.FlxFrameAngle.ANGLE_270
+				|| fr.angle == flixel.graphics.frames.FlxFrame.FlxFrameAngle.ANGLE_NEG_90) {
+				u0 = frOffX + minDy;
+				u1 = frOffX + maxDy;
+				v0 = frOffY + (fw - maxDx);
+				v1 = frOffY + (fw - minDx);
+			} else {
+				u0 = frOffX + minDx;
+				u1 = frOffX + maxDx;
+				v0 = frOffY + minDy;
+				v1 = frOffY + maxDy;
+			}
+			var srcW:Float = ch.frameWidth > 0 ? ch.frameWidth : ((fr.sourceSize != null && fr.sourceSize.x > 0) ? fr.sourceSize.x : fw);
+			if (drawFlipX && srcW > 0) {
 				var nu0 = srcW - u1;
 				var nu1 = srcW - u0;
 				u0 = nu0;
 				u1 = nu1;
 			}
-			var v0:Float = fr.offset.y + minDy;
-			var v1:Float = fr.offset.y + maxDy;
 			var ox:Float = ch.origin.x;
 			var oy:Float = ch.origin.y;
 			var baseX:Float = ch.x - ch.offset.x + ox;
@@ -10200,6 +10313,23 @@ class CneCharacter extends CneSprite {
 			}
 		}
 
+		if (origChar != null) {
+			playerOffsets = origChar.playerOffsets;
+			centeredCamera = origChar.centeredCamera;
+			this.flipX = origChar.flipX;
+			this.scale.set(origChar.scale.x, origChar.scale.y);
+			if (origChar.globalOffset != null)
+				globalOffset.set(origChar.globalOffset.x, origChar.globalOffset.y);
+			this.frameWidth = origChar.frameWidth;
+			this.frameHeight = origChar.frameHeight;
+			this.width = origChar.width;
+			this.height = origChar.height;
+		}
+		_skinRefGlobalOffsetX = (globalOffset != null) ? globalOffset.x : 0.0;
+		_skinRefGlobalOffsetY = (globalOffset != null) ? globalOffset.y : 0.0;
+		_skinBaseOffX = (isPlayer != playerOffsets) ? _skinRefGlobalOffsetX : -_skinRefGlobalOffsetX;
+		_skinBaseOffY = -_skinRefGlobalOffsetY;
+
 		if (origBounds != null && skinBounds != null) {
 			var origFeetX:Float = (origBounds.left + origBounds.right) * 0.5;
 			var origFeetY:Float = origBounds.bottom;
@@ -10209,13 +10339,17 @@ class CneCharacter extends CneSprite {
 			var dy = desiredSkinY - this.y;
 			_skinAlignOffX = (Math.isFinite(dx) && Math.abs(dx) < 4000) ? dx : 0.0;
 			_skinAlignOffY = (Math.isFinite(dy) && Math.abs(dy) < 4000) ? dy : 0.0;
-			this.width = skinBounds.width;
-			this.height = skinBounds.height;
+			if (origChar == null) {
+				this.width = skinBounds.width;
+				this.height = skinBounds.height;
+			}
 		} else {
 			_skinAlignOffX = 0.0;
 			_skinAlignOffY = 0.0;
-			this.width = skinChar.width;
-			this.height = skinChar.height;
+			if (origChar == null) {
+				this.width = skinChar.width;
+				this.height = skinChar.height;
+			}
 		}
 		_baseHalfW = this.width * 0.5;
 		_baseHalfH = this.height * 0.5;
@@ -10545,9 +10679,11 @@ class CneCharacter extends CneSprite {
 
 	public function getCameraPositionInto(out:FlxPoint):FlxPoint {
 		if (onlineSkinDelegate != null && _hasSkinCamFocus) {
+			var dGx:Float = (globalOffset != null) ? (globalOffset.x - _skinRefGlobalOffsetX) : 0.0;
+			var dGy:Float = (globalOffset != null) ? (globalOffset.y - _skinRefGlobalOffsetY) : 0.0;
 			var cx:Float = (cameraOffset != null) ? cameraOffset.x : 0.0;
 			var cy:Float = (cameraOffset != null) ? cameraOffset.y : 0.0;
-			out.set(x + _skinCamBaseRelX + cx, y + _skinCamBaseRelY + cy);
+			out.set(x + _skinCamBaseRelX + dGx + cx, y + _skinCamBaseRelY + dGy + cy);
 			return out;
 		}
 		// match Codename engine's Character.__getCameraPositionInto: use scaled getMidpoint
@@ -11092,6 +11228,7 @@ class CneSession {
 	var touchJustReleasedStates:Array<Bool> = [];
 	var countdownTimer:FlxTimer = null;
 	var swagCounter:Int = 0;
+	public var introLength:Int = 5;
 	public var introSprites:Array<String> = [null, 'game/ready', 'game/set', 'game/go'];
 	public var introSounds:Array<String> = ['intro3', 'intro2', 'intro1', 'introGo'];
 	public var isDestroyed:Bool = false;
@@ -11266,7 +11403,12 @@ class CneSession {
 		camFollowPos = new FlxObject(0, 0, 2, 2);
 		add(camFollow);
 		add(camFollowPos);
-		moveCamera(0, true);
+		if (stage != null && stage.startCamPosX != null && stage.startCamPosY != null) {
+			curCameraTarget = -1;
+			camFollow.setPosition(stage.startCamPosX, stage.startCamPosY);
+		} else {
+			moveCamera(0, true);
+		}
 		camFollowPos.setPosition(camFollow.x, camFollow.y);
 		if (camGame != null) {
 			camGame.follow(camFollow, LOCKON, 0.04);
@@ -11961,12 +12103,14 @@ class CneSession {
 			}
 
 			var kc:Int = (slData.keyCount != null && slData.keyCount > 0) ? CneMultiKey.clampKeyCount(slData.keyCount) : keyCount;
+			var useMidScroll:Bool = CneOptions.middleScroll && !online.LocalCoopManager.isActiveInMatch();
 			// CNE: strumPos[0] == 0 means "auto" -> calculateStartingXPos(ratio, scale, spacing, 4)
 			var _ratio:Float = (slData.strumLinePos != null) ? slData.strumLinePos : (role == OPPONENT ? 0.25 : (role == ADDITIONAL ? 0.5 : 0.75));
+			if (useMidScroll && role == PLAYER) _ratio = 0.5;
 			var _scl:Float = (slData.strumScale != null && slData.strumScale > 0) ? slData.strumScale : 1.0;
 			var _spcMult:Float = (slData.strumSpacing != null && slData.strumSpacing > 0) ? slData.strumSpacing : 1.0;
 			var _autoX:Float = (hudW * _ratio) - ((CneNote.swagWidth * _scl * ((4 / 2) - 0.5) * _spcMult) + CneNote.swagWidth * 0.5 * _scl);
-			var sx:Float = (slData.strumPos != null && slData.strumPos.length >= 1 && slData.strumPos[0] != 0) ? slData.strumPos[0] : _autoX;
+			var sx:Float = (slData.strumPos != null && slData.strumPos.length >= 1 && slData.strumPos[0] != 0 && !(useMidScroll && role == PLAYER)) ? slData.strumPos[0] : _autoX;
 			var sy:Float = (slData.strumPos != null && slData.strumPos.length >= 2) ? slData.strumPos[1] : baseY;
 			var sc:Float = _scl;
 
@@ -11981,6 +12125,13 @@ class CneSession {
 				sl.notes.visible = false;
 			}
 			if (generateContents) sl.generate(slData, -50.0);
+			if (useMidScroll && role == OPPONENT && sl.visible) {
+				var oppAlpha:Float = (ClientPrefs.data != null && !ClientPrefs.data.opponentStrums) ? 0.0 : 0.35;
+				for (st in sl.members) if (st != null) st.alpha = oppAlpha;
+				if (sl.notes != null && sl.notes.members != null) {
+					for (nt in sl.notes.members) if (nt != null) nt.alpha = nt.isSustainNote ? oppAlpha * 0.6 : oppAlpha;
+				}
+			}
 			strumLines.add(sl);
 			if (role == PLAYER && boyfriend != null && boyfriend.onlineSkinLocked && _onlineLockedBfChar == null) {
 				_onlineLockedBfChar = boyfriend;
@@ -12118,14 +12269,24 @@ class CneSession {
 				FlxG.sound.list.add(vocals);
 			}
 		}
+		// Match CNE parity: vocals and strumLine.vocals are always non-null FlxSound instances
+		if (vocals == null) {
+			vocals = new FlxSound();
+			FlxG.sound.list.add(vocals);
+		}
 		for (sl in strumLines.members) {
-			if (sl != null && sl.vocalsSuffix != null && sl.vocalsSuffix.length > 0 && needVoices) {
+			if (sl == null) continue;
+			if (sl.vocalsSuffix != null && sl.vocalsSuffix.length > 0 && needVoices) {
 				var svPath = CnePaths.voices(curSong, difficulty, sl.vocalsSuffix, variation);
 				var svSnd = CneAssets.getSound(svPath, true);
 				if (svSnd != null) {
 					sl.vocals = new FlxSound().loadEmbedded(svSnd);
 					FlxG.sound.list.add(sl.vocals);
 				}
+			}
+			if (sl.vocals == null) {
+				sl.vocals = new FlxSound();
+				FlxG.sound.list.add(sl.vocals);
 			}
 		}
 	}
@@ -12204,18 +12365,23 @@ class CneSession {
 
 	public function postCreate() {
 		backend.DebugTrace.code('CNE:POST_IN');
+		var preCamX:Float = (camFollow != null) ? camFollow.x : 0.0;
+		var preCamY:Float = (camFollow != null) ? camFollow.y : 0.0;
 		scripts.call('postCreate', []);
 		CneGlobalScript.call('postCreate', []);
 		if (_onlineLockedBfChar != null || _onlineLockedDadChar != null)
 			enforceOnlineLockedSkins();
 		if (online.OnlineManager.isInMatch() && isOnlineModchartLocked())
 			enforceOnlineModchartFairPlay(0.0, false);
-		// snap initial camera after postCreate scripts adjust character globalOffset / cameraOffset
-		if (stage != null && stage.startCamPosX != null && stage.startCamPosY != null && camFollow != null) {
-			curCameraTarget = -1;
-			camFollow.setPosition(stage.startCamPosX, stage.startCamPosY);
-		} else {
-			moveCamera(curCameraTarget, true);
+		// Respect scripts that explicitly repositioned camFollow in postCreate (e.g. stage scripts overriding startCamPos)
+		var scriptMovedCam:Bool = (camFollow != null && (Math.abs(camFollow.x - preCamX) > 0.01 || Math.abs(camFollow.y - preCamY) > 0.01));
+		if (!scriptMovedCam) {
+			if (stage != null && stage.startCamPosX != null && stage.startCamPosY != null && camFollow != null) {
+				curCameraTarget = -1;
+				camFollow.setPosition(stage.startCamPosX, stage.startCamPosY);
+			} else {
+				moveCamera(curCameraTarget, true);
+			}
 		}
 		if (camFollow != null && camFollowPos != null) camFollowPos.setPosition(camFollow.x, camFollow.y);
 		if (camGame != null && camFollow != null) {
@@ -12795,14 +12961,17 @@ class CneSession {
 		if (ev.cancelled) return;
 
 		startedCountdown = true;
-		CneConductor.songPosition = -CneConductor.crochet * 5;
+		var cdLen:Int = (introLength >= 0) ? introLength : 0;
+		CneConductor.songPosition = -CneConductor.crochet * cdLen;
 		swagCounter = 0;
 
-		countdownTimer = new FlxTimer().start(CneConductor.crochet / 1000.0, function(tmr:FlxTimer) {
-			if (isDestroyed || paused) return;
-			countdown(swagCounter);
-			swagCounter++;
-		}, 5);
+		if (cdLen > 0) {
+			countdownTimer = new FlxTimer().start(CneConductor.crochet / 1000.0, function(tmr:FlxTimer) {
+				if (isDestroyed || paused) return;
+				countdown(swagCounter);
+				swagCounter++;
+			}, cdLen);
+		}
 		scripts.call('onPostStartCountdown', []);
 		if (CneConductor.songPosition >= 0 && startingSong && !onlineWaitingStart) {
 			if (countdownTimer != null) countdownTimer.cancel();
@@ -12854,8 +13023,12 @@ class CneSession {
 			scripts.call('onPostCountdown', [cdEv]);
 	}
 
+	inline function getActivePlaybackRate():Float {
+		return (!online.OnlineManager.isInMatch() && host != null && host.playbackRate > 0) ? host.playbackRate : 1.0;
+	}
+
 	public function syncPlaybackRate() {
-		var rate:Float = (host != null && host.playbackRate > 0) ? host.playbackRate : 1.0;
+		var rate:Float = getActivePlaybackRate();
 		#if FLX_PITCH
 		if (inst != null) inst.pitch = rate;
 		if (vocals != null) vocals.pitch = rate;
@@ -12873,7 +13046,7 @@ class CneSession {
 	function startSong() {
 		backend.DebugTrace.code('CNE:SONG_START_IN');
 		startingSong = false;
-		var rate:Float = (host != null && host.playbackRate > 0) ? host.playbackRate : 1.0;
+		var rate:Float = getActivePlaybackRate();
 		if (inst != null) {
 			inst.volume = 1.0;
 			#if FLX_PITCH inst.pitch = rate; #end
@@ -12937,7 +13110,7 @@ class CneSession {
 		}
 
 		if (traceNow) backend.DebugTrace.code('CNE:U4_BEAT');
-		var rate:Float = (host != null && host.playbackRate > 0) ? host.playbackRate : 1.0;
+		var rate:Float = getActivePlaybackRate();
 		if (startingSong) {
 			if (startedCountdown && !onlineWaitingStart) {
 				CneConductor.songPosition += elapsed * 1000.0 * rate;
@@ -13000,6 +13173,7 @@ class CneSession {
 		if (traceNow) backend.DebugTrace.code('CNE:U8_POST');
 		scripts.call('postUpdate', _elapsedArg);
 		CneGlobalScript.call('postUpdate', _elapsedArg);
+		updateRageDiag(elapsed);
 		if (online.OnlineManager.isInMatch())
 			enforceOnlineModchartFairPlay(elapsed, true);
 		if (traceNow) {
@@ -13028,9 +13202,9 @@ class CneSession {
 	}
 
 	public function stepHit(curStep:Int) {
-		var rate:Float = (host != null && host.playbackRate > 0) ? host.playbackRate : 1.0;
+		var rate:Float = getActivePlaybackRate();
 		var resyncTol:Float = (Paths.isAudioStreamingEnabled() ? 80.0 : 35.0) * rate;
-		if (inst != null && vocals != null && Math.abs(inst.time - vocals.time) > resyncTol) resyncVocals();
+		if (inst != null && vocals != null && vocals.length > 0 && Math.abs(inst.time - vocals.time) > resyncTol) resyncVocals();
 		scripts.call('stepHit', [curStep]);
 		CneConductor.onStepHit.dispatch(curStep);
 		CneGlobalScript.call('stepHit', [curStep]);
@@ -13503,7 +13677,7 @@ class CneSession {
 						sl.deleteNote(n);
 					}
 				} else if (sl.cpu || isBotplay()) {
-					if (!n.wasGoodHit && diff <= 0) {
+					if (!n.wasGoodHit && !n.avoid && diff <= 0) {
 						registerNoteHit(sl, n, true);
 					}
 				} else {
@@ -13513,7 +13687,7 @@ class CneSession {
 						var k = n.noteData % keyCount;
 						if (isLanePressed(k)) registerNoteHit(sl, n, false);
 					}
-					if (diff < -200.0 && !n.wasGoodHit && !n.avoid) {
+					if (diff < -200.0 && !n.wasGoodHit && !n.avoid && !n.tooLate) {
 						registerNoteMiss(sl, n, false);
 					}
 				}
@@ -13595,6 +13769,7 @@ class CneSession {
 					// notes are sorted DESCENDING by strumTime (earliest active notes at length - 1)
 					var bestNote:CneNote = null;
 					var bestTime:Float = Math.POSITIVE_INFINITY;
+					var bestIsAvoid = true;
 					var nMembers = sl.notes.members;
 					var maxCheckTime = CneConductor.songPosition + 250.0;
 					var nIdx:Int = nMembers.length - 1;
@@ -13602,9 +13777,15 @@ class CneSession {
 						var n = nMembers[nIdx--];
 						if (n == null || !n.exists) continue;
 						if (n.strumTime > maxCheckTime) break;
-						if (!n.isSustainNote && !n.wasGoodHit && n.canBeHit && n.noteData == lane && n.strumTime < bestTime) {
-							bestTime = n.strumTime;
-							bestNote = n;
+						if (!n.isSustainNote && !n.wasGoodHit && n.canBeHit && n.noteData == lane) {
+							var better = (bestNote == null)
+								|| (bestIsAvoid && !n.avoid)
+								|| (bestIsAvoid == n.avoid && n.strumTime < bestTime);
+							if (better) {
+								bestIsAvoid = n.avoid;
+								bestTime = n.strumTime;
+								bestNote = n;
+							}
 						}
 					}
 					if (bestNote != null) {
@@ -13778,7 +13959,65 @@ class CneSession {
 		if (ev.__continue) CneGlobalScript.event('onPostNoteHit', ev);
 	}
 
+	var _diagMissCount:Int = 0;
+	var _lastMissSndStamp:Float = 0.0;
+
+	function updateRageDiag(elapsed:Float) {
+		if (!FlxG.keys.justPressed.F8) return;
+		if (strumLines == null || strumLines.members == null || strumLines.members.length < 2) return;
+		var sl = strumLines.members[1];
+		if (sl == null || sl.members == null || sl.members.length == 0) return;
+
+		var parts:Array<String> = [];
+		var seenSh:Array<Dynamic> = [];
+		var dupStrumSh:Int = 0;
+		for (s in sl.members) {
+			if (s == null) continue;
+			var cs:CneShader = (s.shader != null && Std.isOfType(s.shader, CneShader)) ? cast s.shader : null;
+			if (cs != null) {
+				if (seenSh.contains(cs)) dupStrumSh++;
+				else seenSh.push(cs);
+			}
+			var sx = (cs != null) ? Math.round((cs.hget('screenX') : Float)) : -1;
+			var sy = (cs != null) ? Math.round((cs.hget('screenY') : Float)) : -1;
+			var sid = (cs != null) ? Std.string(cs.hget('strumID')) : '-';
+			var xs = (cs != null) ? Math.round(((cs.hget('xSplit_value') : Float) * 10)) / 10 : 0;
+			var ax = (cs != null) ? Math.round(((cs.hget('angleXSplit_value') : Float) * 10)) / 10 : 0;
+			var ay = (cs != null) ? Math.round(((cs.hget('angleYSplit_value') : Float) * 10)) / 10 : 0;
+			var az = (cs != null) ? Math.round(((cs.hget('angleZSplit_value') : Float) * 10)) / 10 : 0;
+			parts.push('s${s.ID}(x=${Math.round(s.x)},y=${Math.round(s.y)},w=${Math.round(s.width)},ox=${Math.round(s.origin.x)},off=${Math.round(s.offset.x)}/${Math.round(s.offset.y)},sc=${Math.round(s.scale.x*100)/100},scr=${sx}/${sy},uID=${sid},xs=${xs},a=${ax}/${ay}/${az})');
+		}
+		var dupNoteSh:Int = 0;
+		var nParts:Array<String> = [];
+		if (sl.notes != null && sl.notes.members != null) {
+			var i = sl.notes.members.length - 1;
+			var maxT = CneConductor.songPosition + 1500.0;
+			while (i >= 0) {
+				var n = sl.notes.members[i--];
+				if (n == null || !n.exists) continue;
+				if (n.strumTime > maxT) break;
+				var ncs:CneShader = (n.shader != null && Std.isOfType(n.shader, CneShader)) ? cast n.shader : null;
+				if (ncs != null) {
+					if (seenSh.contains(ncs)) dupNoteSh++;
+					else seenSh.push(ncs);
+				}
+				if (nParts.length < 3) {
+					var nsx = (ncs != null) ? Math.round((ncs.hget('screenX') : Float)) : -1;
+					var nsy = (ncs != null) ? Math.round((ncs.hget('screenY') : Float)) : -1;
+					var ncp = (ncs != null) ? Std.string(ncs.hget('noteCurPos')) : '-';
+					var nuid = (ncs != null) ? Std.string(ncs.hget('strumID')) : '-';
+					nParts.push('n(d=${n.noteData},sus=${n.isSustainNote},x=${Math.round(n.x)},y=${Math.round(n.y)},scr=${nsx}/${nsy},uID=${nuid},cp=${ncp},sh=${ncs != null})');
+				}
+			}
+		}
+		backend.DebugTrace.code('DIAG:RAGE', 't=${Math.round(CneConductor.songPosition)}ms step=${Math.round(CneConductor.curStepFloat*10)/10} dupS=${dupStrumSh} dupN=${dupNoteSh} camHUD(z=${Math.round(camHUD.zoom*100)/100},a=${Math.round(camHUD.angle*10)/10},f=${camHUD.filters != null ? camHUD.filters.length : 0}) | ${parts.join(" ")} | ${nParts.join(" ")}');
+	}
+
 	function registerNoteMiss(sl:CneStrumLine, n:CneNote, ghost:Bool, ?laneOverride:Int = 0) {
+		if (n != null) {
+			if (n.tooLate) return;
+			n.tooLate = true;
+		}
 		var mainChar = (sl.characters != null && sl.characters.length > 0) ? sl.characters[0] : null;
 		var lane = (n != null) ? n.noteData : laneOverride;
 		var ev = new CneNoteMissEvent(n, mainChar, sl.characters, lane % 4, lane, ghost);
@@ -13786,6 +14025,12 @@ class CneSession {
 		sl.onMiss.dispatch(ev);
 		scripts.event('onPlayerMiss', ev);
 		if (ev.__continue) CneGlobalScript.event('onPlayerMiss', ev);
+		if (_diagMissCount < 30) {
+			_diagMissCount++;
+			var iv:Float = (inst != null) ? Math.round(inst.volume * 100) / 100 : -1;
+			var vv:Float = (vocals != null) ? Math.round(vocals.volume * 100) / 100 : -1;
+			backend.DebugTrace.code('DIAG:MISS', 't=${Math.round(CneConductor.songPosition)}ms ghost=${ghost} lane=${lane} sus=${n != null && n.isSustainNote} nt=${n != null ? n.noteType : "null"} cancel=${ev.cancelled} del=${ev.deleteNote} play=${ev.playMissSound} mv=${ev.missVolume} instV=${iv} vocV=${vv} misses=${misses}');
+		}
 		if (ev.cancelled) return;
 
 		if (!ev.animCancelled) {
@@ -13806,9 +14051,13 @@ class CneSession {
 		songScore += ev.score;
 		totalNotesPlayed++;
 		health = Math.max(minHealth, health + ev.healthGain);
-		if (ev.playMissSound && ev.missSound != null) {
-			var s = Paths.sound('missnote' + FlxG.random.int(1, 3));
-			if (s != null) FlxG.sound.play(s, ev.missVolume);
+		if (ev.playMissSound && ev.missSound != null && (n == null || !n.isSustainNote)) {
+			var nowStamp:Float = haxe.Timer.stamp();
+			if (nowStamp - _lastMissSndStamp >= 0.08) {
+				_lastMissSndStamp = nowStamp;
+				var s = Paths.sound('missnote' + FlxG.random.int(1, 3));
+				if (s != null) FlxG.sound.play(s, ev.missVolume);
+			}
 		}
 		updateScoreText();
 		if (online.OnlineManager.isInMatch()) {
@@ -14021,7 +14270,7 @@ class CneSession {
 	public function onResume() {
 		paused = false;
 		if (inst != null && !startingSong) {
-			var rate:Float = (host != null && host.playbackRate > 0) ? host.playbackRate : 1.0;
+			var rate:Float = getActivePlaybackRate();
 			inst.play(false, CneConductor.songPosition - CneOptions.songOffset);
 			#if FLX_PITCH inst.pitch = rate; #end
 			resyncVocals();
@@ -14034,7 +14283,7 @@ class CneSession {
 	public function resyncVocals() {
 		if (inst == null) return;
 		var target = inst.time;
-		var rate:Float = (host != null && host.playbackRate > 0) ? host.playbackRate : 1.0;
+		var rate:Float = getActivePlaybackRate();
 		#if FLX_PITCH inst.pitch = rate; #end
 		if (vocals != null) {
 			vocals.pause();
@@ -14220,6 +14469,7 @@ class CneSession {
 		scripts.destroy();
 		CneGlobalScript.destroy();
 		CneConductor.clearSignals();
+		FlxG.animationTimeScale = 1.0;
 		FlxG.timeScale = 1.0;
 		if (inst != null) { inst.stop(); inst = null; }
 		if (vocals != null) { vocals.stop(); vocals = null; }
