@@ -1,7 +1,12 @@
 package options;
 
+import flixel.FlxG;
+
 class OnlineSettingsSubState extends BaseOptionsMenu
 {
+	var changeServerOpt:Option = null;
+	var openCooldown:Float = 0.0;
+
 	public function new()
 	{
 		title = Language.getPhrase('online_options_menu', 'Online Settings');
@@ -25,27 +30,67 @@ class OnlineSettingsSubState extends BaseOptionsMenu
 			BOOL);
 		addOption(option);
 
-		var serverNames:Array<String> = online.OnlineManager.getServerPresetNames();
-		var serverOption = new Option('Change Server:',
+		changeServerOpt = new Option('Change Server >',
 			"Choose which Online server to connect to.\nEach server keeps its own separate account session.",
 			'onlineServerName',
 			STRING,
-			serverNames,
+			[online.OnlineManager.getSelectedServerName()],
 			'online_change_server');
-		serverOption.onChange = function()
-		{
-			var ok:Bool = online.OnlineManager.selectServerByName(ClientPrefs.data.onlineServerName);
-			if (!ok)
-			{
-				var fallback:String = online.OnlineManager.getSelectedServerName();
-				var idx:Int = serverOption.options.indexOf(fallback);
-				if (idx >= 0) serverOption.curOption = idx;
-				serverOption.setValue(fallback);
-				updateTextFrom(serverOption);
-			}
-		};
-		addOption(serverOption);
+		changeServerOpt.getValue = function():Dynamic return online.OnlineManager.getSelectedServerName();
+		changeServerOpt.setValue = function(_:Dynamic):Dynamic return online.OnlineManager.getSelectedServerName();
+		addOption(changeServerOpt);
 
 		super();
+	}
+
+	function openServerSelectSubState()
+	{
+		openCooldown = 0.2;
+		var sub = new ServerSelectSubState();
+		sub.onChanged = function()
+		{
+			if (changeServerOpt != null)
+				updateTextFrom(changeServerOpt);
+		};
+		openSubState(sub);
+	}
+
+	override public function update(elapsed:Float)
+	{
+		if (openCooldown > 0)
+			openCooldown -= elapsed;
+
+		if (subState != null)
+		{
+			super.update(elapsed);
+			return;
+		}
+
+		if (openCooldown <= 0 && curOption != null && curOption == changeServerOpt)
+		{
+			if (controls.ACCEPT)
+			{
+				openServerSelectSubState();
+				return;
+			}
+			if (nextAccept <= 0 && FlxG.mouse.justPressed #if mobile && !mobile.TouchPad.isAnyPointerOver() #end)
+			{
+				if (curSelected >= 0 && curSelected < grpOptions.members.length && FlxG.mouse.overlaps(grpOptions.members[curSelected]))
+				{
+					openServerSelectSubState();
+					return;
+				}
+			}
+			if (controls.UI_LEFT || controls.UI_RIGHT)
+			{
+				var savedNext:Int = nextAccept;
+				nextAccept = 2;
+				super.update(elapsed);
+				nextAccept = savedNext;
+				return;
+			}
+		}
+
+		super.update(elapsed);
 	}
 }

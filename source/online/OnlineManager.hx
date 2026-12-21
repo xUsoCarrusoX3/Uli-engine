@@ -1768,9 +1768,8 @@ class OnlineManager
 		}
 		if (match.url.length == 0)
 		{
-			backend.ClientPrefs.data.onlineServerName = presets[0].name;
+			backend.ClientPrefs.data.onlineServerName = match.name;
 			backend.ClientPrefs.saveSettings();
-			OnlineGlobalBanner.show(match.name + ' URL is not configured yet.', true);
 			return false;
 		}
 		backend.ClientPrefs.data.onlineServerName = match.name;
