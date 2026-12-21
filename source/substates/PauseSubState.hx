@@ -574,6 +574,7 @@ menuItems = menuItemsOG;
 						if (PlayState.instance.cne.vocals != null) PlayState.instance.cne.vocals.volume = 0;
 					}
 					PlayState.instance.canResync = false;
+					OptionsState.onPlayState = true;
 					MusicBeatState.switchState(new OptionsState());
 					if(ClientPrefs.data.pauseMusic != 'None')
 					{
@@ -581,7 +582,6 @@ menuItems = menuItemsOG;
 						FlxTween.tween(FlxG.sound.music, {volume: 1}, 0.8);
 						FlxG.sound.music.time = pauseMusic.time;
 					}
-					OptionsState.onPlayState = true;
 				case "Exit to menu":
 					if (backend.modchart.ModchartRuntime.pendingPlaytestReturnToEditor && PlayState.instance != null)
 					{

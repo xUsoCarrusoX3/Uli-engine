@@ -190,6 +190,7 @@ class OptionsState extends MusicBeatState
 							states.LoadingState.loadFreeplay();
 						return;
 					}
+					onPlayState = false;
 					FlxG.sound.music.volume = 0;
 					LoadingState.prepareToCodenameSong(true);
 					LoadingState.loadAndSwitchState(new PlayState(), true, true);
@@ -209,6 +210,7 @@ class OptionsState extends MusicBeatState
 						states.LoadingState.loadFreeplay();
 					return;
 				}
+				onPlayState = false;
 				StageData.loadDirectory(PlayState.SONG);
 				FlxG.sound.music.volume = 0;
 				LoadingState.prepareToSong(true);

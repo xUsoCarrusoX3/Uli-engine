@@ -13517,7 +13517,7 @@ public var transitioning = false;
 		psychlua.HScript.CustomInterp.characterVarsMap.clear();
 		psychlua.HScript.CustomInterp.destroyedBasicsMap.clear();
 		backend.VSliceModCompat.clearRuntimeHandlers();
-		if (instance == this) backend.VSliceModCompat.clearActiveSongContext();
+		if (instance == this && !options.OptionsState.onPlayState) backend.VSliceModCompat.clearActiveSongContext();
 		if (vslicePlayerStrumScale != null) { try { FlxTween.cancelTweensOf(vslicePlayerStrumScale); vslicePlayerStrumScale.destroy(); } catch (_:Dynamic) {} vslicePlayerStrumScale = null; }
 		if (vsliceOppStrumScale != null) { try { FlxTween.cancelTweensOf(vsliceOppStrumScale); vsliceOppStrumScale.destroy(); } catch (_:Dynamic) {} vsliceOppStrumScale = null; }
 		#end
