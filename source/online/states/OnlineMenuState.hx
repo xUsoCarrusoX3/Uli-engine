@@ -357,6 +357,9 @@ class OnlineMenuState extends MusicBeatState
 	var settingsAccSubTxt:FlxText;
 	var connectBtn:MiuixButton;
 	var switchLanBtn:MiuixButton;
+	var serverUrlField:MiuixInputField;
+	var serverApplyBtn:MiuixButton;
+	var serverDefaultBtn:MiuixButton;
 	var lanHintTxt:FlxText;
 	var copyLanIpBtn:MiuixButton;
 	var lanRefreshIpBtn:MiuixButton;
@@ -2150,7 +2153,7 @@ class OnlineMenuState extends MusicBeatState
 		tabSettingsGroup.add(settingsAccBtn);
 
 		var rx:Float = _ox + leftW + colGap;
-		var topCardH = 252;
+		var topCardH = 308;
 		tabSettingsGroup.add(OnlineUiKit.makeGlassPanel(rx, y0, rightW, topCardH, OnlineUiKit.BG_CARD, 20, OnlineUiKit.isDarkMode ? 0 : OnlineUiKit.BORDER_SUBTLE, OnlineUiKit.isDarkMode ? 0.0 : 1.0, false, camUI));
 		tabSettingsGroup.add(MiuixUI.makeText(rx + 22, y0 + 16, rInnerW, tr('online_net_wifi_title', 'Connection'), 20, OnlineUiKit.TXT_PRIMARY, true, LEFT, camUI));
 		tabSettingsGroup.add(MiuixUI.makeText(rx + 22, y0 + 42, rInnerW, tr('online_net_wifi_sub', 'Online server and local Wi-Fi'), 11, OnlineUiKit.TXT_MUTED, false, LEFT, camUI));
@@ -2159,7 +2162,47 @@ class OnlineMenuState extends MusicBeatState
 		cloudInfoTxt = MiuixUI.makeText(rx + 36, y0 + 78, rInnerW - 28, '', 13, OnlineUiKit.TXT_PRIMARY, false, LEFT, camUI);
 		tabSettingsGroup.add(cloudInfoTxt);
 
-		var btnY:Float = y0 + 148;
+		// custom / regional server switcher (accounts are isolated per server)
+		var srvY:Float = y0 + 144;
+		var srvDefaultW = 76;
+		var srvApplyW = 64;
+		var srvFieldW:Int = rInnerW - srvApplyW - srvDefaultW - 14;
+		var applyServerAction = function()
+		{
+			if (serverUrlField == null) return;
+			PsychUIInputText.focusOn = null;
+			var entered = OnlineManager.normalizeServerUrl(serverUrlField.text);
+			serverUrlField.text = entered;
+			_cloudAutoConnectSilent = false;
+			OnlineManager.setCustomServerUrl(entered, function()
+			{
+				if (!exists || !alive || OnlineManager.isLanMode) return;
+				OnlineManager.requestRoomList();
+			});
+			refreshAccountAndFriendsButtons();
+			refreshConnectionStatus();
+			var msg = entered.length > 0
+				? tr('online_server_switched', 'Switched server. Accounts are stored separately per server.')
+				: tr('online_server_official', 'Using official server.');
+			showNotice(msg, OnlineUiKit.ACCENT_BLUE_TXT);
+		};
+		serverUrlField = OnlineUiKit.themeInput(new MiuixInputField(rx + 22, srvY, srvFieldW, 38, OnlineManager.getCustomServerUrl(),
+			tr('online_server_ph', 'Official server (or wss://...)'), 11, camUI));
+		serverUrlField.onSubmit = applyServerAction;
+		tabSettingsGroup.add(serverUrlField);
+
+		serverApplyBtn = OnlineUiKit.styleMiuixPrimary(new MiuixButton(rx + 22 + srvFieldW + 7, srvY, srvApplyW, 38, tr('online_server_apply', 'Use'), applyServerAction,
+			OnlineUiKit.ACCENT_BLUE, OnlineUiKit.ACCENT_BLUE_HOVER, 0xFFFFFFFF, 11, 12, camUI), 11);
+		tabSettingsGroup.add(serverApplyBtn);
+
+		serverDefaultBtn = OnlineUiKit.styleMiuixSecondary(new MiuixButton(rx + 22 + srvFieldW + srvApplyW + 14, srvY, srvDefaultW, 38, tr('online_server_default', 'Official'), function()
+		{
+			if (serverUrlField != null) serverUrlField.text = '';
+			applyServerAction();
+		}, OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.BTN_SECONDARY_TXT, 11, 11, camUI), 11);
+		tabSettingsGroup.add(serverDefaultBtn);
+
+		var btnY:Float = y0 + 194;
 		var twoBtnW = Std.int((rInnerW - 10) * 0.5);
 		connectBtn = OnlineUiKit.styleMiuixSecondary(new MiuixButton(rx + 22, btnY, twoBtnW, 40, tr('online_reconnect_btn', 'Reconnect'), function()
 		{
@@ -2190,7 +2233,7 @@ class OnlineMenuState extends MusicBeatState
 		tabSettingsGroup.add(switchLanBtn);
 
 		// lAN-only utility buttons
-		var lanY:Float = y0 + 200;
+		var lanY:Float = y0 + 246;
 		#if windows
 		var nBtnGap = 8;
 		var nBtnW = Std.int((rInnerW - nBtnGap * 2) / 3);
@@ -2216,7 +2259,7 @@ class OnlineMenuState extends MusicBeatState
 		tabSettingsGroup.add(firewallAllowBtn);
 		#end
 
-		lanHintTxt = MiuixUI.makeText(rx + 22, y0 + 206, rInnerW, tr('online_server_settings_hint', 'Change servers in Options > Online > Change Server.'), 10, OnlineUiKit.TXT_MUTED, false, LEFT, camUI);
+		lanHintTxt = MiuixUI.makeText(rx + 22, y0 + 252, rInnerW, tr('online_server_account_hint', 'Changing servers switches to that server\'s own account session.'), 10, OnlineUiKit.TXT_MUTED, false, LEFT, camUI);
 		tabSettingsGroup.add(lanHintTxt);
 
 		var cacheY:Float = y0 + topCardH + 14;
@@ -2643,7 +2686,7 @@ class OnlineMenuState extends MusicBeatState
 		}
 		else if (cloudConn)
 		{
-			var srvTag:String = '  •  ' + OnlineManager.getSelectedServerName();
+			var srvTag:String = OnlineManager.hasCustomServerUrl() ? ('  •  ' + OnlineManager.getCustomServerUrl()) : '';
 			nextCloudInfo = tr('online_info_ready', 'Server Ready') + srvTag + '\n' + tr('online_info_latency', 'Ping: {1} ms', [OnlineManager.pingMs]);
 		}
 		else if (OnlineManager.connecting)
@@ -2665,6 +2708,9 @@ class OnlineMenuState extends MusicBeatState
 			switchLanBtn.setText(OnlineManager.isLanMode ? tr('online_switch_global_btn', 'Change to Online mode') : tr('online_switch_lan_btn', 'Change to Wifi LAN mode'));
 		}
 		var showLanBtns:Bool = OnlineManager.isLanMode;
+		if (serverUrlField != null) serverUrlField.visible = !showLanBtns;
+		if (serverApplyBtn != null) serverApplyBtn.visible = !showLanBtns;
+		if (serverDefaultBtn != null) serverDefaultBtn.visible = !showLanBtns;
 		if (lanHintTxt != null) lanHintTxt.visible = !showLanBtns;
 		if (copyLanIpBtn != null) copyLanIpBtn.visible = showLanBtns;
 		if (lanRefreshIpBtn != null) lanRefreshIpBtn.visible = showLanBtns;
