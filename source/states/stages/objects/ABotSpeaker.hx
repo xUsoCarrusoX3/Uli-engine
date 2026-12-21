@@ -362,7 +362,7 @@ class ABotSpeaker extends FlxSpriteGroup
 	{
 		if (snd == null) return;
 		@:privateAccess
-		if (snd._channel == null || snd._channel.__audioSource == null) return;
+		if (snd._channel == null || snd._channel.__audioSource == null || snd._channel.__audioSource.buffer == null || snd._channel.__audioSource.buffer.data == null) return;
 		try
 		{
 			@:privateAccess

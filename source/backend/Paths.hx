@@ -174,6 +174,8 @@ class Paths
 				}
 			}
 		}
+		evictUnusedStreamedSounds();
+		prunePendingTextureStreams();
 		_missingImageCache.clear();
 
 		// Avoid stop-the-world GC hitches on light menu transitions where almost nothing was freed
@@ -207,15 +209,33 @@ class Paths
 
 	@:access(openfl.media.Sound)
 	@:access(flixel.sound.FlxSound)
+	@:access(states.PlayState)
 	static function isSoundStillInUse(asset:Sound):Bool
 	{
 		if (asset == null) return false;
 		if (FlxG.sound.music != null && FlxG.sound.music._sound == asset) return true;
 		if (states.FreeplayState.activePreviewSong != null && states.FreeplayState.activePreviewSong.soundObj == asset) return true;
+		var ps = states.PlayState.instance;
+		if (ps != null)
+		{
+			if (ps.inst != null && ps.inst._sound == asset) return true;
+			if (ps.vocals != null && ps.vocals._sound == asset) return true;
+			if (ps.opponentVocals != null && ps.opponentVocals._sound == asset) return true;
+			if (ps.cne != null)
+			{
+				if (ps.cne.inst != null && ps.cne.inst._sound == asset) return true;
+				if (ps.cne.vocals != null && ps.cne.vocals._sound == asset) return true;
+				if (ps.cne.strumLines != null && ps.cne.strumLines.members != null)
+				{
+					for (sl in ps.cne.strumLines.members)
+						if (sl != null && sl.vocals != null && sl.vocals._sound == asset) return true;
+				}
+			}
+		}
 		if (FlxG.sound.list != null && FlxG.sound.list.members != null)
 		{
 			for (s in FlxG.sound.list.members)
-				if (s != null && s.exists && s.active && s._sound == asset) return true;
+				if (s != null && s.exists && s._sound == asset) return true;
 		}
 		return false;
 	}
@@ -262,6 +282,8 @@ class Paths
 				currentTrackedSounds.remove(key);
 			}
 		}
+		evictUnusedStreamedSounds();
+		prunePendingTextureStreams();
 		// flags everything to be cleared out next unused memory clear
 		localTrackedAssets = [];
 		clearModPathCaches();
@@ -1040,7 +1062,39 @@ class Paths
 			forceGpuOnHugeSheet = true;
 		#end
 
-		if (allowGPU && !lowK.contains('spritemap') && (ClientPrefs.data.cacheOnGPU || forceGpuOnHugeSheet) && bitmap.image != null && FlxG.stage != null && FlxG.stage.context3D != null)
+		var wantTextureStream:Bool = (ClientPrefs.data != null && ClientPrefs.data.textureStreaming
+			&& allowGPU && !lowK.contains('spritemap') && bitmap.image != null
+			&& (bitmap.width >= 512 || bitmap.height >= 512));
+		var streamedHdBitmap:BitmapData = null;
+		var streamedUseGpu:Bool = (allowGPU && !lowK.contains('spritemap') && (ClientPrefs.data.cacheOnGPU || forceGpuOnHugeSheet || wantTextureStream));
+
+		if (wantTextureStream)
+		{
+			try
+			{
+				var smallW:Int = Std.int(Math.max(32, Math.round(bitmap.width / 4)));
+				var smallH:Int = Std.int(Math.max(32, Math.round(bitmap.height / 4)));
+				var tiny:BitmapData = new BitmapData(smallW, smallH, true, 0x00000000);
+				var downM = new openfl.geom.Matrix();
+				downM.scale(smallW / bitmap.width, smallH / bitmap.height);
+				tiny.draw(bitmap, downM, null, null, null, true);
+
+				var placeholder:BitmapData = new BitmapData(bitmap.width, bitmap.height, true, 0x00000000);
+				var upM = new openfl.geom.Matrix();
+				upM.scale(bitmap.width / smallW, bitmap.height / smallH);
+				placeholder.draw(tiny, upM, null, null, null, true);
+				tiny.dispose();
+
+				streamedHdBitmap = bitmap;
+				bitmap = placeholder;
+			}
+			catch (_:Dynamic)
+			{
+				streamedHdBitmap = null;
+			}
+		}
+
+		if (streamedHdBitmap == null && streamedUseGpu && bitmap.image != null && FlxG.stage != null && FlxG.stage.context3D != null)
 		{
 			bitmap.lock();
 			if (bitmap.__texture == null)
@@ -1069,11 +1123,23 @@ class Paths
 		var graph:FlxGraphic = FlxGraphic.fromBitmapData(bitmap, false, cacheKey);
 		if (!isGraphicValid(graph))
 		{
+			if (streamedHdBitmap != null) try { streamedHdBitmap.dispose(); } catch (_:Dynamic) {}
 			FlxG.bitmap.removeByKey(cacheKey);
 			return null;
 		}
 		graph.persist = true;
 		graph.destroyOnNoUse = false;
+
+		if (streamedHdBitmap != null)
+		{
+			_pendingTextureStreams.push({
+				cacheKey: cacheKey,
+				graphic: graph,
+				hdBitmap: streamedHdBitmap,
+				useGpu: streamedUseGpu,
+				delay: 0.06 + Math.min(0.45, _pendingTextureStreams.length * 0.025)
+			});
+		}
 
 		currentTrackedAssets.set(cacheKey, graph);
 		if (!localTrackedAssets.contains(cacheKey))
@@ -1505,6 +1571,207 @@ class Paths
 	#if sys
 	static var _vorbisMutex:sys.thread.Mutex = new sys.thread.Mutex();
 	#end
+	static var _streamedSounds:Array<{snd:Sound, pinBytes:haxe.io.Bytes}> = [];
+	static var _pendingTextureStreams:Array<{cacheKey:String, graphic:FlxGraphic, hdBitmap:BitmapData, useGpu:Bool, delay:Float}> = [];
+
+	public static function prunePendingTextureStreams()
+	{
+		if (_pendingTextureStreams.length == 0) return;
+		var i = _pendingTextureStreams.length - 1;
+		while (i >= 0)
+		{
+			var item = _pendingTextureStreams[i];
+			var stillTracked:Bool = (item != null && item.graphic != null && !item.graphic.isDestroyed
+				&& currentTrackedAssets.get(item.cacheKey) == item.graphic);
+			if (!stillTracked)
+			{
+				if (item != null && item.hdBitmap != null)
+					try { item.hdBitmap.dispose(); } catch (_:Dynamic) {}
+				_pendingTextureStreams.splice(i, 1);
+			}
+			i--;
+		}
+	}
+
+	@:access(openfl.display.BitmapData)
+	public static function updateTextureStreaming(elapsed:Float)
+	{
+		if (_pendingTextureStreams.length == 0) return;
+		// pause countdown while LoadingState is still preloading so textures upgrade cleanly after entering PlayState
+		if (FlxG.state != null && Std.isOfType(FlxG.state, states.LoadingState)) return;
+		var dt:Float = Math.min(0.05, Math.max(0.0, elapsed));
+		var upgradedCount = 0;
+		var i = _pendingTextureStreams.length - 1;
+		while (i >= 0)
+		{
+			var item = _pendingTextureStreams[i];
+			if (item == null || item.graphic == null || item.graphic.isDestroyed || item.hdBitmap == null)
+			{
+				if (item != null && item.hdBitmap != null)
+					try { item.hdBitmap.dispose(); } catch (_:Dynamic) {}
+				_pendingTextureStreams.splice(i, 1);
+				i--;
+				continue;
+			}
+			item.delay -= dt;
+			if (upgradedCount < 2 && item.delay <= 0)
+			{
+				upgradedCount++;
+				var hd = item.hdBitmap;
+				var oldBmp = item.graphic.bitmap;
+				if (item.useGpu && hd.image != null && FlxG.stage != null && FlxG.stage.context3D != null)
+				{
+					try
+					{
+						hd.lock();
+						if (hd.__texture == null)
+						{
+							hd.image.premultiplied = true;
+							hd.getTexture(FlxG.stage.context3D);
+						}
+						if (hd.__texture != null)
+						{
+							hd.__surface = null;
+							hd.disposeImage();
+							if (hd.image != null)
+							{
+								hd.image.data = null;
+								hd.image = null;
+							}
+							hd.readable = false;
+						}
+					}
+					catch (_:Dynamic) {}
+				}
+				try { item.graphic.bitmap = hd; } catch (_:Dynamic) {}
+				if (oldBmp != null && oldBmp != hd)
+					try { oldBmp.dispose(); } catch (_:Dynamic) {}
+				_pendingTextureStreams.splice(i, 1);
+			}
+			i--;
+		}
+	}
+
+	public static inline function isAudioStreamingEnabled():Bool
+	{
+		#if (lime_cffi && lime_vorbis && !macro)
+		if (ClientPrefs.data == null || !ClientPrefs.data.audioStreaming) return false;
+		if (states.PlayState.chartingMode) return false;
+		if (FlxG.state != null && Std.isOfType(FlxG.state, states.editors.ChartingState)) return false;
+		return true;
+		#else
+		return false;
+		#end
+	}
+
+	@:access(openfl.media.Sound)
+	static function evictUnusedStreamedSounds()
+	{
+		if (_streamedSounds.length == 0) return;
+		var kept:Array<{snd:Sound, pinBytes:haxe.io.Bytes}> = [];
+		for (entry in _streamedSounds)
+		{
+			if (entry == null || entry.snd == null) continue;
+			if (isSoundStillInUse(entry.snd))
+			{
+				kept.push(entry);
+				continue;
+			}
+			try
+			{
+				if (entry.snd.__buffer != null)
+				{
+					disposeAudioBuffer(entry.snd.__buffer);
+					entry.snd.__buffer = null;
+				}
+			}
+			catch (_:Dynamic) {}
+			try { entry.snd.close(); } catch (_:Dynamic) {}
+			entry.pinBytes = null;
+		}
+		_streamedSounds = kept;
+	}
+
+	public static function tryLoadStreamedOggPath(file:String):Null<Sound>
+	{
+		if (file == null || file.length == 0 || !isAudioStreamingEnabled()) return null;
+		if (!file.toLowerCase().endsWith('.ogg')) return null;
+		#if (lime_cffi && lime_vorbis && !macro)
+		var vf:lime.media.vorbis.VorbisFile = null;
+		var pinnedBytes:haxe.io.Bytes = null;
+		#if sys
+		_vorbisMutex.acquire();
+		#end
+		var streamedSnd:Null<Sound> = null;
+		try
+		{
+			#if sys
+			if (FileSystem.exists(file) && !FileSystem.isDirectory(file))
+			{
+				var sz:Int = 0;
+				try { sz = FileSystem.stat(file).size; } catch (_:Dynamic) { sz = 0; }
+				// skip tiny OGG files (< 128 KB) so short stingers/SFX stay in PCM
+				if (sz >= 131072)
+					vf = lime.media.vorbis.VorbisFile.fromFile(file);
+			}
+			#end
+			if (vf == null && OpenFlAssets.exists(file, SOUND))
+			{
+				var rawBytes:haxe.io.Bytes = OpenFlAssets.getBytes(file);
+				if (rawBytes != null && rawBytes.length >= 131072)
+				{
+					vf = lime.media.vorbis.VorbisFile.fromBytes(rawBytes);
+					if (vf != null) pinnedBytes = rawBytes;
+				}
+			}
+			if (vf != null)
+			{
+				var info = vf.info();
+				var totalSamples:Int = haxe.Int64.toInt(vf.pcmTotal());
+				if (info != null && info.channels > 0 && info.rate > 0 && totalSamples > 0)
+				{
+					// verify first read succeeds cleanly (no initial OV_HOLE / chained-stream break)
+					var probe = haxe.io.Bytes.alloc(4096);
+					var probeRead:Int = vf.read(probe, 0, 4096, false, 2, true);
+					if (probeRead > 0)
+					{
+						vf.timeSeek(0);
+						var ab = lime.media.AudioBuffer.fromVorbisFile(vf);
+						if (ab != null)
+						{
+							var snd = Sound.fromAudioBuffer(ab);
+							if (snd != null)
+							{
+								streamedSnd = snd;
+								vf = null; // ownership transferred to AudioBuffer
+							}
+							else
+							{
+								disposeAudioBuffer(ab);
+								vf = null;
+							}
+						}
+					}
+				}
+			}
+		}
+		catch (e:Dynamic)
+		{
+			trace('[Paths] Streamed OGG open failed, falling back to PCM: $file ($e)');
+			streamedSnd = null;
+		}
+		if (vf != null) try { vf.clear(); } catch (_:Dynamic) {}
+		#if sys
+		_vorbisMutex.release();
+		#end
+		if (streamedSnd != null)
+		{
+			_streamedSounds.push({snd: streamedSnd, pinBytes: pinnedBytes});
+			return streamedSnd;
+		}
+		#end
+		return null;
+	}
 
 	@:access(lime.media.AudioBuffer)
 	public static function disposeAudioBuffer(ab:lime.media.AudioBuffer)
@@ -1697,6 +1964,22 @@ class Paths
 	{
 		var translatedKey = Language.getFileTranslation(key) + '.$SOUND_EXT';
 		var file:String = getPath(translatedKey, SOUND, path, modsAllowed);
+
+		// Opt-in Audio Streaming: open a dedicated VorbisFile stream for song tracks (never shared in currentTrackedSounds)
+		if (path == 'songs' && isAudioStreamingEnabled())
+		{
+			var streamed:Sound = tryLoadStreamedOggPath(file);
+			#if MODS_ALLOWED
+			if (streamed == null && modsAllowed && !bypassMods)
+			{
+				var baseFile:String = getPath(translatedKey, SOUND, path, false);
+				if (baseFile != file)
+					streamed = tryLoadStreamedOggPath(baseFile);
+			}
+			#end
+			if (streamed != null)
+				return streamed;
+		}
 
 		//trace('precaching sound: $file');
 		if(!currentTrackedSounds.exists(file) || currentTrackedSounds.get(file) == null)

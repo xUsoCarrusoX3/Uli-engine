@@ -3913,6 +3913,11 @@ class VSliceModCompat
 			var full:String = findInActiveMods(rel);
 			if (full != null)
 			{
+				if (Paths.isAudioStreamingEnabled())
+				{
+					var streamedVSlice:Sound = Paths.tryLoadStreamedOggPath(full);
+					if (streamedVSlice != null) return streamedVSlice;
+				}
 				if (!Paths.currentTrackedSounds.exists(full))
 				{
 					var loadedVSlice:Sound = Paths.safeSoundFromFile(full);
@@ -3977,6 +3982,11 @@ class VSliceModCompat
 						if (f.toLowerCase() == targetLow)
 						{
 							var full = songDir + '/' + f;
+							if (Paths.isAudioStreamingEnabled())
+							{
+								var streamedVSliceCi:Sound = Paths.tryLoadStreamedOggPath(full);
+								if (streamedVSliceCi != null) return streamedVSliceCi;
+							}
 							if (!Paths.currentTrackedSounds.exists(full))
 							{
 								var loadedVSliceCi:Sound = Paths.safeSoundFromFile(full);
@@ -4037,6 +4047,11 @@ class VSliceModCompat
 							var mid = fl.substr(7, fl.length - 7 - vtEnd.length);
 							if (mid.length == 0 || otherTokens.contains(mid)) continue;
 							var full = songDir + '/' + f;
+							if (Paths.isAudioStreamingEnabled())
+							{
+								var streamedFallback:Sound = Paths.tryLoadStreamedOggPath(full);
+								if (streamedFallback != null) return streamedFallback;
+							}
 							if (!Paths.currentTrackedSounds.exists(full))
 							{
 								var loadedFallback:Sound = Paths.safeSoundFromFile(full);
@@ -11696,7 +11711,7 @@ class VSliceABotVis extends flixel.group.FlxSpriteGroup
 		try
 		{
 			@:privateAccess
-			if (snd != null && snd._channel != null && snd._channel.__audioSource != null)
+			if (snd != null && snd._channel != null && snd._channel.__audioSource != null && snd._channel.__audioSource.buffer != null && snd._channel.__audioSource.buffer.data != null)
 			{
 				_boundAudioSource = snd._channel.__audioSource;
 				analyzer = new funkin.vis.dsp.SpectralAnalyzer(_boundAudioSource, VIZ_MAX, 0.1, 40);

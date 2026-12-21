@@ -6173,7 +6173,7 @@ class ChartingState extends MusicBeatState implements PsychUIEventHandler.PsychU
 		}
 		
 		@:privateAccess
-		if (sound != null && sound._sound != null && sound._sound.__buffer != null)
+		if (sound != null && sound._sound != null && sound._sound.__buffer != null && sound._sound.__buffer.data != null)
 		{
 			var bytes:Bytes = sound._sound.__buffer.data.toBytes();
 			wavData = waveformData(sound._sound.__buffer, bytes, cachedSectionTimes[curSec] - Conductor.offset, cachedSectionTimes[curSec+1] - Conductor.offset, 1, wavData, height);

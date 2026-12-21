@@ -897,6 +897,7 @@ class UliFlxGame extends FlxGame
 	{
 		try
 		{
+			backend.Paths.updateTextureStreaming(FlxG.elapsed);
 			super.onEnterFrame(_);
 			Main._playStateConsecutiveFrameErrors = 0;
 		}

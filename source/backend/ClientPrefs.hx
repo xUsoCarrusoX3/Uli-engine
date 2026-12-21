@@ -40,6 +40,8 @@ typedef AuxButtonConfig = {
 	public var shaderQuality:String = 'Balanced';
 	public var renderQuality:String = #if android 'HD+ (900p)' #else 'Native' #end;
 	public var cacheOnGPU:Bool = #if !switch false #else true #end; // GPU Caching made by Raltyro
+	public var audioStreaming:Bool = false;
+	public var textureStreaming:Bool = false;
 	public var unlockFramerate:Bool = false;
 	public var framerate:Int = 60;
 	public var camZooms:Bool = true;
@@ -164,6 +166,8 @@ typedef AuxButtonConfig = {
 	public var onlineHideLobbyStage:Bool = false;
 	public var onlineAuthToken:String = '';
 	public var onlineAuthUser:String = '';
+	public var onlineServerAuthTokens:Dynamic = {};
+	public var onlineServerAuthUsers:Dynamic = {};
 	public var deviceId:String = '';
 	public var answeredSuggestionIds:Array<String> = [];
 }
@@ -562,6 +566,8 @@ class ClientPrefs {
 			case 'HD+ (900p)': 900;
 			case 'HD (720p)': 720;
 			case 'Performance (540p)': 540;
+			case 'Low (480p)': 480;
+			case 'Potato (360p)': 360;
 			default: 0;
 		};
 		#end

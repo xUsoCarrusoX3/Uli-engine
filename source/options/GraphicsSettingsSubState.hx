@@ -61,10 +61,10 @@ class GraphicsSettingsSubState extends BaseOptionsMenu
 		addOption(option);
 
 		var option = new Option('Render Resolution:',
-			"Caps the final screen render resolution while keeping UI touch hitboxes & camera shaders 1:1 exact.\nHD+ (900p) / HD (720p) gives huge GPU, heat & battery savings on 1080p+/1440p phones.",
+			"Caps the final screen render resolution while keeping UI touch hitboxes & camera shaders 1:1 exact.\nHD+ (900p) / HD (720p) gives huge GPU, heat & battery savings; 480p / 360p helps low-end devices.",
 			'renderQuality',
 			STRING,
-			['Native', 'HD+ (900p)', 'HD (720p)', 'Performance (540p)']);
+			['Native', 'HD+ (900p)', 'HD (720p)', 'Performance (540p)', 'Low (480p)', 'Potato (360p)']);
 		option.onChange = ClientPrefs.applyRenderQuality;
 		addOption(option);
 
@@ -72,6 +72,22 @@ class GraphicsSettingsSubState extends BaseOptionsMenu
 			"If checked, allows the GPU to be used for caching textures, decreasing RAM usage.\nDon't turn this on if you have a shitty Graphics Card.", //Description
 			'cacheOnGPU',
 			BOOL);
+		addOption(option);
+
+		#if (lime_cffi && lime_vorbis)
+		var option = new Option('Audio Streaming',
+			"Streams long OGG song tracks from disk instead of decoding full PCM into RAM.\nSaves 40-100 MB per song on low-RAM devices (disables speaker visualizer).",
+			'audioStreaming',
+			BOOL);
+		addOption(option);
+		#end
+
+		var option = new Option('Texture Streaming',
+			"Streams large textures progressively from soft low-res to HD on GPU.\nSaves significant RAM on low-memory devices.",
+			'textureStreaming',
+			BOOL,
+			null,
+			'texture_streaming');
 		addOption(option);
 
 		#if !html5 //Apparently other framerates isn't correctly supported on Browser? Probably it has some V-Sync shit enabled by default, idk
