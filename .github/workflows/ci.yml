@@ -83,8 +83,10 @@ jobs:
 
           const port = 25679;
           const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uli-srv-ci-'));
+          const projXml = fs.readFileSync(path.join('..', 'Project.xml'), 'utf8');
+          const xmlMatch = projXml.match(/<app[^>]*version="([^"]+)"/);
           const verInfo = JSON.parse(fs.readFileSync(path.join('..', 'version.json'), 'utf8'));
-          const clientVer = String(verInfo.version || '5.2.2');
+          const clientVer = String((xmlMatch && xmlMatch[1]) || verInfo.version || '5.3.0');
           const proc = spawn(process.execPath, ['server.js'], {
             env: { ...process.env, PORT: String(port), DATA_DIR: dataDir, DATABASE_URL: '', REQUIRE_BUILD_SIG: '0' },
             stdio: ['ignore', 'pipe', 'pipe'],
