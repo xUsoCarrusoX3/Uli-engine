@@ -4174,6 +4174,7 @@ class CneHealthIcon extends FlxSprite {
 	public var isAnimated:Bool = false;
 	public var curCharacter:String = 'face';
 	public var resolvedDiskPath:String = '';
+	public var onlineIconLocked:Bool = false;
 	public var bumpSteps:Int = 1;
 	public var bumpMult:Float = 1.2;
 	public var defaultScale:Float = 1.0;
@@ -4229,6 +4230,7 @@ class CneHealthIcon extends FlxSprite {
 	}
 
 	public function setIcon(char:String) {
+		if (onlineIconLocked) return;
 		if (char == null || char.trim().length == 0) char = 'face';
 		curCharacter = char;
 		isAnimated = false;
@@ -4367,6 +4369,50 @@ class CneHealthIcon extends FlxSprite {
 			animation.play(char);
 			updateHitbox();
 		}
+	}
+
+	public function setIconFromDiskPath(diskPath:String, char:String) {
+		var wasLocked = onlineIconLocked;
+		onlineIconLocked = false;
+		if (char == null || char.trim().length == 0) char = 'face';
+		curCharacter = char;
+		isAnimated = false;
+		defaultScale = 1.0;
+		iconOffsetX = 0.0;
+		iconOffsetY = 0.0;
+		healthSteps = [];
+		resolvedDiskPath = '';
+		#if sys
+		if (diskPath != null && diskPath.trim().length > 0 && FileSystem.exists(diskPath)) {
+			try {
+				var norm = diskPath.replace('\\', '/');
+				var cacheKey = '__online_cne_icon__::' + norm.toLowerCase();
+				var gfx:FlxGraphic = Paths.currentTrackedAssets.get(cacheKey);
+				if (gfx == null || !Paths.isGraphicValid(gfx)) {
+					var bmp = BitmapData.fromFile(diskPath);
+					if (bmp != null)
+						gfx = Paths.cacheBitmap('__online_cne_icon__/' + norm, null, bmp, true, cacheKey);
+				}
+				if (gfx != null && Paths.isGraphicValid(gfx)) {
+					resolvedDiskPath = diskPath;
+					var baked = CNECompact.bakeCodenameIconGraphic(diskPath, gfx);
+					var target = (baked != null) ? baked : gfx;
+					var framesCount:Int = (target.width >= target.height * 2.5) ? 3 : ((target.width >= target.height * 1.5) ? 2 : 1);
+					var fW = Std.int(Math.max(1, Math.floor(target.width / framesCount)));
+					var fH = Std.int(Math.max(1, target.height));
+					loadGraphic(target, true, fW, fH);
+					var idxs:Array<Int> = [for (i in 0...framesCount) i];
+					animation.add(char, idxs, 0, false, isPlayer);
+					animation.play(char);
+					updateHitbox();
+					onlineIconLocked = wasLocked;
+					return;
+				}
+			} catch (_:Dynamic) {}
+		}
+		#end
+		setIcon(char);
+		onlineIconLocked = wasLocked;
 	}
 
 	public function updateHealth(pct:Float) {
@@ -6262,10 +6308,12 @@ class CneInterp extends Interp {
 			case 'healthBar': sess.healthBar = cast v; return true;
 			case 'healthBarBG': sess.healthBarBG = cast v; return true;
 			case 'iconP1':
+				if (sess.iconP1 != null && sess.iconP1.onlineIconLocked) return true;
 				sess.iconP1 = cast v;
 				if (sess.iconArray != null && sess.iconArray.length > 0) sess.iconArray[0] = sess.iconP1;
 				return true;
 			case 'iconP2':
+				if (sess.iconP2 != null && sess.iconP2.onlineIconLocked) return true;
 				sess.iconP2 = cast v;
 				if (sess.iconArray != null && sess.iconArray.length > 1) sess.iconArray[1] = sess.iconP2;
 				return true;
@@ -9805,21 +9853,351 @@ class CneCharacter extends CneSprite {
 	public var globalOffset:FlxPoint = FlxPoint.get(0, 0);
 	public var playerOffsets:Bool = false;
 	public var centeredCamera:Bool = true;
+	public var onlineSkinDelegate:objects.Character = null;
+	public var onlineSkinIconPath:String = '';
+	public var onlineSkinLocked:Bool = false;
+	public var onlineVirtualCharacter:String = '';
+	var _skinAlignOffX:Float = 0.0;
+	var _skinAlignOffY:Float = 0.0;
+	var _skinBaseScaleX:Float = 1.0;
+	var _skinBaseScaleY:Float = 1.0;
+	var _skinRefScaleX:Float = 1.0;
+	var _skinRefScaleY:Float = 1.0;
+	var _skinBaseFlipX:Bool = false;
+	var _skinRefFlipX:Bool = false;
+	var _skinCamBaseRelX:Float = 0.0;
+	var _skinCamBaseRelY:Float = 0.0;
+	var _hasSkinCamFocus:Bool = false;
+	var _skinLipOverlay:FlxSprite = null;
 
 	public inline function syncGlobalOffset() {
+		if (onlineSkinDelegate != null) return;
 		if (globalOffset == null) return;
 		var gx:Float = (isPlayer != playerOffsets) ? globalOffset.x : -globalOffset.x;
 		offset.set(gx, -globalOffset.y);
 	}
 
 	override public function updateHitbox() {
+		if (onlineSkinDelegate != null) return;
 		super.updateHitbox();
 		syncGlobalOffset();
 	}
 
 	override public function playAnim(name:Dynamic, ?forced:Bool = false, ?context:Dynamic, ?reverse:Bool = false, ?frame:Int = 0) {
+		if (onlineSkinDelegate != null) {
+			if (name == null) return;
+			var nameStr = Std.string(name);
+			onlineSkinDelegate.playAnim(nameStr, forced == true, reverse == true, frame != null ? frame : 0);
+			if (context != null && Std.string(context) == 'EMOTE')
+				onlineSkinDelegate.playAnimSound(nameStr, false);
+			return;
+		}
 		super.playAnim(name, forced, context, reverse, frame);
 		syncGlobalOffset();
+	}
+
+	override public function hasAnim(name:String):Bool {
+		if (onlineSkinDelegate != null)
+			return name != null && onlineSkinDelegate.hasAnimation(name);
+		return super.hasAnim(name);
+	}
+
+	override public function getAnimName():String {
+		if (onlineSkinDelegate != null)
+			return onlineSkinDelegate.getAnimationName();
+		return super.getAnimName();
+	}
+
+	override public function isAnimFinished():Bool {
+		if (onlineSkinDelegate != null)
+			return onlineSkinDelegate.isAnimationFinished();
+		return super.isAnimFinished();
+	}
+
+	override public function stopAnim() {
+		if (onlineSkinDelegate != null) {
+			onlineSkinDelegate.animPaused = true;
+			return;
+		}
+		super.stopAnim();
+	}
+
+	public function syncOnlineSkinDelegate() {
+		var d = onlineSkinDelegate;
+		if (d == null) return;
+		var exX:Float = (!debugMode && extraOffset != null) ? extraOffset.x : 0.0;
+		var exY:Float = (!debugMode && extraOffset != null) ? extraOffset.y : 0.0;
+		d.x = this.x + _skinAlignOffX + exX;
+		d.y = this.y + _skinAlignOffY + exY;
+		var relSx:Float = (_skinRefScaleX != 0.0) ? (this.scale.x / _skinRefScaleX) : 1.0;
+		var relSy:Float = (_skinRefScaleY != 0.0) ? (this.scale.y / _skinRefScaleY) : 1.0;
+		var nextSx:Float = _skinBaseScaleX * relSx;
+		var nextSy:Float = _skinBaseScaleY * relSy;
+		if (Math.abs(d.scale.x - nextSx) > 0.0001 || Math.abs(d.scale.y - nextSy) > 0.0001)
+			d.scale.set(nextSx, nextSy);
+		d.angle = this.angle;
+		d.alpha = this.alpha;
+		d.visible = this.visible;
+		d.color = this.color;
+		d.blend = this.blend;
+		d.shader = this.shader;
+		d.cameras = this.cameras;
+		if (d.scrollFactor != null && this.scrollFactor != null)
+			d.scrollFactor.set(this.scrollFactor.x, this.scrollFactor.y);
+		d.flipX = (this.flipX != _skinRefFlipX) ? !_skinBaseFlipX : _skinBaseFlipX;
+		d.flipY = this.flipY;
+	}
+
+	public function getSkinWorldBounds():Null<{left:Float, top:Float, right:Float, bottom:Float, width:Float, height:Float}> {
+		if (onlineSkinDelegate == null) return null;
+		syncOnlineSkinDelegate();
+		var b = online.OnlineCharPreviewUtil.measureVisualBounds(onlineSkinDelegate);
+		if (b == null) return null;
+		return {
+			left: onlineSkinDelegate.x + b.left,
+			top: onlineSkinDelegate.y + b.top,
+			right: onlineSkinDelegate.x + b.right,
+			bottom: onlineSkinDelegate.y + b.bottom,
+			width: b.width,
+			height: b.height
+		};
+	}
+
+	public static function measureCneCharWorldBounds(ch:CneCharacter):{left:Float, top:Float, right:Float, bottom:Float, width:Float, height:Float} {
+		if (ch == null)
+			return {left: 0, top: 0, right: 1, bottom: 1, width: 1, height: 1};
+		if (ch.onlineSkinDelegate != null) {
+			var sb = ch.getSkinWorldBounds();
+			if (sb != null) return sb;
+		}
+		var foX:Float = (ch.frameOffset != null) ? ch.frameOffset.x : 0.0;
+		var foY:Float = (ch.frameOffset != null) ? ch.frameOffset.y : 0.0;
+		#if flxanimate
+		if (ch.animateAtlas != null) {
+			try {
+				var ab:FlxRect = null;
+				if (Std.isOfType(ch.animateAtlas, flxanimate.PsychFlxAnimate))
+					ab = cast(ch.animateAtlas, flxanimate.PsychFlxAnimate).computeAnimateBounds(0);
+				if (ab != null && ab.width > 1 && ab.height > 1) {
+					var sx = Math.abs(ch.scale.x);
+					var sy = Math.abs(ch.scale.y);
+					if (sx <= 0.0001) sx = 1.0;
+					if (sy <= 0.0001) sy = 1.0;
+					var l = ch.x - (ch.offset.x + foX) + ab.x * sx;
+					var t = ch.y - (ch.offset.y + foY) + ab.y * sy;
+					var w = Math.max(1.0, ab.width * sx);
+					var h = Math.max(1.0, ab.height * sy);
+					return {left: l, top: t, right: l + w, bottom: t + h, width: w, height: h};
+				} else if (ch.animateAtlas.width > 1 && ch.animateAtlas.height > 1) {
+					var sx = Math.abs(ch.scale.x);
+					var sy = Math.abs(ch.scale.y);
+					if (sx <= 0.0001) sx = 1.0;
+					if (sy <= 0.0001) sy = 1.0;
+					var l = ch.x - (ch.offset.x + foX);
+					var t = ch.y - (ch.offset.y + foY);
+					var w = Math.max(1.0, ch.animateAtlas.width * sx);
+					var h = Math.max(1.0, ch.animateAtlas.height * sy);
+					return {left: l, top: t, right: l + w, bottom: t + h, width: w, height: h};
+				}
+			} catch (_:Dynamic) {}
+		}
+		#end
+		var fr = ch.frame;
+		if (fr != null && fr.frame != null && fr.frame.width > 0 && fr.frame.height > 0) {
+			var fx = Std.int(Math.floor(fr.frame.x));
+			var fy = Std.int(Math.floor(fr.frame.y));
+			var fw = Std.int(Math.ceil(fr.frame.width));
+			var fh = Std.int(Math.ceil(fr.frame.height));
+			var minDx:Float = 0.0;
+			var minDy:Float = 0.0;
+			var maxDx:Float = fw;
+			var maxDy:Float = fh;
+			var bmp:BitmapData = (fr.parent != null) ? fr.parent.bitmap : null;
+			if (bmp != null && bmp.width > 0 && bmp.height > 0 && bmp.image != null && bmp.image.buffer != null
+				&& bmp.image.buffer.data != null && bmp.image.data != null && bmp.image.width > 0 && bmp.image.height > 0) {
+				try {
+					var maxBmpW = Std.int(Math.min(bmp.width, bmp.image.width));
+					var maxBmpH = Std.int(Math.min(bmp.height, bmp.image.height));
+					var x0 = Std.int(Math.max(0, Math.min(maxBmpW, fx)));
+					var y0 = Std.int(Math.max(0, Math.min(maxBmpH, fy)));
+					var x1 = Std.int(Math.max(x0, Math.min(maxBmpW, fx + fw)));
+					var y1 = Std.int(Math.max(y0, Math.min(maxBmpH, fy + fh)));
+					var step = Std.int(Math.max(1, Math.min(4, Math.floor(Math.min(fw, fh) / 56))));
+					var found = false;
+					var pMinX:Int = x1;
+					var pMinY:Int = y1;
+					var pMaxX:Int = x0;
+					var pMaxY:Int = y0;
+					var py:Int = y0;
+					while (py < y1) {
+						var px:Int = x0;
+						while (px < x1) {
+							var alpha:Int = (bmp.getPixel32(px, py) >>> 24) & 0xFF;
+							if (alpha > 18) {
+								if (!found) {
+									found = true;
+									pMinX = pMaxX = px;
+									pMinY = pMaxY = py;
+								} else {
+									if (px < pMinX) pMinX = px;
+									if (px > pMaxX) pMaxX = px;
+									if (py < pMinY) pMinY = py;
+									if (py > pMaxY) pMaxY = py;
+								}
+							}
+							px += step;
+						}
+						py += step;
+					}
+					if (found) {
+						minDx = pMinX - fx;
+						minDy = pMinY - fy;
+						maxDx = Math.min(fw, (pMaxX - fx) + step);
+						maxDy = Math.min(fh, (pMaxY - fy) + step);
+					}
+				} catch (_:Dynamic) {}
+			}
+			var isRevFlip = ch.isFlippedOffsets();
+			var drawFlipX = isRevFlip ? !ch.flipX : ch.flipX;
+			var effSx:Float = isRevFlip ? -ch.scale.x : ch.scale.x;
+			var effSy:Float = ch.scale.y;
+			var srcW:Float = (fr.sourceSize != null && fr.sourceSize.x > 0) ? fr.sourceSize.x : fw;
+			var u0:Float = fr.offset.x + minDx;
+			var u1:Float = fr.offset.x + maxDx;
+			if (drawFlipX) {
+				var nu0 = srcW - u1;
+				var nu1 = srcW - u0;
+				u0 = nu0;
+				u1 = nu1;
+			}
+			var v0:Float = fr.offset.y + minDy;
+			var v1:Float = fr.offset.y + maxDy;
+			var ox:Float = ch.origin.x;
+			var oy:Float = ch.origin.y;
+			var baseX:Float = ch.x - ch.offset.x + ox;
+			var baseY:Float = ch.y - ch.offset.y + oy;
+			var wx0:Float = baseX + (u0 - ox - foX) * effSx;
+			var wx1:Float = baseX + (u1 - ox - foX) * effSx;
+			var wy0:Float = baseY + (v0 - oy - foY) * effSy;
+			var wy1:Float = baseY + (v1 - oy - foY) * effSy;
+			var left = Math.min(wx0, wx1);
+			var right = Math.max(wx0, wx1);
+			var top = Math.min(wy0, wy1);
+			var bottom = Math.max(wy0, wy1);
+			return {left: left, top: top, right: right, bottom: bottom, width: Math.max(1.0, right - left), height: Math.max(1.0, bottom - top)};
+		}
+		var w = Math.max(1.0, ch.width);
+		var h = Math.max(1.0, ch.height);
+		var l = ch.x - ch.offset.x;
+		var t = ch.y - ch.offset.y;
+		return {left: l, top: t, right: l + w, bottom: t + h, width: w, height: h};
+	}
+
+	public function attachOnlineSkinDelegate(
+		skinChar:objects.Character,
+		origChar:CneCharacter,
+		origBounds:{left:Float, top:Float, right:Float, bottom:Float, width:Float, height:Float},
+		origCamPt:FlxPoint,
+		stageScaleY:Float,
+		iconPath:String,
+		origChartCharName:String,
+		skinHint:String,
+		cam:FlxCamera
+	) {
+		if (skinChar == null) return;
+		onlineSkinDelegate = skinChar;
+		curCharacter = (skinChar.curCharacter != null && skinChar.curCharacter.length > 0) ? skinChar.curCharacter : curCharacter;
+		onlineVirtualCharacter = (origChartCharName != null) ? origChartCharName : '';
+		onlineSkinLocked = true;
+		onlineSkinIconPath = (iconPath != null) ? iconPath : '';
+		icon = (skinChar.healthIcon != null && skinChar.healthIcon.length > 0) ? skinChar.healthIcon : curCharacter;
+		if (skinChar.healthColorArray != null && skinChar.healthColorArray.length >= 3)
+			iconColor = FlxColor.fromRGB(skinChar.healthColorArray[0], skinChar.healthColorArray[1], skinChar.healthColorArray[2]);
+		holdTime = (skinChar.singDuration > 0 && Math.isFinite(skinChar.singDuration)) ? skinChar.singDuration : 4.0;
+		antialiasing = skinChar.antialiasing;
+		skinChar.enableOnlineMirrorOffsets();
+		skinChar.onlineSkinLocked = true;
+		skinChar.onlineVirtualCharacter = onlineVirtualCharacter;
+		skinChar.dance(true);
+
+		var skinBounds = online.OnlineCharPreviewUtil.measureVisualBounds(skinChar);
+		if (origBounds != null && skinBounds != null && origBounds.height > 10.0 && skinBounds.height > 10.0) {
+			var origH:Float = origBounds.height;
+			var curH:Float = skinBounds.height;
+			var stScRef:Float = (Math.abs(stageScaleY) > 0.05 && Math.isFinite(stageScaleY)) ? Math.abs(stageScaleY) : 1.0;
+			var mult = 1.0;
+			var isMicroStageChar = (origH < 320.0 * stScRef);
+			var saneFloorRef = Math.min(origH, 540.0 * stScRef);
+			if (curH < saneFloorRef * 0.68)
+				mult = (saneFloorRef * 0.85) / curH;
+			else if (isMicroStageChar && curH > origH * 1.25)
+				mult = Math.max(48.0, origH * 1.12) / curH;
+			else if (!isMicroStageChar && curH > origH * 1.25 && curH > 540.0 * stScRef)
+				mult = Math.max(origH * 1.12, 500.0 * stScRef) / curH;
+
+			var lowOrigName = (origChartCharName != null) ? origChartCharName.toLowerCase() : '';
+			if (lowOrigName.indexOf('invisi') >= 0 || origH > 900.0 * stScRef)
+				if (mult > 1.0) mult = 1.0;
+
+			if (Math.isFinite(mult) && Math.abs(mult - 1.0) > 0.015) {
+				mult = Math.max(0.18, Math.min(2.2, mult));
+				skinChar.scale.set(skinChar.scale.x * mult, skinChar.scale.y * mult);
+				skinChar.onlineScaleRatio *= mult;
+				if (!skinChar.isAnimateAtlas)
+					skinChar.updateHitbox();
+				else
+					skinChar.origin.set(0, 0);
+				if (skinChar.isVSliceChar && !skinChar.isAnimateAtlas && skinChar.frameWidth > 0 && skinChar.frameHeight > 0)
+					skinChar.centerOrigin();
+				var curAnim = skinChar.getAnimationName();
+				if (curAnim != null && curAnim.length > 0 && skinChar.hasAnimation(curAnim))
+					skinChar.playAnim(curAnim, true);
+				skinBounds = online.OnlineCharPreviewUtil.measureVisualBounds(skinChar);
+			}
+		}
+
+		if (origBounds != null && skinBounds != null) {
+			var origFeetX:Float = (origBounds.left + origBounds.right) * 0.5;
+			var origFeetY:Float = origBounds.bottom;
+			var desiredSkinX:Float = origFeetX - (skinBounds.left + skinBounds.right) * 0.5;
+			var desiredSkinY:Float = origFeetY - skinBounds.bottom;
+			var dx = desiredSkinX - this.x;
+			var dy = desiredSkinY - this.y;
+			_skinAlignOffX = (Math.isFinite(dx) && Math.abs(dx) < 4000) ? dx : 0.0;
+			_skinAlignOffY = (Math.isFinite(dy) && Math.abs(dy) < 4000) ? dy : 0.0;
+			this.width = skinBounds.width;
+			this.height = skinBounds.height;
+		} else {
+			_skinAlignOffX = 0.0;
+			_skinAlignOffY = 0.0;
+			this.width = skinChar.width;
+			this.height = skinChar.height;
+		}
+		_baseHalfW = this.width * 0.5;
+		_baseHalfH = this.height * 0.5;
+
+		_skinBaseScaleX = skinChar.scale.x;
+		_skinBaseScaleY = skinChar.scale.y;
+		_skinRefScaleX = (this.scale.x != 0.0) ? this.scale.x : 1.0;
+		_skinRefScaleY = (this.scale.y != 0.0) ? this.scale.y : 1.0;
+		_skinBaseFlipX = skinChar.flipX;
+		_skinRefFlipX = this.flipX;
+
+		if (origCamPt != null) {
+			var oCamOffX:Float = (origChar != null && origChar.cameraOffset != null) ? origChar.cameraOffset.x : 0.0;
+			var oCamOffY:Float = (origChar != null && origChar.cameraOffset != null) ? origChar.cameraOffset.y : 0.0;
+			cameraOffset.set(oCamOffX, oCamOffY);
+			_skinCamBaseRelX = origCamPt.x - this.x - oCamOffX;
+			_skinCamBaseRelY = origCamPt.y - this.y - oCamOffY;
+			_hasSkinCamFocus = true;
+		}
+
+		syncOnlineSkinDelegate();
+		#if flxanimate
+		try {
+			_skinLipOverlay = states.stages.Sserafim.createStandaloneLipOverlay(skinChar, cam, skinHint);
+		} catch (_:Dynamic) { _skinLipOverlay = null; }
+		#end
 	}
 
 	// CNE semantics: globalOffset is live and applied through sprite offset so stage x/y stays canonical
@@ -9833,6 +10211,13 @@ class CneCharacter extends CneSprite {
 					dance(true);
 				}
 			}
+		}
+		if (onlineSkinDelegate != null) {
+			syncOnlineSkinDelegate();
+			onlineSkinDelegate.holdTimer = 0;
+			onlineSkinDelegate.update(elapsed);
+			if (_skinLipOverlay != null) _skinLipOverlay.update(elapsed);
+			return;
 		}
 		syncGlobalOffset();
 		super.update(elapsed);
@@ -9859,15 +10244,17 @@ class CneCharacter extends CneSprite {
 	var _baseHalfW:Float = 0.0;
 	var _baseHalfH:Float = 0.0;
 
-	public function new(x:Float, y:Float, ?character:String = "bf", ?isPlayer:Bool = false, ?switchAnims:Bool = true, ?disableScripts:Bool = false) {
+	public function new(x:Float, y:Float, ?character:String = "bf", ?isPlayer:Bool = false, ?switchAnims:Bool = true, ?disableScripts:Bool = false, ?skipAutoLoad:Bool = false) {
 		super(x, y);
 		this.curCharacter = (character != null && character.trim().length > 0) ? character : "bf";
 		this.isPlayer = isPlayer;
 		this.__switchAnims = switchAnims;
-		loadCharacter();
-		fixChar(switchAnims);
-		syncGlobalOffset();
-		dance(true);
+		if (!skipAutoLoad) {
+			loadCharacter();
+			fixChar(switchAnims);
+			syncGlobalOffset();
+			dance(true);
+		}
 		_baseHalfW = (frameWidth > 0) ? (frameWidth * 0.5) : (width * 0.5);
 		_baseHalfH = (frameHeight > 0) ? (frameHeight * 0.5) : (height * 0.5);
 	}
@@ -9913,6 +10300,10 @@ class CneCharacter extends CneSprite {
 	}
 
 	override public function getScreenBounds(?newRect:FlxRect, ?camera:FlxCamera):FlxRect {
+		if (onlineSkinDelegate != null) {
+			syncOnlineSkinDelegate();
+			return onlineSkinDelegate.getScreenBounds(newRect, camera);
+		}
 		var prevScaleX:Float = scale.x;
 		var prevScaleY:Float = scale.y;
 		if (scale.x < 0) scale.x = -scale.x;
@@ -9932,6 +10323,15 @@ class CneCharacter extends CneSprite {
 				this.draw();
 			}
 			_inOnDraw = false;
+			return;
+		}
+		if (onlineSkinDelegate != null) {
+			syncOnlineSkinDelegate();
+			onlineSkinDelegate.draw();
+			if (_skinLipOverlay != null && _skinLipOverlay.visible && _skinLipOverlay.alpha > 0) {
+				_skinLipOverlay.cameras = this.cameras;
+				_skinLipOverlay.draw();
+			}
 			return;
 		}
 		if (!debugMode && extraOffset != null) {
@@ -10076,6 +10476,11 @@ class CneCharacter extends CneSprite {
 	}
 
 	override public function dance(?force:Bool = false) {
+		if (onlineSkinDelegate != null) {
+			onlineSkinDelegate.idleSuffix = (idleSuffix != null) ? idleSuffix : '';
+			onlineSkinDelegate.dance(force == true);
+			return;
+		}
 		var suf:String = (idleSuffix != null) ? idleSuffix : '';
 		if (suf.length > 0) {
 			if (hasAnim('danceLeft' + suf) && hasAnim('danceRight' + suf)) {
@@ -10095,6 +10500,12 @@ class CneCharacter extends CneSprite {
 	}
 
 	public function getCameraPositionInto(out:FlxPoint):FlxPoint {
+		if (onlineSkinDelegate != null && _hasSkinCamFocus) {
+			var cx:Float = (cameraOffset != null) ? cameraOffset.x : 0.0;
+			var cy:Float = (cameraOffset != null) ? cameraOffset.y : 0.0;
+			out.set(x + _skinCamBaseRelX + cx, y + _skinCamBaseRelY + cy);
+			return out;
+		}
 		// match Codename engine's Character.__getCameraPositionInto: use scaled getMidpoint
 		// (so scaled characters like Wiik3Matt / BF_WIIK_3_FG center identically to CNE)
 		var midX:Float = x + (centeredCamera ? (width * 0.5) : 0.0);
@@ -10129,7 +10540,7 @@ class CneCharacter extends CneSprite {
 		var isMiss = (context == 1 || (context != null && Std.string(context).toUpperCase() == 'MISS'));
 		var ctxStr = isMiss ? 'MISS' : (context != null ? Std.string(context) : 'SING');
 		if (isMiss) {
-			var cands = [anims[dIdx] + suf + 'miss', anims[dIdx] + 'miss' + suf, anims[dIdx] + 'miss'];
+			var cands = [anims[dIdx] + suf + 'miss', anims[dIdx] + 'miss' + suf, anims[dIdx] + 'miss', anims[dIdx] + '-miss'];
 			for (c in cands) {
 				if (hasAnim(c)) {
 					playAnim(c, force != false, ctxStr);
@@ -10158,6 +10569,14 @@ class CneCharacter extends CneSprite {
 	}
 
 	override public function destroy() {
+		if (_skinLipOverlay != null) {
+			try { _skinLipOverlay.destroy(); } catch (_:Dynamic) {}
+			_skinLipOverlay = null;
+		}
+		if (onlineSkinDelegate != null) {
+			try { onlineSkinDelegate.destroy(); } catch (_:Dynamic) {}
+			onlineSkinDelegate = null;
+		}
 		if (globalOffset != null) { globalOffset.put(); globalOffset = null; }
 		if (cameraOffset != null) { cameraOffset.put(); cameraOffset = null; }
 		if (extraOffset != null) { extraOffset.put(); extraOffset = null; }
@@ -10430,9 +10849,10 @@ class CneStage extends FlxBasic {
 
 	public function applyCharStuff(char:CneCharacter, posName:String, ?id:Float = 0.0, ?posNameFirst:Bool = false) {
 		if (char == null) return;
+		var lookupChar:String = (char.onlineVirtualCharacter != null && char.onlineVirtualCharacter.length > 0) ? char.onlineVirtualCharacter : char.curCharacter;
 		var charPos:CneStageCharPos = posNameFirst
-			? (characterPoses.exists(posName) ? characterPoses.get(posName) : characterPoses.get(char.curCharacter))
-			: (characterPoses.exists(char.curCharacter) ? characterPoses.get(char.curCharacter) : characterPoses.get(posName));
+			? (characterPoses.exists(posName) ? characterPoses.get(posName) : characterPoses.get(lookupChar))
+			: (characterPoses.exists(lookupChar) ? characterPoses.get(lookupChar) : characterPoses.get(posName));
 		if (charPos != null) {
 			charPos.prepareCharacter(char, id);
 			if (state != null) {
@@ -10614,6 +11034,8 @@ class CneSession {
 
 	var _onlineLockedBfChar:CneCharacter = null;
 	var _onlineLockedDadChar:CneCharacter = null;
+	var _onlineLockedBfStrumLine:CneStrumLine = null;
+	var _onlineLockedDadStrumLine:CneStrumLine = null;
 	public var vsliceHoldCovers:FlxTypedGroup<CneHoldCover> = null;
 	var _activeHoldCovers:Map<CneStrum, CneHoldCover> = new Map();
 	var _uiGraphicCache:Map<String, FlxGraphic> = new Map();
@@ -10655,11 +11077,29 @@ class CneSession {
 	}
 
 	inline function enforceOnlineLockedSkins() {
-		if (_onlineLockedBfChar != null && boyfriend != _onlineLockedBfChar) {
-			boyfriend = _onlineLockedBfChar;
+		if (_onlineLockedBfChar != null) {
+			if (boyfriend != _onlineLockedBfChar)
+				boyfriend = _onlineLockedBfChar;
+			if (_onlineLockedBfStrumLine != null && _onlineLockedBfStrumLine.characters != null && _onlineLockedBfStrumLine.characters.length > 0
+				&& _onlineLockedBfStrumLine.characters[0] != _onlineLockedBfChar) {
+				var swapped = _onlineLockedBfStrumLine.characters[0];
+				if (swapped != null) { swapped.visible = false; swapped.active = false; }
+				_onlineLockedBfStrumLine.characters[0] = _onlineLockedBfChar;
+				if (host != null && host.members.indexOf(_onlineLockedBfChar) < 0)
+					host.add(_onlineLockedBfChar);
+			}
 		}
-		if (_onlineLockedDadChar != null && dad != _onlineLockedDadChar) {
-			dad = _onlineLockedDadChar;
+		if (_onlineLockedDadChar != null) {
+			if (dad != _onlineLockedDadChar)
+				dad = _onlineLockedDadChar;
+			if (_onlineLockedDadStrumLine != null && _onlineLockedDadStrumLine.characters != null && _onlineLockedDadStrumLine.characters.length > 0
+				&& _onlineLockedDadStrumLine.characters[0] != _onlineLockedDadChar) {
+				var swapped = _onlineLockedDadStrumLine.characters[0];
+				if (swapped != null) { swapped.visible = false; swapped.active = false; }
+				_onlineLockedDadStrumLine.characters[0] = _onlineLockedDadChar;
+				if (host != null && host.members.indexOf(_onlineLockedDadChar) < 0)
+					host.add(_onlineLockedDadChar);
+			}
 		}
 	}
 
@@ -10815,6 +11255,8 @@ class CneSession {
 
 		scripts.call('create', []);
 		CneGlobalScript.call('create', []);
+		if (_onlineLockedBfChar != null || _onlineLockedDadChar != null)
+			enforceOnlineLockedSkins();
 
 		var preGenEv = new CneAmountEvent(keyCount);
 		scripts.event('onPreGenerateStrums', preGenEv);
@@ -10832,10 +11274,109 @@ class CneSession {
 		generatedMusic = true;
 	}
 
+	function spawnCneCharWithOptionalSkin(chName:String, posKey:String, charIdx:Int, charIsPlr:Bool, skinId:String):CneCharacter {
+		#if sys
+		if (!isNotesOnlyMode() && skinId != null && skinId.trim().length > 0) {
+			var activeModFolder:String = (CNECompact.activeMod != null && CNECompact.activeMod.length > 0) ? CNECompact.activeMod : Mods.currentModDirectory;
+			var spawned = online.OnlineCharPreviewUtil.spawnSkinCharacter(skinId.trim(), charIsPlr, activeModFolder);
+			if (spawned != null && spawned.char != null) {
+				var origChar = new CneCharacter(0, 0, chName, charIsPlr);
+				var cp:CneStageCharPos = (stage != null)
+					? (stage.characterPoses.exists(posKey) ? stage.characterPoses.get(posKey) : stage.characterPoses.get(origChar.curCharacter))
+					: null;
+				if (cp != null) cp.prepareCharacter(origChar, charIdx);
+				origChar.dance(true);
+				var origBounds = CneCharacter.measureCneCharWorldBounds(origChar);
+				var origCamPt = origChar.getCameraPosition();
+				var stageScaleY:Float = (cp != null) ? cp.scale.y : 1.0;
+
+				var wrapped = new CneCharacter(0, 0, spawned.char.curCharacter, charIsPlr, true, true, true);
+				wrapped.onlineVirtualCharacter = chName;
+				if (stage != null) stage.applyCharStuff(wrapped, posKey, charIdx, true);
+				else add(wrapped);
+				var skinHint:String = (spawned.rootDir != null && spawned.rootDir.length > 0) ? spawned.rootDir : spawned.modFolder;
+				wrapped.attachOnlineSkinDelegate(spawned.char, origChar, origBounds, origCamPt, stageScaleY, spawned.iconPath, chName, skinHint, camGame);
+				origCamPt.put();
+				origChar.destroy();
+				return wrapped;
+			}
+		}
+		#end
+		var c = new CneCharacter(0, 0, chName, charIsPlr);
+		if (stage != null) stage.applyCharStuff(c, posKey, charIdx, true);
+		else add(c);
+		return c;
+	}
+
 	function setupStrumLinesAndCharacters(generateContents:Bool = true) {
 		if (SONG == null || SONG.strumLines == null) return;
 		var hudW:Float = (camHUD != null) ? camHUD.width : FlxG.width;
 		var baseY = 50.0;
+
+		var isOnline:Bool = online.OnlineManager.isInMatch();
+		var bfSkinId:String = '';
+		var dadSkinId:String = '';
+		var onlineBfSlot0Id:String = '';
+		var onlineDadSlot0Id:String = '';
+		if (isOnline) {
+			for (row in online.OnlineManager.liveScores) {
+				if (row != null && row.slotIndex == 0) {
+					if (row.bfSide) onlineBfSlot0Id = row.id;
+					else onlineDadSlot0Id = row.id;
+				}
+			}
+			for (op in online.OnlineManager.getActivePlayers()) {
+				if (op != null && op.slotIndex == 0) {
+					if (op.bfSide && onlineBfSlot0Id.length == 0) onlineBfSlot0Id = op.id;
+					else if (!op.bfSide && onlineDadSlot0Id.length == 0) onlineDadSlot0Id = op.id;
+				}
+			}
+		}
+		if (isOnline && !isNotesOnlyMode() && online.OnlineManager.matchAllowSkins) {
+			var bestBfSlot = 9999;
+			var bestDadSlot = 9999;
+			var considerSkin = function(pid:String, bfSide:Bool, slotIdx:Int, rawSkin:String):Void {
+				if (slotIdx < 0 || rawSkin == null) return;
+				var sk = rawSkin.trim();
+				if (sk.length == 0 || !online.OnlineManager.shouldDisplayPlayerSkin(pid)) return;
+				if (bfSide) {
+					if (slotIdx < bestBfSlot) { bestBfSlot = slotIdx; bfSkinId = sk; }
+				} else {
+					if (slotIdx < bestDadSlot) { bestDadSlot = slotIdx; dadSkinId = sk; }
+				}
+			};
+			for (row in online.OnlineManager.liveScores)
+				if (row != null) considerSkin(row.id, row.bfSide, row.slotIndex, row.skin);
+			for (op in online.OnlineManager.getActivePlayers())
+				if (op != null) considerSkin(op.id, op.bfSide, op.slotIndex, op.skin);
+			if (bestBfSlot > 0) bfSkinId = '';
+			if (bestDadSlot > 0) dadSkinId = '';
+			// safety fallback if local slot-0 player has an equipped skin but liveScores hadn't echoed it yet
+			if (!online.OnlineManager.isLocalSpectator()) {
+				var mySk = online.OnlineManager.getSkin().trim();
+				if (mySk.length > 0) {
+					if (online.OnlineManager.playsAsBF() && bfSkinId.length == 0 && (onlineBfSlot0Id.length == 0 || onlineBfSlot0Id == online.OnlineManager.myId))
+						bfSkinId = mySk;
+					else if (!online.OnlineManager.playsAsBF() && dadSkinId.length == 0 && (onlineDadSlot0Id.length == 0 || onlineDadSlot0Id == online.OnlineManager.myId))
+						dadSkinId = mySk;
+				}
+			}
+			if (online.LocalCoopManager.enabled && online.LocalCoopManager.p2Skin != null && online.LocalCoopManager.p2Skin.trim().length > 0) {
+				var p2Sk = online.LocalCoopManager.p2Skin.trim();
+				if (online.OnlineManager.playsAsBF()) {
+					if (dadSkinId.length == 0) dadSkinId = p2Sk;
+				} else {
+					if (bfSkinId.length == 0) bfSkinId = p2Sk;
+				}
+			}
+		} else if (!isOnline && !isNotesOnlyMode() && !states.PlayState.chartingMode && online.OnlineManager.getSkin().trim().length > 0) {
+			bfSkinId = online.OnlineManager.getSkin().trim();
+		}
+
+		var bfPosKey:String = 'boyfriend';
+		var dadPosKey:String = 'dad';
+		var bfOrigName:String = 'bf';
+		var dadOrigName:String = 'dad';
 
 		for (idx => slData in SONG.strumLines) {
 			if (slData == null) continue;
@@ -10853,9 +11394,32 @@ class CneSession {
 				for (ci => chName in slData.characters) {
 					if (chName == null || chName.trim().length == 0) continue;
 					var charIsPlr:Bool = (stage != null) ? stage.isCharFlipped(posKey, role == PLAYER) : (role == PLAYER);
-					var c = new CneCharacter(0, 0, chName, charIsPlr);
-					if (stage != null) stage.applyCharStuff(c, posKey, ci, true);
-					else add(c);
+					var wantSkin:String = '';
+					if (role == OPPONENT && dad == null) {
+						wantSkin = dadSkinId;
+						dadPosKey = posKey;
+						dadOrigName = chName;
+					} else if (role == PLAYER && boyfriend == null) {
+						wantSkin = bfSkinId;
+						bfPosKey = posKey;
+						bfOrigName = chName;
+					}
+					var c = spawnCneCharWithOptionalSkin(chName, posKey, ci, charIsPlr, wantSkin);
+					if (isOnline && !isNotesOnlyMode()) {
+						if (role == OPPONENT && dad == null && onlineDadSlot0Id.length > 0) {
+							var dadDrag = online.OnlineManager.getLobbyCharOffset(onlineDadSlot0Id);
+							if (dadDrag.ox != 0.0 || dadDrag.oy != 0.0) {
+								c.x += dadDrag.ox;
+								c.y += dadDrag.oy;
+							}
+						} else if (role == PLAYER && boyfriend == null && onlineBfSlot0Id.length > 0) {
+							var bfDrag = online.OnlineManager.getLobbyCharOffset(onlineBfSlot0Id);
+							if (bfDrag.ox != 0.0 || bfDrag.oy != 0.0) {
+								c.x += bfDrag.ox;
+								c.y += bfDrag.oy;
+							}
+						}
+					}
 					chars.push(c);
 					if (role == OPPONENT && dad == null) dad = c;
 					else if (role == PLAYER && boyfriend == null) boyfriend = c;
@@ -10885,7 +11449,42 @@ class CneSession {
 			}
 			if (generateContents) sl.generate(slData, -50.0);
 			strumLines.add(sl);
+			if (role == PLAYER && boyfriend != null && boyfriend.onlineSkinLocked && _onlineLockedBfChar == null) {
+				_onlineLockedBfChar = boyfriend;
+				_onlineLockedBfStrumLine = sl;
+			} else if (role == OPPONENT && dad != null && dad.onlineSkinLocked && _onlineLockedDadChar == null) {
+				_onlineLockedDadChar = dad;
+				_onlineLockedDadStrumLine = sl;
+			}
 		}
+
+		// spawn extra online teammates (slotIndex >= 1) in 3-8 player rooms
+		if (isOnline && !isNotesOnlyMode()) {
+			for (op in online.OnlineManager.getActivePlayers()) {
+				if (op == null || op.slotIndex < 1) continue;
+				var mainRef:CneCharacter = op.bfSide ? boyfriend : dad;
+				var slTarget:CneStrumLine = getStrumLineByRole(op.bfSide ? PLAYER : OPPONENT);
+				if (mainRef == null || slTarget == null) continue;
+				var exSkin:String = (online.OnlineManager.matchAllowSkins && online.OnlineManager.shouldDisplayPlayerSkin(op.id) && op.skin != null) ? op.skin.trim() : '';
+				var exPosKey:String = op.bfSide ? bfPosKey : dadPosKey;
+				var exOrigName:String = op.bfSide ? bfOrigName : dadOrigName;
+				var exChar = spawnCneCharWithOptionalSkin(exOrigName, exPosKey, 0, mainRef.isPlayer, exSkin);
+				if (exChar == null) continue;
+				var mb = CneCharacter.measureCneCharWorldBounds(mainRef);
+				var eb = CneCharacter.measureCneCharWorldBounds(exChar);
+				var mainW = (mb != null && mb.width > 40.0) ? mb.width : 300.0;
+				var exW = (eb != null && eb.width > 40.0) ? eb.width : 280.0;
+				var camZ = Math.max(0.45, Math.min(1.0, defaultCamZoom));
+				var stepX = Math.max(210.0, Math.min(390.0, Math.max((mainW + exW) * 0.46, 170.0 / camZ)));
+				var shiftX:Float = op.slotIndex * stepX * (op.bfSide ? 1.0 : -1.0);
+				var shiftY:Float = (op.slotIndex % 2 == 1) ? 20.0 : -14.0;
+				var exDrag = online.OnlineManager.getLobbyCharOffset(op.id);
+				exChar.x += shiftX + exDrag.ox;
+				exChar.y += shiftY + exDrag.oy;
+				slTarget.characters.push(exChar);
+			}
+		}
+
 		if (generateContents) generatedMusic = true;
 	}
 
@@ -10917,11 +11516,21 @@ class CneSession {
 		var p1Name = (boyfriend != null && boyfriend.icon != null) ? boyfriend.icon : ((boyfriend != null) ? boyfriend.curCharacter : 'bf');
 		var p2Name = (dad != null && dad.icon != null) ? dad.icon : ((dad != null) ? dad.curCharacter : 'dad');
 		iconP1 = new CneHealthIcon(p1Name, true);
+		if (boyfriend != null && boyfriend.onlineSkinLocked) {
+			if (boyfriend.onlineSkinIconPath != null && boyfriend.onlineSkinIconPath.length > 0)
+				iconP1.setIconFromDiskPath(boyfriend.onlineSkinIconPath, p1Name);
+			iconP1.onlineIconLocked = true;
+		}
 		iconP1.y = healthBar.y - (iconP1.height * 0.5);
 		iconP1.cameras = [camHUD];
 		add(iconP1);
 
 		iconP2 = new CneHealthIcon(p2Name, false);
+		if (dad != null && dad.onlineSkinLocked) {
+			if (dad.onlineSkinIconPath != null && dad.onlineSkinIconPath.length > 0)
+				iconP2.setIconFromDiskPath(dad.onlineSkinIconPath, p2Name);
+			iconP2.onlineIconLocked = true;
+		}
 		iconP2.y = healthBar.y - (iconP2.height * 0.5);
 		iconP2.cameras = [camHUD];
 		add(iconP2);
@@ -11064,6 +11673,8 @@ class CneSession {
 		backend.DebugTrace.code('CNE:POST_IN');
 		scripts.call('postCreate', []);
 		CneGlobalScript.call('postCreate', []);
+		if (_onlineLockedBfChar != null || _onlineLockedDadChar != null)
+			enforceOnlineLockedSkins();
 		// snap initial camera after postCreate scripts adjust character globalOffset / cameraOffset
 		if (stage != null && stage.startCamPosX != null && stage.startCamPosY != null && camFollow != null) {
 			curCameraTarget = -1;
@@ -11147,12 +11758,20 @@ class CneSession {
 		if (isSpec) return null;
 		var ch = getOnlineCharBySide(isBf);
 		if (ch == null) return null;
-		var visW:Float = (ch.frameWidth > 0) ? (ch.frameWidth * Math.abs(ch.scale.x)) : ch.width;
-		var visH:Float = (ch.frameHeight > 0) ? (ch.frameHeight * Math.abs(ch.scale.y)) : ch.height;
-		var visLeft:Float = ch.x - ch.offset.x + ch.origin.x * (1.0 - ch.scale.x);
-		var visTop:Float = ch.y - ch.offset.y + ch.origin.y * (1.0 - ch.scale.y);
-		var wx:Float = visLeft + visW * 0.5;
-		var wy:Float = visTop + Math.min(24.0, visH * 0.06);
+		var wx:Float;
+		var wy:Float;
+		var sb = ch.getSkinWorldBounds();
+		if (sb != null) {
+			wx = (sb.left + sb.right) * 0.5;
+			wy = sb.top + Math.min(24.0, sb.height * 0.06);
+		} else {
+			var visW:Float = (ch.frameWidth > 0) ? (ch.frameWidth * Math.abs(ch.scale.x)) : ch.width;
+			var visH:Float = (ch.frameHeight > 0) ? (ch.frameHeight * Math.abs(ch.scale.y)) : ch.height;
+			var visLeft:Float = ch.x - ch.offset.x + ch.origin.x * (1.0 - ch.scale.x);
+			var visTop:Float = ch.y - ch.offset.y + ch.origin.y * (1.0 - ch.scale.y);
+			wx = visLeft + visW * 0.5;
+			wy = visTop + Math.min(24.0, visH * 0.06);
+		}
 		var sx = (wx - camGame.scroll.x - camGame.width * 0.5) * camGame.zoom + camGame.width * 0.5 + camGame.x;
 		var sy = (wy - camGame.scroll.y - camGame.height * 0.5) * camGame.zoom + camGame.height * 0.5 + camGame.y;
 		return {x: sx, y: sy, bfSide: isBf};
@@ -11161,6 +11780,14 @@ class CneSession {
 	function collectCneCharAnimNames(ch:CneCharacter):Array<String> {
 		var out:Array<String> = [];
 		if (ch == null) return out;
+		if (ch.onlineSkinDelegate != null) {
+			if (ch.onlineSkinDelegate.animOffsets != null) {
+				for (k in ch.onlineSkinDelegate.animOffsets.keys())
+					if (k != null && k.length > 0 && ch.onlineSkinDelegate.hasAnimation(k) && out.indexOf(k) < 0)
+						out.push(k);
+			}
+			return out;
+		}
 		if (ch.animation != null) {
 			var list = ch.animation.getNameList();
 			if (list != null) {
@@ -11177,6 +11804,18 @@ class CneSession {
 	static function estimateCneAnimDuration(ch:CneCharacter, animName:String):Float {
 		if (ch == null || animName == null) return 1.25;
 		try {
+			if (ch.onlineSkinDelegate != null) {
+				var d = ch.onlineSkinDelegate;
+				if (!d.isAnimateAtlas && d.animation != null) {
+					var da = d.animation.getByName(animName);
+					if (da != null) {
+						if (da.looped) return 2.2;
+						var fps:Float = (da.frameRate > 1) ? da.frameRate : 24.0;
+						return Math.max(0.65, Math.min(3.6, (da.numFrames / fps) + 0.18));
+					}
+				}
+				return 1.25;
+			}
 			if (ch.animation != null) {
 				var a = ch.animation.getByName(animName);
 				if (a != null) {
@@ -11241,6 +11880,8 @@ class CneSession {
 	function populateOnlineResultsChars() {
 		var bfCharName:String = (boyfriend != null && boyfriend.curCharacter != null) ? boyfriend.curCharacter : '';
 		var dadCharName:String = (dad != null && dad.curCharacter != null) ? dad.curCharacter : '';
+		var bfSongCharName:String = (boyfriend != null && boyfriend.onlineVirtualCharacter != null && boyfriend.onlineVirtualCharacter.length > 0) ? boyfriend.onlineVirtualCharacter : bfCharName;
+		var dadSongCharName:String = (dad != null && dad.onlineVirtualCharacter != null && dad.onlineVirtualCharacter.length > 0) ? dad.onlineVirtualCharacter : dadCharName;
 		var bfIconName:String = (iconP1 != null && iconP1.curCharacter != null) ? iconP1.curCharacter : (boyfriend != null ? boyfriend.getIcon() : '');
 		var dadIconName:String = (iconP2 != null && iconP2.curCharacter != null) ? iconP2.curCharacter : (dad != null ? dad.getIcon() : '');
 		online.OnlineManager.lastMatchBfChar = bfCharName;
@@ -11249,8 +11890,8 @@ class CneSession {
 		online.OnlineManager.lastMatchDadIcon = dadIconName;
 		online.OnlineManager.lastMatchBfIconPath = (iconP1 != null && iconP1.resolvedDiskPath != null) ? iconP1.resolvedDiskPath : '';
 		online.OnlineManager.lastMatchDadIconPath = (iconP2 != null && iconP2.resolvedDiskPath != null) ? iconP2.resolvedDiskPath : '';
-		online.OnlineManager.lastMatchSongBfChar = bfCharName;
-		online.OnlineManager.lastMatchSongDadChar = dadCharName;
+		online.OnlineManager.lastMatchSongBfChar = bfSongCharName;
+		online.OnlineManager.lastMatchSongDadChar = dadSongCharName;
 		online.OnlineManager.lastMatchSongBfIcon = bfIconName;
 		online.OnlineManager.lastMatchSongDadIcon = dadIconName;
 	}
@@ -11258,8 +11899,8 @@ class CneSession {
 	function initOnlineIfActive() {
 		if (!online.OnlineManager.isInMatch()) return;
 		if (!isNotesOnlyMode()) {
-			if (boyfriend != null) _onlineLockedBfChar = boyfriend;
-			if (dad != null) _onlineLockedDadChar = dad;
+			if (boyfriend != null && boyfriend.onlineSkinLocked) _onlineLockedBfChar = boyfriend;
+			if (dad != null && dad.onlineSkinLocked) _onlineLockedDadChar = dad;
 		}
 		if (host != null) {
 			@:privateAccess {
@@ -12966,6 +13607,9 @@ class CneSession {
 	}
 	public function remove(obj:FlxBasic, ?splice:Bool = false):FlxBasic {
 		if (obj == null || host == null || !Std.isOfType(obj, FlxBasic)) return null;
+		if ((_onlineLockedBfChar != null && _onlineLockedBfChar.onlineSkinLocked && obj == _onlineLockedBfChar)
+			|| (_onlineLockedDadChar != null && _onlineLockedDadChar.onlineSkinLocked && obj == _onlineLockedDadChar))
+			return obj;
 		return host.remove(obj, splice);
 	}
 	public function addBehindDad(obj:FlxBasic):FlxBasic {
