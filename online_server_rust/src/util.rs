@@ -1,0 +1,311 @@
+use rand::Rng;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::env;
+
+pub const PROTOCOL_VERSION: i64 = 1;
+pub const MAX_MANIFEST_FILES: usize = 8000;
+pub const MAX_SINGLE_FILE_BYTES: u64 = 256 * 1024 * 1024;
+pub const MAX_MANIFEST_TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
+pub const MAX_ROOM_PLAYERS: usize = 8;
+pub const MAX_CHAT_HISTORY: usize = 45;
+
+pub fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+pub fn now_iso() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+pub fn random_hex(bytes: usize) -> String {
+    let mut rng = rand::thread_rng();
+    let mut out = String::with_capacity(bytes * 2);
+    for _ in 0..bytes * 2 {
+        out.push_str(&format!("{:x}", rng.gen_range(0..16)));
+    }
+    out
+}
+
+pub fn make_id(len: usize) -> String {
+    random_hex((len + 1) / 2)[..len].to_string()
+}
+
+pub fn make_room_code() -> String {
+    const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    let mut rng = rand::thread_rng();
+    (0..6)
+        .map(|_| ALPHABET[rng.gen_range(0..ALPHABET.len())] as char)
+        .collect()
+}
+
+pub fn sha256_hex(s: &str) -> String {
+    let mut h = Sha256::new();
+    h.update(s.as_bytes());
+    hex::encode(h.finalize())
+}
+
+/// Mirrors Node `sanitizeText`: replaces control characters with spaces, trims, and
+/// truncates. Node slices UTF-16 code units; using chars here is close enough for
+/// protocol fields and avoids ever splitting a UTF-8 byte sequence.
+pub fn sanitize_text(raw: &str, max_len: usize) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    cleaned.trim().chars().take(max_len).collect()
+}
+
+pub fn sanitize_clean_text(raw: &str, max_len: usize) -> String {
+    sanitize_text(raw, max_len)
+}
+
+pub fn sanitize_room_name(raw: &str) -> String {
+    let s = raw
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .trim()
+        .to_string();
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    s.chars().take(32).collect()
+}
+
+pub fn strip_name_prefix(raw: &str) -> String {
+    raw.trim_start_matches(|c| c == '@' || c == '~')
+        .trim()
+        .to_string()
+}
+
+pub fn sanitize_guest_base_name(raw: &str, fallback_id: &str) -> String {
+    let mut cleaned = strip_name_prefix(&sanitize_text(raw, 24));
+    if cleaned.is_empty() {
+        let suffix: String = fallback_id.chars().take(4).collect();
+        cleaned = format!(
+            "Player{}",
+            if suffix.is_empty() {
+                "1".to_string()
+            } else {
+                suffix
+            }
+        );
+    }
+    cleaned
+}
+
+pub fn make_room_code_fallback() -> String {
+    make_id(6).to_uppercase()
+}
+
+pub fn normalize_username(raw: &str) -> String {
+    raw.trim().to_string()
+}
+
+pub fn validate_username(raw: &str) -> Result<(String, String), String> {
+    let name = normalize_username(raw);
+    let len = name.chars().count();
+    if !(3..=20).contains(&len) {
+        return Err("Username must be 3 to 20 characters.".into());
+    }
+    if !name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+    {
+        return Err("Username can only use letters, numbers, _ . -".into());
+    }
+    let lower = name.to_ascii_lowercase();
+    if matches!(lower.as_str(), "guest" | "system" | "admin" | "server") {
+        return Err("This username is reserved.".into());
+    }
+    Ok((name, lower))
+}
+
+pub fn validate_password(raw: &str) -> Result<(), String> {
+    if raw.len() < 6 {
+        return Err("Password must be at least 6 characters.".into());
+    }
+    if raw.len() > 72 {
+        return Err("Password is too long (max 72 characters).".into());
+    }
+    Ok(())
+}
+
+pub fn normalize_client_version(raw: &str) -> String {
+    raw.trim()
+        .trim_start_matches('v')
+        .trim_start_matches('V')
+        .to_ascii_lowercase()
+}
+
+pub fn version_tuple(v: &str) -> (u64, u64, u64) {
+    let core = v.split(['-', '+']).next().unwrap_or(v);
+    let mut parts = core.split('.');
+    let major = parts.next().and_then(|x| x.parse().ok()).unwrap_or(0);
+    let minor = parts.next().and_then(|x| x.parse().ok()).unwrap_or(0);
+    let patch = parts.next().and_then(|x| x.parse().ok()).unwrap_or(0);
+    (major, minor, patch)
+}
+
+pub fn is_supported_client_version(raw: &str) -> bool {
+    let v = normalize_client_version(raw);
+    if v.is_empty() {
+        return false;
+    }
+    version_tuple(&v) >= (5, 2, 2)
+}
+
+pub fn compute_client_sig(
+    version: &str,
+    commit: &str,
+    source_hash: &str,
+    platform: &str,
+) -> String {
+    let salt = env::var("CLIENT_SIG_SALT").unwrap_or_default();
+    sha256_hex(&format!(
+        "{}:{}:{}:{}:{}",
+        normalize_client_version(version),
+        commit.trim(),
+        source_hash.trim(),
+        platform.trim().to_ascii_lowercase(),
+        salt
+    ))
+}
+
+pub fn value_str<'a>(v: &'a Value, key: &str) -> &'a str {
+    v.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+pub fn value_f64(v: &Value, key: &str) -> Option<f64> {
+    v.get(key).and_then(Value::as_f64).filter(|n| n.is_finite())
+}
+
+pub fn value_i64(v: &Value, key: &str) -> Option<i64> {
+    match v.get(key)? {
+        Value::Number(n) => n.as_f64().filter(|x| x.is_finite()).map(|x| x as i64),
+        _ => None,
+    }
+}
+
+pub fn value_bool(v: &Value, key: &str) -> Option<bool> {
+    v.get(key).and_then(Value::as_bool)
+}
+
+pub fn clamp_i64(v: i64, lo: i64, hi: i64) -> i64 {
+    v.max(lo).min(hi)
+}
+
+pub const ALLOWED_MANIFEST_EXTS: &[&str] = &[
+    ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".xml", ".txt", ".json", ".lang", ".ini", ".cfg",
+    ".csv", ".md", ".dat", ".ogg", ".wav", ".mp3", ".flac", ".lua", ".hx", ".hxc", ".frag",
+    ".vert", ".glsl", ".ttf", ".otf", ".fnt", ".mp4", ".webm", ".mov", ".mkv", ".vdim",
+];
+
+pub fn is_safe_manifest_path(rel: &str) -> bool {
+    if rel.is_empty() || rel.len() > 240 {
+        return false;
+    }
+    if rel.contains('\0') || rel.contains('\\') || rel.contains(':') {
+        return false;
+    }
+    if rel.starts_with('/') || rel.ends_with('/') {
+        return false;
+    }
+    for part in rel.split('/') {
+        if part.is_empty() || part == "." || part == ".." || part.starts_with('.') {
+            return false;
+        }
+    }
+    let lower = rel.to_lowercase();
+    let dot_idx = lower.rfind('.');
+    let slash_idx = lower.rfind('/');
+    match dot_idx {
+        Some(d) if Some(d) > slash_idx => ALLOWED_MANIFEST_EXTS.contains(&&lower[d..]),
+        _ => false,
+    }
+}
+
+pub fn valid_p2p_drop_url(url: &str) -> bool {
+    static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"^https://(([a-z0-9-]+\.)?(uguu\.se|x0\.at|0x0\.st|catbox\.moe|tmpfiles\.org)|ulisegas-online-backup\.netlify\.app)/[^\s<>"']{1,180}$"#).unwrap()
+    });
+    RE.is_match(url)
+}
+
+pub fn token_hash(token: &str) -> String {
+    sha256_hex(token.trim())
+}
+
+pub fn sanitize_ip_hash(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| c.is_ascii_hexdigit())
+        .map(|c| c.to_ascii_lowercase())
+        .take(24)
+        .collect()
+}
+
+pub fn safe_username(raw: &str) -> String {
+    raw.trim()
+        .trim_start_matches('@')
+        .to_ascii_lowercase()
+        .chars()
+        .take(20)
+        .collect()
+}
+
+pub fn image_mime_ext(buf: &[u8]) -> Option<(&'static str, &'static str, u32, u32)> {
+    const MIN_DIM: u32 = 16;
+    const MAX_DIM: u32 = 256;
+    if buf.len() < 64 || buf.len() > crate::accounts::MAX_AVATAR_BYTES {
+        return None;
+    }
+    if buf.len() >= 24
+        && buf[0..8] == [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+        && &buf[12..16] == b"IHDR"
+    {
+        let w = u32::from_be_bytes([buf[16], buf[17], buf[18], buf[19]]);
+        let h = u32::from_be_bytes([buf[20], buf[21], buf[22], buf[23]]);
+        if !(MIN_DIM..=MAX_DIM).contains(&w) || !(MIN_DIM..=MAX_DIM).contains(&h) {
+            return None;
+        }
+        return Some(("image/png", "png", w, h));
+    }
+    if buf.len() >= 3 && buf[0] == 0xFF && buf[1] == 0xD8 && buf[2] == 0xFF {
+        let mut off = 2usize;
+        while off + 4 < buf.len() {
+            if buf[off] != 0xFF {
+                break;
+            }
+            while off < buf.len() && buf[off] == 0xFF {
+                off += 1;
+            }
+            if off >= buf.len() {
+                break;
+            }
+            let marker = buf[off];
+            off += 1;
+            if marker == 0xD9 || marker == 0xDA {
+                break;
+            }
+            if marker == 0x01 || (0xD0..=0xD7).contains(&marker) {
+                continue;
+            }
+            if off + 2 > buf.len() {
+                break;
+            }
+            let seg_len = u16::from_be_bytes([buf[off], buf[off + 1]]) as usize;
+            if seg_len < 2 || off + seg_len > buf.len() {
+                break;
+            }
+            if matches!(marker, 0xC0 | 0xC1 | 0xC2 | 0xC3) && seg_len >= 7 && off + 7 <= buf.len() {
+                let h = u16::from_be_bytes([buf[off + 3], buf[off + 4]]) as u32;
+                let w = u16::from_be_bytes([buf[off + 5], buf[off + 6]]) as u32;
+                if !(MIN_DIM..=MAX_DIM).contains(&w) || !(MIN_DIM..=MAX_DIM).contains(&h) {
+                    return None;
+                }
+                return Some(("image/jpeg", "jpg", w, h));
+            }
+            off += seg_len;
+        }
+    }
+    None
+}
