@@ -1,0 +1,392 @@
+name: Build & Draft Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_windows:
+        description: 'Compile Windows x64 (.tar.xz + patch)'
+        required: false
+        type: boolean
+        default: true
+      build_android:
+        description: 'Compile Android Universal APK (arm64 + armv7)'
+        required: false
+        type: boolean
+        default: true
+      build_linux:
+        description: 'Compile Linux / Ubuntu x64 (.tar.xz)'
+        required: false
+        type: boolean
+        default: true
+      create_draft:
+        description: 'Upload finished files as a Draft Release on this repository'
+        required: false
+        type: boolean
+        default: true
+      release_tag:
+        description: 'Optional tag override (leave empty to read from MainMenuState.hx / Project.xml)'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-build-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  HAXE_VERSION: '4.3.6'
+  PUBLIC_REPO: 'xUsoCarrusoX3/Uli-engine'
+  HXCPP_CACHE_MB: '8192'
+
+jobs:
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.ver.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: ver
+        name: Resolve release tag
+        shell: bash
+        run: |
+          if [ -n "${{ inputs.release_tag }}" ]; then
+            TAG="${{ inputs.release_tag }}"
+          else
+            TAG="$(python3 -c 'import tools.package_build as pb; print(pb.read_engine_version())')"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release tag: ${TAG}"
+
+  build-windows:
+    if: inputs.build_windows
+    needs: meta
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - uses: krdlab/setup-haxe@v1
+        with:
+          haxe-version: ${{ env.HAXE_VERSION }}
+
+      - name: Cache haxelib
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/haxelib
+            C:\haxelib
+          key: haxelib-win-${{ env.HAXE_VERSION }}-v1
+
+      - name: Cache hxcpp objects
+        uses: actions/cache@v4
+        with:
+          path: export/release/windows/obj
+          key: hxcpp-win-${{ hashFiles('Project.xml') }}-${{ github.sha }}
+          restore-keys: |
+            hxcpp-win-${{ hashFiles('Project.xml') }}-
+            hxcpp-win-
+
+      - name: Install pinned haxelibs
+        shell: pwsh
+        run: |
+          $libDir = "$env:USERPROFILE\haxelib"
+          New-Item -ItemType Directory -Force -Path $libDir | Out-Null
+          haxelib setup $libDir
+          $pins = @(
+            @('lime','8.1.2'),
+            @('openfl','9.3.3'),
+            @('hxcpp','4.3.2'),
+            @('flixel','5.6.1'),
+            @('flixel-addons','3.2.2'),
+            @('flixel-ui','2.6.5'),
+            @('hscript-iris','1.1.3'),
+            @('hxdiscord_rpc','1.2.4'),
+            @('hxvlc','2.0.1'),
+            @('tjson','1.4.0')
+          )
+          foreach ($p in $pins) {
+            haxelib install $p[0] $p[1] --quiet --always
+          }
+          haxelib git flxanimate https://github.com/Dot-Stuff/flxanimate 768740a56b26aa0c072720e0d1236b94afe68e3e --quiet --always
+          haxelib git funkin.vis https://github.com/FunkinCrew/funkVis 22b1ce089dd924f15cdc4632397ef3504d464e90 --quiet --always
+          haxelib git grig.audio https://gitlab.com/haxe-grig/grig.audio.git 57f5d47f2533fd0c3dcd025a86cb86c0dfa0b6d2 --quiet --always
+          haxelib git linc_luajit https://github.com/superpowers04/linc_luajit 1906c4a96f6bb6df66562b3f4c5bba14a7 --quiet --always
+          haxelib list
+
+      - name: Compile Windows x64 release
+        shell: pwsh
+        env:
+          HXCPP_NO_DEBUG_LINK: '1'
+        run: |
+          $threads = [Math]::Max(2, [Environment]::ProcessorCount)
+          $env:HXCPP_COMPILE_THREADS = "$threads"
+          haxelib run lime build windows -release -DFULL_ASSETS -Dno_package "-DHXCPP_COMPILE_THREADS=$threads"
+          python -c "import tools.package_build as pb; pb.patch_exe_stack(pb.BIN_DIR / 'UliEngine.exe')"
+          python tools/package_build.py --full
+          python tools/package_build.py --patch
+
+      - name: Collect Windows artifacts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/windows | Out-Null
+          Get-ChildItem export/release -File | Where-Object {
+            $_.Name -like '*.tar.xz' -or $_.Name -like '*patch*.zip'
+          } | Copy-Item -Destination dist/windows/ -Force
+          Get-ChildItem dist/windows | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: dist/windows/*
+          if-no-files-found: error
+          retention-days: 7
+
+  build-android:
+    if: inputs.build_android
+    needs: meta
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - uses: krdlab/setup-haxe@v1
+        with:
+          haxe-version: ${{ env.HAXE_VERSION }}
+
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: Install Android SDK 33 & NDK r21e
+        shell: bash
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK=${SDK_ROOT}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "$GITHUB_ENV"
+          SDKMGR="$(command -v sdkmanager || find "${SDK_ROOT}/cmdline-tools" -name sdkmanager | head -n 1)"
+          yes | "$SDKMGR" --licenses > /dev/null || true
+          "$SDKMGR" "platforms;android-33" "build-tools;33.0.2" "ndk;21.4.7075529"
+          echo "ANDROID_NDK_ROOT=${SDK_ROOT}/ndk/21.4.7075529" >> "$GITHUB_ENV"
+
+      - name: Restore Android keystore & Lime config
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_B64" ]; then
+            echo "ERROR: ANDROID_KEYSTORE_B64 secret is missing!" >&2
+            exit 1
+          fi
+          mkdir -p "$HOME/.android" "$HOME/.lime"
+          printf '%s' "$ANDROID_KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > "$HOME/.android/debug.keystore"
+          cat > "$HOME/.lime/config.xml" <<EOF
+          <?xml version="1.0" encoding="utf-8"?>
+          <config>
+            <define name="ANDROID_SDK" value="${ANDROID_SDK}" />
+            <define name="ANDROID_NDK_ROOT" value="${ANDROID_NDK_ROOT}" />
+            <define name="JAVA_HOME" value="${JAVA_HOME}" />
+            <define name="ANDROID_SETUP" value="true" />
+          </config>
+          EOF
+
+      - name: Cache haxelib
+        uses: actions/cache@v4
+        with:
+          path: ~/.haxelib_repo
+          key: haxelib-linux-${{ env.HAXE_VERSION }}-v1
+
+      - name: Cache Android hxcpp objects & asset transcode cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            export/release/android/obj
+            export/release/android/.opt_assets_cache
+          key: hxcpp-android-${{ hashFiles('Project.xml') }}-${{ github.sha }}
+          restore-keys: |
+            hxcpp-android-${{ hashFiles('Project.xml') }}-
+            hxcpp-android-
+
+      - name: Install pinned haxelibs
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.haxelib_repo"
+          haxelib setup "$HOME/.haxelib_repo"
+          haxelib install lime 8.1.2 --quiet --always
+          haxelib install openfl 9.3.3 --quiet --always
+          haxelib install hxcpp 4.3.2 --quiet --always
+          haxelib install flixel 5.6.1 --quiet --always
+          haxelib install flixel-addons 3.2.2 --quiet --always
+          haxelib install flixel-ui 2.6.5 --quiet --always
+          haxelib install hscript-iris 1.1.3 --quiet --always
+          haxelib install hxdiscord_rpc 1.2.4 --quiet --always
+          haxelib install hxvlc 2.0.1 --quiet --always
+          haxelib install tjson 1.4.0 --quiet --always
+          haxelib git flxanimate https://github.com/Dot-Stuff/flxanimate 768740a56b26aa0c072720e0d1236b94afe68e3e --quiet --always
+          haxelib git funkin.vis https://github.com/FunkinCrew/funkVis 22b1ce089dd924f15cdc4632397ef3504d464e90 --quiet --always
+          haxelib git grig.audio https://gitlab.com/haxe-grig/grig.audio.git 57f5d47f2533fd0c3dcd025a86cb86c0dfa0b6d2 --quiet --always
+          haxelib git linc_luajit https://github.com/superpowers04/linc_luajit 1906c4a96f6bb6df66562b3f4c5bba14a7 --quiet --always
+          haxelib list
+
+      - name: Compile & optimize Android universal APK
+        shell: bash
+        env:
+          GRADLE_OPTS: '-Dorg.gradle.daemon=false -Xmx4g'
+        run: |
+          THREADS="$(nproc)"
+          export HXCPP_COMPILE_THREADS="$THREADS"
+          haxelib run lime build android -release -DFULL_ASSETS "-DHXCPP_COMPILE_THREADS=${THREADS}"
+          OPT_OUT="$(python3 tools/optimize_android_assets.py)"
+          echo "$OPT_OUT"
+          if echo "$OPT_OUT" | grep -qE 'updated=[1-9][0-9]*'; then
+            (cd export/release/android/bin && chmod +x gradlew && ./gradlew assembleDebug --no-daemon --max-workers="$THREADS")
+          fi
+          RAW_APK="export/release/android/bin/app/build/outputs/apk/debug/UliEngine-debug.apk"
+          if [ ! -f "$RAW_APK" ]; then
+            RAW_APK="$(find export/release/android/bin -name '*.apk' | head -n 1)"
+          fi
+          mkdir -p dist/android
+          cp -f "$RAW_APK" dist/android/UliEngine.apk
+          python3 tools/optimize_apk.py dist/android/UliEngine.apk
+          ls -lh dist/android/UliEngine.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: dist/android/*
+          if-no-files-found: error
+          retention-days: 7
+
+  build-linux:
+    if: inputs.build_linux
+    needs: meta
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: krdlab/setup-haxe@v1
+        with:
+          haxe-version: ${{ env.HAXE_VERSION }}
+
+      - name: Install Linux desktop build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            g++ make pkg-config \
+            libgl1-dev libopenal-dev libvlc-dev libvlccore-dev \
+            libx11-dev libxrandr-dev libxi-dev libxcursor-dev \
+            libxinerama-dev libxext-dev libxss-dev \
+            libasound2-dev libpulse-dev libudev-dev libdbus-1-dev \
+            xz-utils
+
+      - name: Cache haxelib
+        uses: actions/cache@v4
+        with:
+          path: ~/.haxelib_repo
+          key: haxelib-linux-${{ env.HAXE_VERSION }}-v1
+
+      - name: Cache Linux hxcpp objects
+        uses: actions/cache@v4
+        with:
+          path: export/release/linux/obj
+          key: hxcpp-linux-${{ hashFiles('Project.xml') }}-${{ github.sha }}
+          restore-keys: |
+            hxcpp-linux-${{ hashFiles('Project.xml') }}-
+            hxcpp-linux-
+
+      - name: Install pinned haxelibs
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.haxelib_repo"
+          haxelib setup "$HOME/.haxelib_repo"
+          haxelib install lime 8.1.2 --quiet --always
+          haxelib install openfl 9.3.3 --quiet --always
+          haxelib install hxcpp 4.3.2 --quiet --always
+          haxelib install flixel 5.6.1 --quiet --always
+          haxelib install flixel-addons 3.2.2 --quiet --always
+          haxelib install flixel-ui 2.6.5 --quiet --always
+          haxelib install hscript-iris 1.1.3 --quiet --always
+          haxelib install hxdiscord_rpc 1.2.4 --quiet --always
+          haxelib install hxvlc 2.0.1 --quiet --always
+          haxelib install tjson 1.4.0 --quiet --always
+          haxelib git flxanimate https://github.com/Dot-Stuff/flxanimate 768740a56b26aa0c072720e0d1236b94afe68e3e --quiet --always
+          haxelib git funkin.vis https://github.com/FunkinCrew/funkVis 22b1ce089dd924f15cdc4632397ef3504d464e90 --quiet --always
+          haxelib git grig.audio https://gitlab.com/haxe-grig/grig.audio.git 57f5d47f2533fd0c3dcd025a86cb86c0dfa0b6d2 --quiet --always
+          haxelib git linc_luajit https://github.com/superpowers04/linc_luajit 1906c4a96f6bb6df66562b3f4c5bba14a7 --quiet --always
+          haxelib list
+
+      - name: Compile & package Linux x64 (Ubuntu)
+        shell: bash
+        run: |
+          THREADS="$(nproc)"
+          export HXCPP_COMPILE_THREADS="$THREADS"
+          haxelib run lime build linux -release -DFULL_ASSETS "-DHXCPP_COMPILE_THREADS=${THREADS}"
+          mkdir -p dist/linux staging/UliEngine
+          cp -a export/release/linux/bin/. staging/UliEngine/
+          chmod +x staging/UliEngine/UliEngine
+          XZ_OPT="-T0 -6" tar -C staging -cJf dist/linux/UliEngine-linux-x64.tar.xz UliEngine
+          ls -lh dist/linux/UliEngine-linux-x64.tar.xz
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: dist/linux/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-draft:
+    if: always() && inputs.create_draft && (needs.build-windows.result == 'success' || needs.build-android.result == 'success' || needs.build-linux.result == 'success')
+    needs: [meta, build-windows, build-android, build-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-files
+          merge-multiple: true
+
+      - name: Upload assets to Draft Release on public repo
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.meta.outputs.tag }}
+          REPO: ${{ env.PUBLIC_REPO }}
+        run: |
+          ls -lh release-files/
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            IS_DRAFT="$(gh release view "$TAG" --repo "$REPO" --json isDraft --jq '.isDraft')"
+            if [ "$IS_DRAFT" != "true" ]; then
+              TAG="${TAG}-ci"
+              echo "Tag already published; uploading to draft ${TAG} instead so live release is untouched."
+              if ! gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+                gh release create "$TAG" --repo "$REPO" --draft --title "Uli Engine ${TAG}" --notes "Draft build generated by GitHub Actions (${{ github.sha }})."
+              fi
+            fi
+          else
+            gh release create "$TAG" --repo "$REPO" --draft --title "Uli Engine ${TAG}" --notes "Draft build generated by GitHub Actions (${{ github.sha }})."
+          fi
+          gh release upload "$TAG" release-files/* --repo "$REPO" --clobber
+          echo "Uploaded to draft release ${TAG} on ${REPO}"
