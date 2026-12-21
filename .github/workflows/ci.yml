@@ -158,8 +158,12 @@ jobs:
               await checkWs();
               console.log('online_server HTTP + WS smoke test passed.');
             } finally {
-              proc.kill('SIGTERM');
-              fs.rmSync(dataDir, { recursive: true, force: true });
+              if (proc.exitCode === null && !proc.killed) {
+                const exited = new Promise((r) => proc.once('exit', r));
+                proc.kill('SIGTERM');
+                await Promise.race([exited, new Promise((r) => setTimeout(r, 2000))]);
+              }
+              fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
             }
           })().catch((err) => {
             console.error(err);
