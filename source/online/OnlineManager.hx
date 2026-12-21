@@ -792,9 +792,8 @@ class OnlineManager
 
 	public static function logoutAccount()
 	{
-		var tok = backend.ClientPrefs.data.onlineAuthToken;
-		backend.ClientPrefs.data.onlineAuthToken = '';
-		backend.ClientPrefs.data.onlineAuthUser = '';
+		var tok = getSavedAuthToken();
+		clearSavedAuth();
 		backend.ClientPrefs.saveSettings();
 		account = null;
 		friends = [];
@@ -1559,13 +1558,134 @@ class OnlineManager
 			_cloudServerChain.push(SECONDARY_SERVER_URL);
 	}
 
+	public static function normalizeServerUrl(raw:String):String
+	{
+		if (raw == null) return '';
+		var s = raw.trim();
+		while (s.endsWith('/')) s = s.substr(0, s.length - 1);
+		if (s.length == 0) return '';
+		var low = s.toLowerCase();
+		if (low.startsWith('https://')) s = 'wss://' + s.substr(8);
+		else if (low.startsWith('http://')) s = 'ws://' + s.substr(7);
+		else if (!low.startsWith('ws://') && !low.startsWith('wss://'))
+			s = (s.indexOf(':') >= 0 && !s.startsWith('[')) ? ('ws://' + s) : ('wss://' + s);
+		while (s.endsWith('/')) s = s.substr(0, s.length - 1);
+		return s;
+	}
+
+	public static inline function getCustomServerUrl():String
+	{
+		return (backend.ClientPrefs.data != null && backend.ClientPrefs.data.onlineServerUrl != null)
+			? normalizeServerUrl(backend.ClientPrefs.data.onlineServerUrl)
+			: '';
+	}
+
+	public static inline function hasCustomServerUrl():Bool
+	{
+		return getCustomServerUrl().length > 0;
+	}
+
+	static function isOfficialServerUrl(?url:String):Bool
+	{
+		var target:String = normalizeServerUrl((url != null && url.length > 0) ? url : getServerUrl()).toLowerCase();
+		if (target.length == 0) return true;
+		if (target == normalizeServerUrl(DEFAULT_SERVER_URL).toLowerCase()) return true;
+		if (SECONDARY_SERVER_URL.length > 0 && target == normalizeServerUrl(SECONDARY_SERVER_URL).toLowerCase()) return true;
+		return false;
+	}
+
+	static function getAuthStorageKey(?url:String):String
+	{
+		var target:String = normalizeServerUrl((url != null && url.length > 0) ? url : getServerUrl()).toLowerCase();
+		return isOfficialServerUrl(target) ? '__official__' : target;
+	}
+
+	public static function getSavedAuthToken(?url:String):String
+	{
+		if (backend.ClientPrefs.data == null) return '';
+		var key = getAuthStorageKey(url);
+		if (key == '__official__')
+			return backend.ClientPrefs.data.onlineAuthToken != null ? backend.ClientPrefs.data.onlineAuthToken.trim() : '';
+		var map = backend.ClientPrefs.data.onlineServerAuthTokens;
+		if (map != null && Reflect.hasField(map, key))
+		{
+			var v = Reflect.field(map, key);
+			return v != null ? Std.string(v).trim() : '';
+		}
+		return '';
+	}
+
+	public static function getSavedAuthUser(?url:String):String
+	{
+		if (backend.ClientPrefs.data == null) return '';
+		var key = getAuthStorageKey(url);
+		if (key == '__official__')
+			return backend.ClientPrefs.data.onlineAuthUser != null ? backend.ClientPrefs.data.onlineAuthUser.trim() : '';
+		var map = backend.ClientPrefs.data.onlineServerAuthUsers;
+		if (map != null && Reflect.hasField(map, key))
+		{
+			var v = Reflect.field(map, key);
+			return v != null ? Std.string(v).trim() : '';
+		}
+		return '';
+	}
+
+	static function setSavedAuth(token:String, user:String, ?url:String)
+	{
+		if (backend.ClientPrefs.data == null) return;
+		var key = getAuthStorageKey(url);
+		if (key == '__official__')
+		{
+			if (token != null) backend.ClientPrefs.data.onlineAuthToken = token;
+			if (user != null) backend.ClientPrefs.data.onlineAuthUser = user;
+			return;
+		}
+		if (backend.ClientPrefs.data.onlineServerAuthTokens == null) backend.ClientPrefs.data.onlineServerAuthTokens = {};
+		if (backend.ClientPrefs.data.onlineServerAuthUsers == null) backend.ClientPrefs.data.onlineServerAuthUsers = {};
+		if (token != null) Reflect.setField(backend.ClientPrefs.data.onlineServerAuthTokens, key, token);
+		if (user != null) Reflect.setField(backend.ClientPrefs.data.onlineServerAuthUsers, key, user);
+	}
+
+	static function clearSavedAuth(?url:String)
+	{
+		setSavedAuth('', '', url);
+	}
+
 	public static function getServerUrl():String
 	{
+		var custom = getCustomServerUrl();
+		if (custom.length > 0) return custom;
 		ensureDefaultServerChain();
 		if (_activeServerIdx >= 0 && _activeServerIdx < _cloudServerChain.length)
 			return _cloudServerChain[_activeServerIdx];
 		if (_resolvedCloudUrl.length > 0) return _resolvedCloudUrl;
 		return DEFAULT_SERVER_URL;
+	}
+
+	public static function setCustomServerUrl(rawUrl:String, ?afterConnected:Void->Void)
+	{
+		var clean = normalizeServerUrl(rawUrl);
+		backend.ClientPrefs.data.onlineServerUrl = clean;
+		backend.ClientPrefs.saveSettings();
+		_activeServerIdx = 0;
+		_resolvedCloudUrl = (clean.length > 0) ? clean : DEFAULT_SERVER_URL;
+		isLanMode = false;
+		lanConnectedAddress = '';
+		account = null;
+		friends = [];
+		incomingRequests = [];
+		outgoingRequests = [];
+		pendingInvite = null;
+		publicRooms = [];
+		room = null;
+		OnlineServerExt.resetSession(false);
+		OnlineVoiceChat.syncAccountConsent(false, 0);
+		if (onAccountUpdated != null) onAccountUpdated();
+		if (onFriendsUpdated != null) onFriendsUpdated();
+		if (clean.length > 0)
+			connect(clean, afterConnected, false);
+		else
+			connectAuto(afterConnected, false);
 	}
 
 	public static function connectAuto(?afterConnected:Void->Void, quiet:Bool = false)
@@ -1576,6 +1696,12 @@ class OnlineManager
 			_autoBlocked = false;
 		}
 		_failoverHopsThisAttempt = 0;
+		var custom = getCustomServerUrl();
+		if (custom.length > 0)
+		{
+			connect(custom, afterConnected, quiet);
+			return;
+		}
 		ensureDefaultServerChain();
 		var targetUrl:String = getServerUrl();
 		// connect immediately to the active cloud server
@@ -1612,7 +1738,7 @@ class OnlineManager
 						_activeServerIdx = 0;
 					_resolvedCloudUrl = _cloudServerChain[_activeServerIdx];
 					// only switch if primary in servers.txt actually moved to a different host and we aren't already settled in a room/match
-					if (_activeServerIdx == 0 && _cloudServerChain[0] != prevPrimary && _connectEpoch == myEpoch && !isLanMode && room == null && !inMatch)
+					if (!hasCustomServerUrl() && _activeServerIdx == 0 && _cloudServerChain[0] != prevPrimary && _connectEpoch == myEpoch && !isLanMode && room == null && !inMatch)
 					{
 						connect(_cloudServerChain[0], afterConnected, quiet);
 					}
@@ -1750,9 +1876,7 @@ class OnlineManager
 				: '';
 			var srcHash = backend.UpdateChecker.ONLINE_INTEGRITY_HASH != null ? backend.UpdateChecker.ONLINE_INTEGRITY_HASH : '';
 			var sig = OnlineServerExt.computeClientSig(ver, commitShort, srcHash, plat);
-			var authTok:String = (!isLanMode && backend.ClientPrefs.data.onlineAuthToken != null)
-				? backend.ClientPrefs.data.onlineAuthToken.trim()
-				: '';
+			var authTok:String = !isLanMode ? getSavedAuthToken(targetUrl) : '';
 			sendJson({
 				t: 'hello',
 				protocol: PROTOCOL_VERSION,
@@ -1779,7 +1903,7 @@ class OnlineManager
 			lastError = msg;
 			statusText = 'Connection error';
 			ensureDefaultServerChain();
-			var canFailoverNow = (!isLanMode && !connected && !_autoBlocked && _cloudServerChain.length > 1 && _failoverHopsThisAttempt < (_cloudServerChain.length - 1));
+			var canFailoverNow = (!isLanMode && !hasCustomServerUrl() && !connected && !_autoBlocked && _cloudServerChain.length > 1 && _failoverHopsThisAttempt < (_cloudServerChain.length - 1));
 			if (!quietMode && !canFailoverNow && onErrorMessage != null) onErrorMessage(msg);
 		};
 		ws.onClose = function(reason:String)
@@ -1843,7 +1967,7 @@ class OnlineManager
 					_autoBlocked = true;
 
 				ensureDefaultServerChain();
-				if (!_autoBlocked && !wasConnected && _cloudServerChain.length > 1 && _failoverHopsThisAttempt < (_cloudServerChain.length - 1))
+				if (!_autoBlocked && !hasCustomServerUrl() && !wasConnected && _cloudServerChain.length > 1 && _failoverHopsThisAttempt < (_cloudServerChain.length - 1))
 				{
 					// primary Render server unavailable, switch to Netlify backup
 					_failoverHopsThisAttempt++;
@@ -4526,7 +4650,7 @@ class OnlineManager
 						account = cast msg.account;
 						if (account.username != null && account.username.length > 0)
 						{
-							backend.ClientPrefs.data.onlineAuthUser = account.username;
+							setSavedAuth(null, account.username);
 							backend.ClientPrefs.saveSettings();
 						}
 						var vcAcc:Int = (account.voiceConsent != null) ? Std.int(account.voiceConsent) : 0;
@@ -4536,11 +4660,10 @@ class OnlineManager
 					else if (msg.authExpired == true)
 					{
 						account = null;
-						// only clear persisted Render auth token if primary server itself rejected it
-						if (_activeServerIdx == 0 && getServerUrl() == DEFAULT_SERVER_URL)
+						// only clear persisted auth token if primary official server or user's custom server rejected it
+						if (hasCustomServerUrl() || (_activeServerIdx == 0 && getServerUrl() == DEFAULT_SERVER_URL))
 						{
-							backend.ClientPrefs.data.onlineAuthToken = '';
-							backend.ClientPrefs.data.onlineAuthUser = '';
+							clearSavedAuth();
 							backend.ClientPrefs.saveSettings();
 						}
 						OnlineVoiceChat.syncAccountConsent(false, 0);
@@ -4575,8 +4698,7 @@ class OnlineManager
 						outgoingRequests = [];
 						pendingInvite = null;
 						OnlineServerExt.resetSession(false);
-						backend.ClientPrefs.data.onlineAuthToken = '';
-						backend.ClientPrefs.data.onlineAuthUser = '';
+						clearSavedAuth();
 						backend.ClientPrefs.saveSettings();
 						OnlineVoiceChat.syncAccountConsent(false, 0);
 					}
@@ -4584,9 +4706,7 @@ class OnlineManager
 					{
 						if (msg.account != null) account = cast msg.account;
 						var tok:String = msg.token != null ? Std.string(msg.token) : '';
-						if (tok.length > 0) backend.ClientPrefs.data.onlineAuthToken = tok;
-						if (account != null && account.username != null)
-							backend.ClientPrefs.data.onlineAuthUser = account.username;
+						setSavedAuth(tok.length > 0 ? tok : null, (account != null && account.username != null) ? account.username : null);
 						backend.ClientPrefs.saveSettings();
 						if (account != null)
 						{
@@ -4614,10 +4734,9 @@ class OnlineManager
 					{
 						account = null;
 						OnlineServerExt.resetSession(false);
-						backend.ClientPrefs.data.onlineAuthToken = '';
+						setSavedAuth('', isDeleted ? '' : null);
 						if (isDeleted)
 						{
-							backend.ClientPrefs.data.onlineAuthUser = '';
 							friends = [];
 							incomingRequests = [];
 							outgoingRequests = [];
@@ -4625,7 +4744,7 @@ class OnlineManager
 						}
 						if (isBan)
 						{
-							backend.ClientPrefs.data.onlineAuthUser = '';
+							setSavedAuth('', '');
 							_autoBlocked = true;
 							lastBanNotice = errStr;
 						}
@@ -5916,8 +6035,7 @@ class OnlineManager
 					account = null;
 					OnlineServerExt.resetSession(false);
 					_autoBlocked = true;
-					backend.ClientPrefs.data.onlineAuthToken = '';
-					backend.ClientPrefs.data.onlineAuthUser = '';
+					clearSavedAuth();
 					backend.ClientPrefs.saveSettings();
 					if (onAccountUpdated != null) onAccountUpdated();
 					OnlineServerExt.resetSession(true);
