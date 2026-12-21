@@ -1,0 +1,767 @@
+#![recursion_limit = "512"]
+
+mod accounts;
+mod handlers;
+mod model;
+mod state;
+mod util;
+
+use accounts::AccountStore;
+use axum::{
+    body::{Body, Bytes},
+    extract::{
+        ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade},
+        ConnectInfo, DefaultBodyLimit, FromRequestParts, Request, State,
+    },
+    http::{
+        header::{CACHE_CONTROL, CONTENT_TYPE},
+        HeaderMap, HeaderValue, StatusCode,
+    },
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use futures_util::{SinkExt, StreamExt};
+use model::{Client, OutMessage};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use state::{AppState, HELLO_TIMEOUT_MS, MAX_GLOBAL_TRANSFERS, MAX_HOST_CONCURRENT_TRANSFERS};
+use std::collections::VecDeque;
+use std::net::SocketAddr;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::net::TcpListener;
+use tower_http::cors::{Any, CorsLayer};
+
+const MAX_GLOBAL_CLIENTS: usize = 1200;
+const MAX_CONNS_PER_IP: usize = 6;
+const MAX_NEW_CONNS_PER_IP_60S: usize = 18;
+const MAX_IDLE_GUESTS_PER_IP: usize = 2;
+const SOFT_GLOBAL_GUEST_SHED: usize = 400;
+const MANIFEST_REFRESH_MS: u64 = 45 * 1000;
+const MAX_BINARY_CHUNK_BYTES: usize = 524288;
+
+#[tokio::main]
+async fn main() {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "uli_online_server=info,tower_http=warn".into()),
+        )
+        .init();
+
+    let data_dir = std::env::var("DATA_DIR").unwrap_or_else(|_| "data".to_string());
+    let accounts = AccountStore::init(&data_dir);
+    let _saver = accounts.clone().spawn_saver();
+    let manifest = load_local_manifest();
+    let state = Arc::new(AppState::new(accounts.clone(), manifest));
+
+    spawn_background_tasks(state.clone());
+
+    let app = Router::new()
+        .route("/", get(root))
+        .route("/rooms", get(rooms_http))
+        .route("/api/avatar/{user}", get(avatar_http))
+        .route("/api/suggestions/active", get(suggestions_active))
+        .route("/api/suggestions/reply", post(suggestions_reply))
+        .route("/api/bug-report", post(bug_report))
+        .layer(
+            CorsLayer::new()
+                .allow_origin(Any)
+                .allow_methods(Any)
+                .allow_headers(Any),
+        )
+        .layer(DefaultBodyLimit::max(64 * 1024))
+        .with_state(state.clone());
+
+    let port = std::env::var("PORT")
+        .ok()
+        .and_then(|p| p.parse::<u16>().ok())
+        .unwrap_or(2567);
+    let listener = TcpListener::bind(("0.0.0.0", port))
+        .await
+        .expect("failed to bind port");
+    tracing::info!(
+        "[Ulisegas Online Server] Listening on 0.0.0.0:{} (protocol v{}, maxPlayers={})",
+        port,
+        util::PROTOCOL_VERSION,
+        util::MAX_ROOM_PLAYERS
+    );
+
+    let accounts_shutdown = accounts.clone();
+    let result = axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await;
+
+    tracing::info!("[Ulisegas Online Server] Shutting down, flushing accounts backup...");
+    let flush = tokio::task::spawn_blocking(move || accounts_shutdown.save_now());
+    let _ = tokio::time::timeout(Duration::from_secs(8), flush).await;
+    if let Err(e) = result {
+        tracing::error!("server error: {e}");
+    }
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        if let Ok(mut sig) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
+            sig.recv().await;
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        _ = ctrl_c => {},
+        _ = terminate => {},
+    }
+}
+
+fn load_local_manifest() -> Value {
+    if let Ok(path) = std::env::var("VERSION_JSON") {
+        if let Ok(raw) = std::fs::read_to_string(path) {
+            if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+                if v.is_object() {
+                    return v;
+                }
+            }
+        }
+    }
+    for p in [
+        "version.json",
+        "../version.json",
+        "online_server/version.json",
+    ] {
+        if let Ok(raw) = std::fs::read_to_string(p) {
+            if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+                if v.is_object() {
+                    return v;
+                }
+            }
+        }
+    }
+    json!({})
+}
+
+fn spawn_background_tasks(state: Arc<AppState>) {
+    // Transfer reaper + periodic server stats like the Node sweep tick.
+    let st = state.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(30));
+        loop {
+            tick.tick().await;
+            st.reap_transfers();
+            st.broadcast_server_stats();
+            st.bug_report_dupes
+                .lock()
+                .retain(|_, ts| util::now_ms().saturating_sub(*ts) < 3_600_000);
+            st.bug_report_ip_hits.lock().retain(|_, list| {
+                let now = Instant::now();
+                while let Some(t) = list.front() {
+                    if now.duration_since(*t) > Duration::from_secs(86_400) {
+                        list.pop_front();
+                    } else {
+                        break;
+                    }
+                }
+                !list.is_empty()
+            });
+        }
+    });
+
+    // Periodic GitHub release manifest refresh.
+    let st = state;
+    tokio::spawn(async move {
+        let client = match reqwest::Client::builder()
+            .timeout(Duration::from_secs(8))
+            .user_agent("uli-online-server-rust")
+            .build()
+        {
+            Ok(c) => c,
+            Err(_) => return,
+        };
+        let urls = [
+            "https://raw.githubusercontent.com/xUsoCarrusoX3/Uli-engine/main/version.json",
+            "https://github.com/xUsoCarrusoX3/Uli-engine/releases/latest/download/version.json",
+        ];
+        loop {
+            for url in &urls {
+                let Ok(resp) = client.get(*url).send().await else {
+                    continue;
+                };
+                if !resp.status().is_success() {
+                    continue;
+                }
+                if let Ok(v) = resp.json::<Value>().await {
+                    if v.is_object() {
+                        st.update_manifest(v);
+                        break;
+                    }
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(MANIFEST_REFRESH_MS)).await;
+        }
+    });
+}
+
+fn get_client_ip(headers: &HeaderMap, fallback: Option<SocketAddr>) -> String {
+    if let Some(xff) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
+        let first = xff.split(',').next().unwrap_or("").trim();
+        if !first.is_empty() {
+            return util::sanitize_text(first, 64);
+        }
+    }
+    fallback
+        .map(|a| a.ip().to_string())
+        .unwrap_or_else(|| "unknown".to_string())
+}
+
+async fn root(State(state): State<Arc<AppState>>, req: Request) -> Response {
+    let (mut parts, _body) = req.into_parts();
+    let is_ws = parts
+        .headers
+        .get("upgrade")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.eq_ignore_ascii_case("websocket"))
+        .unwrap_or(false);
+    if is_ws {
+        let fallback = parts
+            .extensions
+            .get::<ConnectInfo<SocketAddr>>()
+            .map(|c| c.0);
+        let ip = get_client_ip(&parts.headers, fallback);
+        match WebSocketUpgrade::from_request_parts(&mut parts, &state).await {
+            Ok(ws) => ws
+                .max_message_size(2 * 1024 * 1024)
+                .max_frame_size(2 * 1024 * 1024)
+                .on_upgrade(move |socket| serve_socket(socket, state, ip)),
+            Err(_) => (StatusCode::BAD_REQUEST, "bad_websocket").into_response(),
+        }
+    } else {
+        health_json(&state)
+    }
+}
+
+fn health_json(state: &Arc<AppState>) -> Response {
+    let (ver, commit) = state.latest_manifest_info();
+    let latest_version = if ver.is_empty() {
+        Value::Null
+    } else {
+        Value::String(ver)
+    };
+    let latest_commit = if commit.is_empty() {
+        Value::Null
+    } else {
+        Value::String(commit)
+    };
+    let (active_count, active_bytes) = state.get_active_transfer_stats();
+    let body = json!({
+        "ok": true,
+        "name": "Ulisegas Online Server",
+        "protocol": util::PROTOCOL_VERSION,
+        "latestVersion": latest_version,
+        "latestCommit": latest_commit,
+        "maxPlayersPerRoom": util::MAX_ROOM_PLAYERS,
+        "clients": state.clients.len(),
+        "rooms": state.count_visible_rooms(),
+        "activeTransfers": active_count,
+        "queuedTransfers": state.queued_transfer_count(),
+        "activeTransferMB": ((active_bytes as f64 / 1_048_576.0) * 100.0).round() / 100.0,
+        "maxTransferBudgetMB": 500,
+        "accounts": state.accounts.get_status_info(),
+        "netStats": state.accounts.get_net_stats(),
+        "uptimeSec": state.started_at.elapsed().as_secs(),
+    });
+    Json(body).into_response()
+}
+
+async fn rooms_http(State(state): State<Arc<AppState>>) -> Response {
+    Json(json!({ "ok": true, "rooms": state.serialize_public_rooms() })).into_response()
+}
+
+async fn avatar_http(
+    State(state): State<Arc<AppState>>,
+    axum::extract::Path(raw_user): axum::extract::Path<String>,
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    let raw = raw_user
+        .trim()
+        .trim_start_matches('@')
+        .trim()
+        .to_lowercase();
+    let Some(acc) = (if raw.is_empty() {
+        None
+    } else {
+        state.accounts.get_account(&raw)
+    }) else {
+        return (StatusCode::NOT_FOUND, "not_found").into_response();
+    };
+    if acc.avatar_hash.is_empty() {
+        return (StatusCode::NOT_FOUND, "not_found").into_response();
+    }
+    let Some(blob) = state.accounts.load_avatar_blob("pub", &acc.username_lower) else {
+        return (StatusCode::NOT_FOUND, "not_found").into_response();
+    };
+    let v = params.get("v").map(|s| s.as_str()).unwrap_or("");
+    let cache = if !v.is_empty() && v == acc.avatar_hash {
+        "public, max-age=31536000, immutable"
+    } else {
+        "public, max-age=120"
+    };
+    let mut resp = Response::new(Body::from(blob.bytes));
+    *resp.status_mut() = StatusCode::OK;
+    let h = resp.headers_mut();
+    if let Ok(v) = HeaderValue::from_str(&blob.mime) {
+        h.insert(CONTENT_TYPE, v);
+    }
+    h.insert(CACHE_CONTROL, HeaderValue::from_static(cache));
+    h.insert(
+        "x-content-type-options",
+        HeaderValue::from_static("nosniff"),
+    );
+    resp
+}
+
+async fn suggestions_active(
+    State(state): State<Arc<AppState>>,
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    let dev = params
+        .get("deviceId")
+        .map(|s| util::sanitize_text(s, 64))
+        .unwrap_or_default();
+    let list = state.accounts.get_active_suggestions(&dev);
+    let mut resp = Json(json!({ "ok": true, "suggestions": list })).into_response();
+    resp.headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    resp
+}
+
+fn json_string_field(v: &Value, key: &str) -> String {
+    match v.get(key) {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Number(n)) => n.to_string(),
+        Some(Value::Bool(b)) => b.to_string(),
+        _ => String::new(),
+    }
+}
+
+async fn suggestions_reply(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
+    if body.len() > 4096 {
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(json!({ "ok": false, "error": "Payload too large." })),
+        )
+            .into_response();
+    }
+    let parsed: Value = match serde_json::from_slice(&body) {
+        Ok(v @ Value::Object(_)) => v,
+        _ => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": "Invalid JSON." })),
+            )
+                .into_response();
+        }
+    };
+    let sid = json_string_field(&parsed, "suggestionId");
+    let dev = json_string_field(&parsed, "deviceId");
+    let author = parsed
+        .get("author")
+        .and_then(Value::as_str)
+        .unwrap_or("Guest");
+    let platform = parsed
+        .get("platform")
+        .and_then(Value::as_str)
+        .unwrap_or("Unknown");
+    let text = parsed.get("text").and_then(Value::as_str).unwrap_or("");
+    let res = state
+        .accounts
+        .submit_suggestion_reply(&sid, &dev, author, platform, text);
+    let status = if res.get("ok").and_then(Value::as_bool) == Some(true) {
+        StatusCode::OK
+    } else {
+        StatusCode::BAD_REQUEST
+    };
+    (status, Json(res)).into_response()
+}
+
+async fn bug_report(
+    State(state): State<Arc<AppState>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let ip = get_client_ip(&headers, Some(addr));
+    {
+        let now = Instant::now();
+        let mut map = state.bug_report_ip_hits.lock();
+        if map.len() > 10000 {
+            map.clear();
+        }
+        let rec: &mut VecDeque<Instant> = map.entry(ip.clone()).or_default();
+        let day_ago = Duration::from_secs(86_400);
+        while let Some(t) = rec.front() {
+            if now.duration_since(*t) > day_ago {
+                rec.pop_front();
+            } else {
+                break;
+            }
+        }
+        if rec.len() >= 5 {
+            return (
+                StatusCode::TOO_MANY_REQUESTS,
+                Json(json!({ "ok": false, "error": "Daily report limit reached (5/day). Try again tomorrow." })),
+            )
+                .into_response();
+        }
+        let quarter_ago = Duration::from_secs(900);
+        let recent = rec
+            .iter()
+            .filter(|t| now.duration_since(**t) <= quarter_ago)
+            .count();
+        if recent >= 2 {
+            return (
+                StatusCode::TOO_MANY_REQUESTS,
+                Json(json!({ "ok": false, "error": "Please wait 15 minutes before sending another bug report." })),
+            )
+                .into_response();
+        }
+        rec.push_back(now);
+    }
+    if body.len() > 16384 {
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(json!({ "ok": false, "error": "Payload too large." })),
+        )
+            .into_response();
+    }
+    let parsed: Value = match serde_json::from_slice(&body) {
+        Ok(v @ Value::Object(_)) => v,
+        _ => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": "Invalid JSON." })),
+            )
+                .into_response();
+        }
+    };
+    let version = util::sanitize_text(
+        parsed
+            .get("version")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown"),
+        40,
+    );
+    let platform = util::sanitize_text(
+        parsed
+            .get("platform")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown"),
+        64,
+    );
+    let comment = util::sanitize_text(
+        parsed.get("comment").and_then(Value::as_str).unwrap_or(""),
+        500,
+    );
+    let crash_log: String = json_string_field(&parsed, "crashLog")
+        .chars()
+        .take(6000)
+        .collect::<String>()
+        .trim()
+        .to_string();
+    if crash_log.chars().count() < 4 && comment.chars().count() < 4 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "Empty report." })),
+        )
+            .into_response();
+    }
+    let sig_src = format!("{}|{}", ip, crash_log.chars().take(400).collect::<String>());
+    let sig = hex::encode(Sha256::digest(sig_src.as_bytes()));
+    let sig = &sig[..16];
+    let now_ms = util::now_ms();
+    {
+        let mut dupes = state.bug_report_dupes.lock();
+        if let Some(prev) = dupes.get(sig) {
+            if now_ms.saturating_sub(*prev) < 3_600_000 {
+                return (
+                    StatusCode::OK,
+                    Json(json!({ "ok": true, "deduplicated": true, "message": "Report already received." })),
+                )
+                    .into_response();
+            }
+        }
+        if dupes.len() > 500 {
+            dupes.clear();
+        }
+        dupes.insert(sig.to_string(), now_ms);
+    }
+    let version_for_report = version.clone();
+    let report = json!({
+        "id": format!("br_{}", util::make_id(8)),
+        "ts": util::now_iso(),
+        "reporter": util::sanitize_text(parsed.get("reporter").and_then(Value::as_str).unwrap_or("Anonymous"), 28),
+        "kind": util::sanitize_text(parsed.get("kind").and_then(Value::as_str).unwrap_or("crash"), 24),
+        "version": version_for_report,
+        "platform": platform,
+        "comment": comment,
+        "crashLog": crash_log,
+    });
+    let report_id = report["id"].as_str().unwrap_or("").to_string();
+    {
+        let mut reports = state.bug_reports.lock();
+        reports.insert(0, report.clone());
+        if reports.len() > 100 {
+            reports.truncate(100);
+        }
+    }
+    state.accounts.add_bug_report(report);
+    tracing::info!(
+        "[BUG_REPORT] id={} ver={} plat={}",
+        report_id,
+        version,
+        platform
+    );
+    Json(json!({ "ok": true, "id": report_id })).into_response()
+}
+
+async fn send_ws_close(socket: &mut WebSocket, code: u16, reason: &'static str) {
+    let _ = socket
+        .send(Message::Close(Some(CloseFrame {
+            code: code.into(),
+            reason: reason.into(),
+        })))
+        .await;
+}
+
+async fn serve_socket(mut socket: WebSocket, state: Arc<AppState>, ip: String) {
+    if !state.check_ip_rate(&ip, "wsOpen", MAX_NEW_CONNS_PER_IP_60S, 60_000) {
+        send_ws_close(&mut socket, 1008, "Connection rate limit").await;
+        return;
+    }
+
+    if state.clients.len() >= SOFT_GLOBAL_GUEST_SHED {
+        let mut evicted = 0;
+        let candidates: Vec<Arc<Client>> = state
+            .clients
+            .iter()
+            .filter(|e| {
+                let c = e.value();
+                c.room_id().is_none() && c.account_lower().is_none() && !c.is_closed()
+            })
+            .map(|e| e.value().clone())
+            .collect();
+        for c in candidates {
+            c.close(1013, "Server busy");
+            evicted += 1;
+            if evicted >= 8 {
+                break;
+            }
+        }
+    }
+
+    let same_ip_idle: Vec<Arc<Client>> = state
+        .clients
+        .iter()
+        .filter(|e| {
+            let c = e.value();
+            c.ip == ip && c.room_id().is_none() && c.account_lower().is_none() && !c.is_closed()
+        })
+        .map(|e| e.value().clone())
+        .collect();
+    if same_ip_idle.len() >= MAX_IDLE_GUESTS_PER_IP {
+        if let Some(oldest) = same_ip_idle.iter().min_by_key(|c| c.connected_at) {
+            oldest.close(1008, "Replaced by newer idle session");
+        }
+    }
+
+    if state.clients.len() >= MAX_GLOBAL_CLIENTS {
+        send_ws_close(&mut socket, 1013, "Server full").await;
+        return;
+    }
+    if state.ip_connection_count(&ip) >= MAX_CONNS_PER_IP {
+        send_ws_close(&mut socket, 1008, "Too many connections from this IP").await;
+        return;
+    }
+
+    state.inc_ip_connection(&ip);
+    let id = util::make_id(10);
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<OutMessage>(512);
+    let client = Arc::new(Client::new(id.clone(), ip.clone(), tx));
+    *client.name.lock() = format!("Player{}", id.chars().take(4).collect::<String>());
+    state.clients.insert(id.clone(), client.clone());
+
+    let hello_client = client.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(HELLO_TIMEOUT_MS)).await;
+        if !hello_client.verified.load(Ordering::Relaxed) && !hello_client.is_closed() {
+            hello_client.close(4008, "Handshake timeout");
+        }
+    });
+
+    let (mut sender, mut receiver) = socket.split();
+    let writer_client = client.clone();
+    let mut writer = tokio::spawn(async move {
+        while let Some(msg) = rx.recv().await {
+            let out = match msg {
+                OutMessage::Text(s) => Message::Text(s.to_string().into()),
+                OutMessage::Binary(b) => Message::Binary(b),
+                OutMessage::Ping => Message::Ping(Bytes::new()),
+                OutMessage::Pong(b) => Message::Pong(b),
+                OutMessage::Close(code, reason) => {
+                    let _ = sender
+                        .send(Message::Close(Some(CloseFrame {
+                            code: code.into(),
+                            reason: reason.into(),
+                        })))
+                        .await;
+                    break;
+                }
+            };
+            if sender.send(out).await.is_err() {
+                break;
+            }
+        }
+        let _ = writer_client;
+    });
+
+    let mut closed_rx = client.closed_rx();
+    loop {
+        tokio::select! {
+            _ = closed_rx.changed() => {
+                if *closed_rx.borrow() { break; }
+            }
+            msg = futures_util::StreamExt::next(&mut receiver) => {
+                match msg {
+                    Some(Ok(Message::Text(text))) => {
+                        if let Ok(parsed) = serde_json::from_str::<Value>(text.as_str()) {
+                            handlers::handle_json(state.clone(), client.clone(), parsed).await;
+                        }
+                    }
+                    Some(Ok(Message::Binary(data))) => {
+                        if data.len() <= MAX_BINARY_CHUNK_BYTES {
+                            handle_binary_voice(&state, &client, &data);
+                        }
+                    }
+                    Some(Ok(Message::Close(_))) | None => break,
+                    Some(Ok(_)) => {}
+                    Some(Err(_)) => break,
+                }
+            }
+        }
+    }
+
+    let _ = tokio::time::timeout(Duration::from_millis(500), &mut writer).await;
+    writer.abort();
+
+    if client.cleaned.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    state.leave_room(&client, false);
+    state.detach_client_account(&client, true);
+    state.clients.remove(&client.id);
+    state.dec_ip_connection(&client.ip);
+    state.broadcast_server_stats();
+}
+
+fn handle_binary_voice(state: &Arc<AppState>, client: &Arc<Client>, data: &[u8]) {
+    if !client.verified.load(Ordering::Relaxed) || !client.voice_enabled() {
+        return;
+    }
+    if data.len() < 8 || data.len() > 384 {
+        return;
+    }
+    let opcode = data[0];
+    if opcode != 0x02 && opcode != 0x03 {
+        return;
+    }
+    let Some(room_id) = client.room_id() else {
+        return;
+    };
+    let Some(room_arc) = state.rooms.get(&room_id).map(|r| r.clone()) else {
+        return;
+    };
+    if !client.check_rate_limit("voicePkt", 70, 1000) {
+        return;
+    }
+    let id_bytes = client.id.as_bytes();
+    if id_bytes.is_empty() || id_bytes.len() > 48 {
+        return;
+    }
+    let room = room_arc.lock();
+    if !room.members.contains_key(&client.id) {
+        return;
+    }
+    if opcode == 0x03 {
+        let target_count = data[1] as usize;
+        if !(1..=16).contains(&target_count) {
+            return;
+        }
+        let mut pos = 2usize;
+        let mut targets = Vec::with_capacity(target_count);
+        for _ in 0..target_count {
+            if pos >= data.len() {
+                return;
+            }
+            let tlen = data[pos] as usize;
+            pos += 1;
+            if tlen == 0 || tlen > 48 || pos + tlen > data.len() {
+                return;
+            }
+            let target = String::from_utf8_lossy(&data[pos..pos + tlen]).to_string();
+            pos += tlen;
+            targets.push(target);
+        }
+        let payload_len = data.len() - pos;
+        if !(10..=180).contains(&payload_len) {
+            return;
+        }
+        let mut out = Vec::with_capacity(2 + id_bytes.len() + payload_len);
+        out.push(0x02);
+        out.push(id_bytes.len() as u8);
+        out.extend_from_slice(id_bytes);
+        out.extend_from_slice(&data[pos..]);
+        for tid in targets {
+            if tid == client.id || !room.members.contains_key(&tid) {
+                continue;
+            }
+            if let Some(peer) = state.clients.get(&tid).map(|c| c.clone()) {
+                if peer.voice_enabled() && !peer.is_closed() {
+                    let _ = peer
+                        .tx
+                        .try_send(OutMessage::Binary(bytes::Bytes::from(out.clone())));
+                }
+            }
+        }
+        return;
+    }
+    let mut out = Vec::with_capacity(2 + id_bytes.len() + data.len() - 1);
+    out.push(0x02);
+    out.push(id_bytes.len() as u8);
+    out.extend_from_slice(id_bytes);
+    out.extend_from_slice(&data[1..]);
+    let ids: Vec<String> = room
+        .members
+        .keys()
+        .filter(|id| *id != &client.id)
+        .cloned()
+        .collect();
+    for cid in ids {
+        if let Some(peer) = state.clients.get(&cid).map(|c| c.clone()) {
+            if peer.voice_enabled() && !peer.is_closed() {
+                let _ = peer
+                    .tx
+                    .try_send(OutMessage::Binary(bytes::Bytes::from(out.clone())));
+            }
+        }
+    }
+}
