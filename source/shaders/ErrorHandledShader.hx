@@ -224,6 +224,7 @@ class ErrorHandledRuntimeShader extends FlxRuntimeShader implements IErrorHandle
 	public var rawVertexSource:String = null;
 	public var isWideOverlayShader:Bool = false;
 	public var isMissingOrFallback:Bool = false;
+	public var silentPrecompile:Bool = false;
 	var _pendingFragDefaults:Array<ShaderCompat.UniformDefault> = null;
 	var _pendingVertDefaults:Array<ShaderCompat.UniformDefault> = null;
 	var _fragTranspiled:Bool = false;
@@ -544,7 +545,10 @@ class ErrorHandledRuntimeShader extends FlxRuntimeShader implements IErrorHandle
 			}
 
 			this.isMissingOrFallback = true;
-			ErrorHandledShader.crashSave(this.shaderName, optErr, onError);
+			if (!silentPrecompile)
+				ErrorHandledShader.crashSave(this.shaderName, optErr, onError);
+			if (silentPrecompile)
+				return null;
 			try
 			{
 				return super.__createGLProgram(ErrorHandledShader.PASS_VERT_GLSL, ErrorHandledShader.PASS_FRAG_GLSL);
@@ -554,6 +558,31 @@ class ErrorHandledRuntimeShader extends FlxRuntimeShader implements IErrorHandle
 				return null;
 			}
 		}
+	}
+
+	@:access(openfl.display.Shader)
+	public static function precompileGL(name:String, ?fragmentSource:String, ?vertexSource:String):Bool
+	{
+		#if (!flash && sys)
+		if (flixel.FlxG.stage == null || flixel.FlxG.stage.context3D == null)
+			return false;
+		if ((fragmentSource == null || fragmentSource.length == 0) && (vertexSource == null || vertexSource.length == 0))
+			return false;
+		try
+		{
+			var sh = new ErrorHandledRuntimeShader(name, fragmentSource, vertexSource);
+			sh.silentPrecompile = true;
+			sh.__context = flixel.FlxG.stage.context3D;
+			sh.__initGL();
+			return !sh.isMissingOrFallback && sh.glProgram != null;
+		}
+		catch (_:Dynamic)
+		{
+			return false;
+		}
+		#else
+		return false;
+		#end
 	}
 }
 

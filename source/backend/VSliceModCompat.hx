@@ -360,7 +360,7 @@ class VSliceModCompat
 		return out;
 	}
 
-	static function getVSliceScriptRoots():Array<String>
+	public static function getVSliceScriptRoots():Array<String>
 	{
 		var roots:Array<String> = [];
 		var hasActiveSong:Bool = (activeSongSlug != null && activeSongSlug.length > 0);
@@ -1515,6 +1515,7 @@ class VSliceModCompat
 		var stageSlice:Array<{obj:flixel.FlxBasic, z:Int, orig:Int}> = [];
 		var preHudOther:Array<flixel.FlxBasic> = [];
 		var lowHudObjs:Array<{obj:flixel.FlxBasic, z:Int, orig:Int}> = [];
+		var midHudObjs:Array<{obj:flixel.FlxSprite, z:Int, orig:Int}> = [];
 		var tailObjs:Array<flixel.FlxBasic> = [];
 
 		for (i in 0...ps.members.length)
@@ -1556,6 +1557,13 @@ class VSliceModCompat
 				{
 					lowHudObjs.push({obj: m, z: vsliceZIndexMap.get(m), orig: i});
 				}
+				else if (!isHudGroup && ps.uiGroup != null && Std.isOfType(m, flixel.FlxSprite)
+					&& m.cameras != null && m.cameras.contains(ps.camHUD)
+					&& vsliceZIndexMap.exists(m) && vsliceZIndexMap.get(m) >= 800 && vsliceZIndexMap.get(m) < 850)
+				{
+					// Official V-Slice: healthBar=800, overlays=801..849, iconP1/iconP2=850
+					midHudObjs.push({obj: cast m, z: vsliceZIndexMap.get(m), orig: i});
+				}
 				else
 				{
 					tailObjs.push(m);
@@ -1571,12 +1579,36 @@ class VSliceModCompat
 			if (a.z != b.z) return a.z - b.z;
 			return a.orig - b.orig;
 		});
+		midHudObjs.sort(function(a, b):Int {
+			if (a.z != b.z) return a.z - b.z;
+			return a.orig - b.orig;
+		});
 
 		ps.members.resize(0);
 		for (entry in stageSlice) ps.members.push(entry.obj);
 		for (m in preHudOther) ps.members.push(m);
 		for (entry in lowHudObjs) ps.members.push(entry.obj);
 		for (m in tailObjs) ps.members.push(m);
+
+		if (midHudObjs.length > 0 && ps.uiGroup != null && ps.uiGroup.members != null)
+		{
+			for (entry in midHudObjs)
+			{
+				if (entry.obj == null || ps.uiGroup.members.contains(entry.obj)) continue;
+				var insertIdx:Int = ps.uiGroup.members.length;
+				if (ps.iconP1 != null)
+				{
+					var i1 = ps.uiGroup.members.indexOf(ps.iconP1);
+					if (i1 >= 0 && i1 < insertIdx) insertIdx = i1;
+				}
+				if (ps.iconP2 != null)
+				{
+					var i2 = ps.uiGroup.members.indexOf(ps.iconP2);
+					if (i2 >= 0 && i2 < insertIdx) insertIdx = i2;
+				}
+				ps.uiGroup.insert(insertIdx, entry.obj);
+			}
+		}
 	}
 
 	public static function clearRuntimeHandlers()
@@ -1628,6 +1660,8 @@ class VSliceModCompat
 		activeHideGirlfriend = false;
 		activeNoteStyle = null;
 		activeStickerPack = null;
+		substates.PauseSubState.musicSuffix = null;
+		VSliceScriptRegistry.resetTriedRootModules();
 		_cachedNoteStyleId = null;
 		_cachedNoteStyleAssets = null;
 		_noteStyleAssetsCache.clear();
@@ -2251,6 +2285,60 @@ class VSliceModCompat
 		return false;
 	}
 
+	static var _vsliceScriptIconCache:Map<String, String> = new Map();
+
+	public static function resolveVSliceScriptIconSpec(modBaseDir:String, charId:String):String
+	{
+		if (modBaseDir == null || modBaseDir.length == 0 || charId == null || charId.trim().length == 0)
+			return null;
+		#if (MODS_ALLOWED && sys)
+		var normBase:String = modBaseDir.replace('\\', '/');
+		if (!normBase.endsWith('/')) normBase += '/';
+		var cleanChar:String = charId.trim();
+		var cacheKey:String = normBase + '::' + cleanChar;
+		if (_vsliceScriptIconCache.exists(cacheKey))
+			return _vsliceScriptIconCache.get(cacheKey);
+
+		var found:String = null;
+		var atlasRe = ~/getSparrowAtlas\s*\(\s*['"]([^'"]+)['"]/;
+		var idleRe = ~/addByPrefix\s*\(\s*['"]idle['"]\s*,\s*['"]([^'"]+)['"]/;
+		for (sub in ['', 'shared/', 'preload/'])
+		{
+			for (ext in ['.hxc', '.hx'])
+			{
+				var sp:String = normBase + sub + 'scripts/characters/' + cleanChar + ext;
+				if (!FileSystem.exists(sp) || FileSystem.isDirectory(sp)) continue;
+				try
+				{
+					var src:String = File.getContent(sp);
+					if (src == null || src.indexOf('initHealthIcon') < 0) continue;
+					if (!atlasRe.match(src) || !idleRe.match(src)) continue;
+					var atlasName:String = atlasRe.matched(1).trim();
+					var prefixName:String = idleRe.matched(1);
+					if (atlasName.length == 0 || prefixName == null || prefixName.length == 0) continue;
+					for (imgSub in ['', 'shared/', 'preload/'])
+					{
+						var pngPath:String = normBase + imgSub + 'images/' + atlasName + '.png';
+						var xmlPath:String = normBase + imgSub + 'images/' + atlasName + '.xml';
+						if (FileSystem.exists(pngPath) && FileSystem.exists(xmlPath))
+						{
+							found = 'vslice_atlas::' + normBase + imgSub + 'images/' + atlasName + '::' + prefixName;
+							break;
+						}
+					}
+					if (found != null) break;
+				}
+				catch (_:Dynamic) {}
+			}
+			if (found != null) break;
+		}
+		_vsliceScriptIconCache.set(cacheKey, found);
+		return found;
+		#else
+		return null;
+		#end
+	}
+
 	static function convertLevelToWeekFile(levelJson:Dynamic, levelId:String, modBaseDir:String):WeekFile
 	{
 		if (levelJson == null) return null;
@@ -2294,11 +2382,21 @@ class VSliceModCompat
 							{
 								iconName = oppIcon;
 							}
+							else if (oppChar != null && resolveVSliceScriptIconSpec(modBaseDir, oppChar) != null)
+							{
+								iconName = oppChar;
+							}
+							else if (oppIcon != null && resolveVSliceScriptIconSpec(modBaseDir, oppIcon) != null)
+							{
+								iconName = oppIcon;
+							}
 							else
 							{
 								var plyIcon:String = resolveVSliceCharacterIconInMod(modBaseDir, plyChar);
 								if (plyIcon != null && iconExistsInModOrBase(modBaseDir, plyIcon))
 									iconName = plyIcon;
+								else if (plyChar != null && resolveVSliceScriptIconSpec(modBaseDir, plyChar) != null)
+									iconName = plyChar;
 								else if (oppIcon != null)
 									iconName = oppIcon;
 							}
@@ -5540,6 +5638,80 @@ class VSliceModCompat
 					}
 				}
 			}
+			// General V-Slice fallback: some Polymod mods place shared gameplay Modules (and modOptions seeders)
+			// at the mod root instead of scripts/modules/. Auto-discover ONLY root Modules that are either:
+			//   (a) explicitly referenced via ModuleHandler.getModule('<id>') by the mod's gameplay scripts, or
+			//   (b) pure modOptions default seeders (no FlxG.switchState / video intro side effects).
+			try
+			{
+				var referencedRootIds:Map<String, Bool> = new Map();
+				var getModCallRe = ~/getModule\s*\(\s*['"]([A-Za-z0-9_]+)['"]\s*\)/g;
+				inline function collectModuleRefsFromFile(fp:String)
+				{
+					try
+					{
+						var content:String = File.getContent(fp);
+						if (content == null || content.indexOf('getModule') < 0) return;
+						var pos:Int = 0;
+						while (getModCallRe.matchSub(content, pos))
+						{
+							referencedRootIds.set(getModCallRe.matched(1), true);
+							var mp = getModCallRe.matchedPos();
+							pos = mp.pos + mp.len;
+						}
+					}
+					catch (_:Dynamic) {}
+				}
+				for (existing in result)
+					collectModuleRefsFromFile(existing);
+				for (sp in ['', 'shared/', 'preload/'])
+				{
+					for (sub in ['scripts/songs', 'scripts/stages', 'scripts/characters'])
+					{
+						var gDir:String = root + sp + sub;
+						if (!FileSystem.exists(gDir) || !FileSystem.isDirectory(gDir)) continue;
+						for (entry in FileSystem.readDirectory(gDir))
+						{
+							if (entry.endsWith('.hx') || entry.endsWith('.hxc'))
+								collectModuleRefsFromFile(gDir + '/' + entry);
+						}
+					}
+				}
+				var rootModExtRe = ~/\bclass\s+[A-Za-z_][A-Za-z0-9_]*\s+extends\s+(?:[A-Za-z0-9_]+\.)*Module\b/;
+				if (FileSystem.exists(root) && FileSystem.isDirectory(root))
+				{
+					for (entry in FileSystem.readDirectory(root))
+					{
+						if (!entry.endsWith('.hx') && !entry.endsWith('.hxc')) continue;
+						var fp:String = root + entry;
+						if (FileSystem.isDirectory(fp) || result.contains(fp)) continue;
+						var baseId:String = haxe.io.Path.withoutExtension(entry);
+						var isReferenced:Bool = referencedRootIds.exists(baseId);
+						try
+						{
+							var src:String = File.getContent(fp);
+							if (src == null) continue;
+							var stripped:String = stripCommentsAndStringsSameLength(src);
+							if (!rootModExtRe.match(stripped)) continue;
+							if (nonPlayModuleStateRe.match(src))
+							{
+								var targetStateName = nonPlayModuleStateRe.matched(1).trim();
+								if (targetStateName != 'PlayState' && !targetStateName.endsWith('.PlayState'))
+									continue;
+							}
+							var isSafeOptionsSeeder:Bool = (!isReferenced
+								&& src.indexOf('Save.instance.modOptions') >= 0
+								&& stripped.indexOf('FlxG.switchState') < 0
+								&& stripped.indexOf('VideoCutscene.play') < 0
+								&& stripped.indexOf('new FunkinVideoSprite') < 0);
+							if (isReferenced || isSafeOptionsSeeder)
+								result.push(fp);
+						}
+						catch (_:Dynamic) {}
+					}
+				}
+			}
+			catch (_:Dynamic) {}
 		}
 		var filtered:Array<String> = [];
 		for (p in result)
@@ -6704,6 +6876,11 @@ class VSliceModCompat
 						out.push(rewrittenSup);
 						continue;
 					}
+					if (trimmed.startsWith('super.updateHitbox('))
+					{
+						out.push(line.replace('super.updateHitbox(', 'this.__vsliceSuperUpdateHitbox('));
+						continue;
+					}
 					out.push('{}; // [vslice-compat] ' + line);
 					var pDelta:Int = countOccurrences(trimmed, '(') - countOccurrences(trimmed, ')');
 					if (pDelta > 0)
@@ -6719,6 +6896,11 @@ class VSliceModCompat
 				if (trimmed.startsWith('super.playSingAnimation('))
 				{
 					out.push(line.replace('super.playSingAnimation(', 'this.playSingAnimation('));
+					continue;
+				}
+				if (trimmed.startsWith('super.updateHitbox('))
+				{
+					out.push(line.replace('super.updateHitbox(', 'this.__vsliceSuperUpdateHitbox('));
 					continue;
 				}
 				out.push('{}; // [vslice-compat] ' + line);
@@ -6738,6 +6920,7 @@ class VSliceModCompat
 			if (proc.contains('super'))
 			{
 				proc = proc.replace('super.playSingAnimation(', 'this.playSingAnimation(');
+				proc = proc.replace('super.updateHitbox(', 'this.__vsliceSuperUpdateHitbox(');
 				proc = (~/\breturn\s+super\.[A-Za-z_][A-Za-z0-9_]*\s*\([^;{}]*\)\s*;/g).replace(proc, 'return null;');
 				proc = (~/\bsuper\.[A-Za-z_][A-Za-z0-9_]*\s*\([^;{}]*\)\s*;/g).replace(proc, '{};');
 				proc = (~/\bsuper\s*\([^;{}]*\)\s*;/g).replace(proc, '{};');
@@ -8788,6 +8971,7 @@ class VSliceSprite extends flixel.FlxSprite
 	public var useRenderTexture:Bool = false;
 	public var applyStageMatrix:Bool = false;
 	public var vsliceScript:Dynamic = null;
+	var _inScriptUpdate:Bool = false;
 	var _atlasNormX:Float = 0.0;
 	var _atlasNormY:Float = 0.0;
 	var _atlasBaseWidth:Float = 0.0;
@@ -9345,6 +9529,12 @@ class VSliceSprite extends flixel.FlxSprite
 	override public function update(elapsed:Float)
 	{
 		super.update(elapsed);
+		if (vsliceScript != null && !_inScriptUpdate && scriptHas('update'))
+		{
+			_inScriptUpdate = true;
+			try { scriptCall('update', [elapsed]); } catch (e:Dynamic) { trace('[VSliceSprite] update error: $e'); backend.DebugTrace.code('ERR:VS_SPR_UP', Std.string(e)); }
+			_inScriptUpdate = false;
+		}
 		syncMutatedClipRect();
 		#if flxanimate
 		if (_atlasChild != null)
@@ -10660,8 +10850,10 @@ class VSliceDropShadowShader extends flixel.system.FlxAssets.FlxShader
 	@:glFragmentSource('
 		#pragma header
 
-		#if !defined(GL_ES) && __VERSION__ >= 130
-			#define HAS_DERIVATIVES
+		#ifndef GL_ES
+			#if __VERSION__ >= 130
+				#define HAS_DERIVATIVES
+			#endif
 		#endif
 
 		uniform vec4 uFrameBounds;
@@ -12057,18 +12249,118 @@ class VSliceSongEventSchema
 }
 
 @:keep
+class VSliceControlsProxy
+{
+	public var ACCEPT(get, never):Bool;
+	public var BACK(get, never):Bool;
+	public var PAUSE(get, never):Bool;
+	public var CUTSCENE_ADVANCE(get, never):Bool;
+	public var UI_UP(get, never):Bool;
+	public var UI_DOWN(get, never):Bool;
+	public var UI_LEFT(get, never):Bool;
+	public var UI_RIGHT(get, never):Bool;
+	public var UI_UP_P(get, never):Bool;
+	public var UI_DOWN_P(get, never):Bool;
+	public var UI_LEFT_P(get, never):Bool;
+	public var UI_RIGHT_P(get, never):Bool;
+
+	public function new() {}
+
+	inline function _c():backend.Controls return backend.Controls.instance;
+	function get_ACCEPT():Bool return _c() != null ? _c().ACCEPT : flixel.FlxG.keys.justPressed.ENTER;
+	function get_BACK():Bool return _c() != null ? _c().BACK : flixel.FlxG.keys.justPressed.ESCAPE;
+	function get_PAUSE():Bool return _c() != null ? _c().PAUSE : flixel.FlxG.keys.justPressed.ENTER;
+	function get_CUTSCENE_ADVANCE():Bool {
+		var c = _c();
+		return (c != null && (c.ACCEPT || c.PAUSE)) || flixel.FlxG.keys.justPressed.ENTER || flixel.FlxG.keys.justPressed.SPACE;
+	}
+	function get_UI_UP():Bool return _c() != null ? _c().UI_UP : false;
+	function get_UI_DOWN():Bool return _c() != null ? _c().UI_DOWN : false;
+	function get_UI_LEFT():Bool return _c() != null ? _c().UI_LEFT : false;
+	function get_UI_RIGHT():Bool return _c() != null ? _c().UI_RIGHT : false;
+	function get_UI_UP_P():Bool return _c() != null ? _c().UI_UP_P : false;
+	function get_UI_DOWN_P():Bool return _c() != null ? _c().UI_DOWN_P : false;
+	function get_UI_LEFT_P():Bool return _c() != null ? _c().UI_LEFT_P : false;
+	function get_UI_RIGHT_P():Bool return _c() != null ? _c().UI_RIGHT_P : false;
+}
+
+@:keep
+class VSlicePlayerSettings
+{
+	public static var player1:{controls:VSliceControlsProxy} = {controls: new VSliceControlsProxy()};
+}
+
+@:keep
 class VSliceScriptRegistry
 {
+	static var _triedRootModules:Map<String, Bool> = new Map();
+	static var _triedOwner:states.PlayState = null;
+
+	public static function resetTriedRootModules():Void
+	{
+		_triedRootModules.clear();
+		_triedOwner = null;
+	}
+
 	public static function findById(id:String):psychlua.HScript
 	{
 		#if HSCRIPT_ALLOWED
 		if (id == null || states.PlayState.instance == null || states.PlayState.instance.hscriptArray == null)
 			return null;
+		if (_triedOwner != states.PlayState.instance)
+		{
+			_triedRootModules.clear();
+			_triedOwner = states.PlayState.instance;
+		}
 		for (s in states.PlayState.instance.hscriptArray)
 		{
 			if (s != null && s.scriptedIds != null && s.scriptedIds.contains(id))
 				return s;
 		}
+		#if (MODS_ALLOWED && sys)
+		// General V-Slice fallback: some Polymod mods (e.g. IndieCross) place gameplay Modules at mod root
+		// rather than scripts/modules/. Lazy-load ONLY the requested id when explicitly queried via getModule().
+		var cacheKey:String = (Mods.currentModDirectory != null ? Mods.currentModDirectory : '') + '::' + id;
+		if (!_triedRootModules.exists(cacheKey) && VSliceModCompat.isActive())
+		{
+			_triedRootModules.set(cacheKey, true);
+			var modExtRe = ~/\bclass\s+[A-Za-z_][A-Za-z0-9_]*\s+extends\s+(?:[A-Za-z0-9_]+\.)*Module\b/;
+			for (root in VSliceModCompat.getVSliceScriptRoots())
+			{
+				for (ext in ['.hxc', '.hx'])
+				{
+					var cand:String = root + id + ext;
+					if (FileSystem.exists(cand) && !FileSystem.isDirectory(cand))
+					{
+						try
+						{
+							var src:String = File.getContent(cand);
+							if (src != null && modExtRe.match(src))
+							{
+								var prevLen:Int = states.PlayState.instance.hscriptArray.length;
+								states.PlayState.instance.initHScript(cand);
+								if (states.PlayState.instance.hscriptArray.length > prevLen)
+								{
+									var loaded = states.PlayState.instance.hscriptArray[states.PlayState.instance.hscriptArray.length - 1];
+									if (loaded != null)
+									{
+										if (loaded.scriptedIds == null) loaded.scriptedIds = [];
+										if (!loaded.scriptedIds.contains(id)) loaded.scriptedIds.push(id);
+										loaded.call('onCreate', [{ eventCanceled: false, cancelled: false, cancel: function() {}, cancelEvent: function() {}, stopPropagation: function() {} }]);
+										return loaded;
+									}
+								}
+							}
+						}
+						catch (e:Dynamic)
+						{
+							trace('[VSliceScriptRegistry] Failed lazy-loading root module $cand: $e');
+						}
+					}
+				}
+			}
+		}
+		#end
 		#end
 		return null;
 	}
@@ -12243,6 +12535,55 @@ class VSliceAssets
 			if (g != null && g.bitmap != null) return g.bitmap;
 		}
 		return bmp;
+	}
+}
+
+@:keep
+class VSliceOverlayBlend extends flixel.system.FlxAssets.FlxShader
+{
+	public var funnyX(default, set):Float = 0;
+	public var funnyY(default, set):Float = 0;
+
+	function set_funnyX(x:Float):Float
+	{
+		funnyX = x;
+		if (xPos != null) xPos.value = [x];
+		return x;
+	}
+
+	function set_funnyY(y:Float):Float
+	{
+		funnyY = y;
+		if (yPos != null) yPos.value = [y];
+		return y;
+	}
+
+	@:glFragmentSource('
+		#pragma header
+
+		uniform float alphaShit;
+		uniform float yPos;
+		uniform float xPos;
+		uniform sampler2D funnyShit;
+
+		vec4 blendOverlay(vec4 base, vec4 blend)
+		{
+			return mix(1.0 - 2.0 * (1.0 - base) * (1.0 - blend), 2.0 * base * blend, step(base, vec4(0.5)));
+		}
+
+		void main()
+		{
+			vec4 color = flixel_texture2D(bitmap, openfl_TextureCoordv);
+			vec4 gf = flixel_texture2D(funnyShit, openfl_TextureCoordv.xy + vec2(0.1, 0.2));
+			gl_FragColor = blendOverlay(color, gf);
+		}
+	')
+	public function new()
+	{
+		super();
+		alphaShit.value = [0.0];
+		xPos.value = [0.0];
+		yPos.value = [0.0];
 	}
 }
 

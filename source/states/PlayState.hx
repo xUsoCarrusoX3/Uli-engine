@@ -716,15 +716,29 @@ class PlayState extends MusicBeatState
 	}
 
 	var onlineWaitShadow:FlxSprite = null;
+	var onlineWaitCompactShadow:FlxSprite = null;
 	var onlineWaitBg:FlxSprite = null;
+	var onlineWaitCompactBg:FlxSprite = null;
+	var onlineWaitSpinner:FlxSprite = null;
+	var onlineWaitArc:FlxSprite = null;
+	var _onlineWaitArcBmp:openfl.display.BitmapData = null;
 	var onlineWaitAccentTrack:FlxSprite = null;
 	var onlineWaitAccentBar:FlxSprite = null;
 	var onlineWaitTxt:FlxText = null;
+	var onlineWaitSubTxt:FlxText = null;
+	var onlineWaitChipBg:FlxSprite = null;
+	var onlineWaitChipTxt:FlxText = null;
+	var _onlineWaitCam:FlxCamera = null;
 	var _onlineWaitBaseY:Float = 0.0;
 	var _onlineWaitAnimT:Float = 0.0;
 	var _onlineWaitAlpha:Float = 0.0;
 	var _onlineWaitVisibleTarget:Bool = false;
 	var _onlineWaitMode:Int = 0; // 0=syncing, 1=starting, 2=finished
+	var _onlineWaitLastMode:Int = -1;
+	var _onlineWaitLastRatio:Float = -1.0;
+	var _onlineWaitBackdropCaptured:Bool = false;
+	var _onlineWaitReadyCount:Int = 0;
+	var _onlineWaitReadyTotal:Int = 0;
 	var _onlineWaitCountdownMaxMs:Float = 1500.0;
 	var _onlineWaitCountdownRemMs:Float = 0.0;
 	var onlineLeaderboard:online.OnlineLeaderboardHud = null;
@@ -763,7 +777,9 @@ class PlayState extends MusicBeatState
 	var _onlineHudStartAngle:Float = 0;
 	var _onlineHudStartAlpha:Float = 1;
 	var _onlineFairPlayToastBg:FlxSprite = null;
+	var _onlineFairPlayToastOrb:FlxSprite = null;
 	var _onlineFairPlayToastTxt:FlxText = null;
+	var _onlineFairPlayToastSubTxt:FlxText = null;
 	public var _onlineInLocalGoodNoteHit:Bool = false;
 	var _onlineBasePlayerStrumX:Array<Float> = [];
 	var _onlineBasePlayerStrumY:Array<Float> = [];
@@ -1545,6 +1561,15 @@ class PlayState extends MusicBeatState
 	override public function create()
 	{
 		//trace('Playback Rate: ' + playbackRate);
+		var _psT0:Float = haxe.Timer.stamp();
+		var _psTPrev:Float = _psT0;
+		inline function _psMark(tag:String):Void {
+			var _now:Float = haxe.Timer.stamp();
+			var _dt:Int = Math.round((_now - _psTPrev) * 1000);
+			if (_dt >= 15 || tag == 'end')
+				backend.DebugTrace.code('PS:T', '$tag dt=${_dt}ms total=${Math.round((_now - _psT0) * 1000)}ms');
+			_psTPrev = _now;
+		}
 		backend.DebugTrace.resetPlayFrameFlags();
 		backend.DebugTrace.code('PS:CREATE_IN', (SONG != null ? SONG.song : '') + ' mod=' + Mods.currentModDirectory);
 		_lastLoadedModDirectory = Mods.currentModDirectory;
@@ -1574,6 +1599,7 @@ class PlayState extends MusicBeatState
 
 		// for lua
 		instance = this;
+		snapshotClientPrefs();
 
 		PauseSubState.songName = null; //Reset to default
 		playbackRate = isOnlineMatch() ? 1.0 : ClientPrefs.getGameplaySetting('songspeed');
@@ -1752,6 +1778,7 @@ class PlayState extends MusicBeatState
 			backend.DebugTrace.code('PS:CNE_POST_IN');
 			cne.postCreate();
 			backend.DebugTrace.code('PS:CNE_POST_OUT');
+			onSharedGameplayReady();
 			return;
 		}
 
@@ -1881,7 +1908,9 @@ class PlayState extends MusicBeatState
 		add(luaDebugGroup);
 		#end
 
-		if (!stageData.hide_girlfriend)
+		_psMark('pre_chars');
+		var hideVSliceGf:Bool = (isVSliceSession() && (SONG.gfVersion == null || SONG.gfVersion.length < 1));
+		if (!stageData.hide_girlfriend && !hideVSliceGf)
 		{
 			if(SONG.gfVersion == null || SONG.gfVersion.length < 1) SONG.gfVersion = 'gf'; //Fix for the Chart Editor
 			gf = new Character(0, 0, SONG.gfVersion, false, isNotesOnlyMode());
@@ -2412,6 +2441,7 @@ class PlayState extends MusicBeatState
 				globalScriptRoots.push(gp);
 			}
 		}
+		_psMark('chars_only_done');
 		for (folder in Mods.directoriesWithFile(Paths.getSharedPath(), 'scripts/'))
 		{
 			var fNorm = folder.replace('\\', '/').toLowerCase();
@@ -2581,6 +2611,7 @@ class PlayState extends MusicBeatState
 		#end
 
 		// STAGE SCRIPTS
+		_psMark('chars_done');
 		var modOverridesStage:Bool = #if MODS_ALLOWED (Mods.currentModDirectory != null && Mods.currentModDirectory.length > 0 && (
 			FileSystem.exists(Paths.mods('${Mods.currentModDirectory}/stages/$curStage.lua'))
 			|| FileSystem.exists(Paths.mods('${Mods.currentModDirectory}/stages/$curStage.hx'))
@@ -2730,7 +2761,9 @@ class PlayState extends MusicBeatState
 			timeTxt.y += 3;
 		}
 
+		_psMark('stage_scripts_done');
 		generateSong();
+		_psMark('gen_song_done');
 
 		noteGroup.add(grpNoteSplashes);
 
@@ -2836,6 +2869,7 @@ class PlayState extends MusicBeatState
 
 		startingSong = true;
 
+		_psMark('pre_type_ev_scripts');
 		#if LUA_ALLOWED
 		for (notetype in noteTypes)
 			startLuasNamed('custom_notetypes/' + notetype + '.lua');
@@ -2851,6 +2885,7 @@ class PlayState extends MusicBeatState
 			for (event in eventsPushed)
 				startHScriptsNamed('custom_events/' + event + '.hx');
 		#end
+		_psMark('type_ev_scripts_done');
 		_initialNoteTypes = (noteTypes != null) ? noteTypes.copy() : [];
 		_initialEventsPushed = (eventsPushed != null) ? eventsPushed.copy() : [];
 		noteTypes = null;
@@ -2913,7 +2948,11 @@ class PlayState extends MusicBeatState
 					}
 					else
 					{
+						var _luaT0:Float = haxe.Timer.stamp();
 						new FunkinLua(folder + file);
+						var _luaDt:Int = Math.round((haxe.Timer.stamp() - _luaT0) * 1000);
+						if (_luaDt >= 100)
+							backend.DebugTrace.code('PS:T', 'lua:$file dt=${_luaDt}ms');
 					}
 				}
 				#end
@@ -2938,6 +2977,7 @@ class PlayState extends MusicBeatState
 			}
 		#end
 
+		_psMark('song_scripts_done');
 		if (nativeModchartProj != null)
 		{
 			// Skip Psych's 2-second arrow fade-in tween when a native modchart is active
@@ -3084,6 +3124,11 @@ class PlayState extends MusicBeatState
 			startCallback();
 			RecalculateRating(false, false);
 		}
+		_psMark('start_cb_done');
+		if (isVSliceSession() && dad != null)
+		{
+			backend.DebugTrace.code('VS:CAM', 'dad=' + dad.curCharacter + ' y=' + Math.round(dad.y) + ' h=' + Math.round(dad.height) + ' vsh=' + Math.round(dad.vsliceHitboxHeight) + ' focusY=' + Math.round(dad.cameraFocusPoint.y) + ' camFollowY=' + Math.round(camFollow.y) + ' zoom=' + defaultCamZoom);
+		}
 
 		FlxG.stage.addEventListener(KeyboardEvent.KEY_DOWN, onKeyPress);
 		FlxG.stage.addEventListener(KeyboardEvent.KEY_UP, onKeyRelease);
@@ -3097,11 +3142,14 @@ class PlayState extends MusicBeatState
 			Paths.music(PauseSubState.songName);
 		else if(Paths.formatToSongPath(ClientPrefs.data.pauseMusic) != 'none')
 			Paths.music(Paths.formatToSongPath(ClientPrefs.data.pauseMusic));
+		_psMark('pause_music_done');
 
 		resetRPC();
 
+		_psMark('pre_create_post');
 		stagesFunc(function(stage:BaseStage) stage.createPost());
 		callOnScripts('onCreatePost');
+		_psMark('on_create_post_done');
 		syncAutoABotShader();
 		if (isOnlineMatch())
 		{
@@ -3160,13 +3208,16 @@ class PlayState extends MusicBeatState
 		splash.alpha = 0.000001; //cant make it invisible or it won't allow precaching
 
 		super.create();
+		_psMark('super_create_done');
 		Paths.clearUnusedMemory();
+		_psMark('clear_unused_done');
 
 		cacheCountdown();
 		cachePopUpScore();
 
 		if(eventNotes.length < 1) checkEventNote();
 
+		_psMark('end');
 		if (LoadingState.consumeDefaultExitFade() && camOther != null)
 			camOther.fade(FlxColor.BLACK, 0.24, true);
 	}
@@ -3328,6 +3379,91 @@ class PlayState extends MusicBeatState
 		var dadCol:FlxColor = dadIsDefGray ? 0xFFFF0000 : FlxColor.fromRGB(dad.healthColorArray[0], dad.healthColorArray[1], dad.healthColorArray[2]);
 		var bfCol:FlxColor = bfIsDefGray ? 0xFF66FF33 : FlxColor.fromRGB(boyfriend.healthColorArray[0], boyfriend.healthColorArray[1], boyfriend.healthColorArray[2]);
 		healthBar.setColors(dadCol, bfCol);
+	}
+
+	static var _savedPrefsSnapshot:Map<String, Dynamic> = null;
+
+	public static function snapshotClientPrefs()
+	{
+		if (ClientPrefs.data == null) return;
+		var snap = new Map<String, Dynamic>();
+		for (f in Reflect.fields(ClientPrefs.data))
+		{
+			var v:Dynamic = Reflect.field(ClientPrefs.data, f);
+			if (Std.isOfType(v, Bool) || Std.isOfType(v, Int) || Std.isOfType(v, Float) || Std.isOfType(v, String))
+				snap.set(f, v);
+		}
+		_savedPrefsSnapshot = snap;
+	}
+
+	public static function restoreClientPrefsSnapshot()
+	{
+		if (_savedPrefsSnapshot == null || ClientPrefs.data == null) return;
+		for (f => v in _savedPrefsSnapshot)
+		{
+			try
+			{
+				if (Reflect.field(ClientPrefs.data, f) != v)
+					Reflect.setField(ClientPrefs.data, f, v);
+			}
+			catch (_:Dynamic) {}
+		}
+		_savedPrefsSnapshot = null;
+	}
+
+	function syncOnlineExtraCharsSwap(bfSide:Bool, newCharName:String)
+	{
+		if (onlineExtraChars == null || _onlineExtraTrack == null || newCharName == null || newCharName.length == 0) return;
+		var grp:FlxSpriteGroup = bfSide ? boyfriendGroup : dadGroup;
+		var mainRef:Character = bfSide ? boyfriend : dad;
+		if (grp == null) return;
+
+		var ids:Array<String> = [for (k in _onlineExtraTrack.keys()) k];
+		for (pid in ids)
+		{
+			var tr = _onlineExtraTrack.get(pid);
+			if (tr == null || tr.bfSide != bfSide) continue;
+			var oldEx:Character = onlineExtraChars.get(pid);
+			if (oldEx == null || oldEx.onlineSkinLocked) continue;
+			if (oldEx.curCharacter == newCharName) continue;
+
+			var nextEx:Character = null;
+			try { nextEx = new Character(0, 0, newCharName, bfSide); } catch (_:Dynamic) { nextEx = null; }
+			if (nextEx == null) continue;
+
+			var lastAlpha:Float = oldEx.alpha;
+			var lastVis:Bool = oldEx.visible;
+			startCharacterPos(nextEx, !bfSide && newCharName.startsWith('gf'));
+			grp.add(nextEx);
+			finalizeVSliceCharacterPosition(nextEx, bfSide ? 0 : 1);
+			if (mainRef != null)
+			{
+				nextEx.setPosition(mainRef.x + tr.signedShiftX, mainRef.y + tr.shiftY + tr.dragY);
+			}
+			else
+			{
+				nextEx.setPosition(oldEx.x, oldEx.y);
+			}
+			if (nextEx.vslicePositioned) nextEx.originalPosition.set(nextEx.x, nextEx.y);
+			nextEx.alpha = lastAlpha;
+			nextEx.visible = lastVis;
+			nextEx.active = oldEx.active;
+			if (pid != online.OnlineManager.myId) nextEx.isPlayer = false;
+
+			try { oldEx.kill(); } catch (_:Dynamic) {}
+			grp.remove(oldEx, true);
+			try { oldEx.destroy(); } catch (_:Dynamic) {}
+
+			onlineExtraChars.set(pid, nextEx);
+			tr.lastRef = mainRef;
+			if (mainRef != null)
+			{
+				tr.lastRefX = mainRef.x;
+				tr.lastRefY = mainRef.y;
+			}
+			tr.lastGroupX = grp.x;
+			tr.lastGroupY = grp.y;
+		}
 	}
 
 	public function addCharacterToList(newCharacter:String, type:Int) {
@@ -3990,9 +4126,12 @@ class PlayState extends MusicBeatState
 						}
 						return true;
 					}
-					_reuseStrumsOnCountdown = true;
-					startedCountdown = false;
-					setOnScripts('startedCountdown', false);
+					if (startingSong)
+					{
+						_reuseStrumsOnCountdown = true;
+						startedCountdown = false;
+						setOnScripts('startedCountdown', false);
+					}
 					if (_pendingVSliceCountdownRetry)
 					{
 						_pendingVSliceCountdownRetry = false;
@@ -5727,8 +5866,8 @@ class PlayState extends MusicBeatState
 		// redesigned ranked leaderboard HUD (zero BF/DAD text - side accent bars & rank medals)
 		var boardW:Int = online.OnlineLeaderboardHud.BOARD_W;
 		var boardX:Float = isVSliceMobile() ? (hudW + hudOffX - boardW - 16) : 14;
-		var anchorBot = (!isVSliceMobile() && !isEffectiveDownScroll());
-		var boardY:Float = isVSliceMobile() ? 102 : (isEffectiveDownScroll() ? 14 : (FlxG.height - 14));
+		var anchorBot = false;
+		var boardY:Float = isVSliceMobile() ? 102 : 14;
 
 		onlineLeaderboard = new online.OnlineLeaderboardHud(boardX, boardY, camHUD, anchorBot, false);
 		add(onlineLeaderboard);
@@ -5748,44 +5887,8 @@ class PlayState extends MusicBeatState
 		onlineRemoteComboGroup.cameras = [camHUD];
 		add(onlineRemoteComboGroup);
 
-		// borderless frosted-glass sync/wait banner with soft feathered drop-shadow halo & animated pulse bar
-		// (placed on camMobile so mod camOther loading screens never cover it)
-		var waitW = 468;
-		var waitH = 78;
-		var waitX = (FlxG.width - waitW) * 0.5;
-		_onlineWaitBaseY = FlxG.height * 0.43;
-
-		onlineWaitShadow = buildOnlineWaitShadowSprite(waitX, _onlineWaitBaseY, waitW, waitH, camMobile);
-		add(onlineWaitShadow);
-
-		onlineWaitBg = buildOnlineWaitCardSprite(waitX, _onlineWaitBaseY, waitW, waitH, camMobile);
-		add(onlineWaitBg);
-
-		var barTrackW = 176;
-		onlineWaitAccentTrack = new FlxSprite(waitX + (waitW - barTrackW) * 0.5, _onlineWaitBaseY + waitH - 13);
-		onlineWaitAccentTrack.makeGraphic(barTrackW, 3, 0x33FFFFFF, false, '__ps_wait_track_$barTrackW');
-		onlineWaitAccentTrack.scrollFactor.set();
-		onlineWaitAccentTrack.cameras = [camMobile];
-		add(onlineWaitAccentTrack);
-
-		onlineWaitAccentBar = new FlxSprite(onlineWaitAccentTrack.x, onlineWaitAccentTrack.y);
-		onlineWaitAccentBar.makeGraphic(68, 3, 0xFFFFFFFF, false, '__ps_wait_bar_68');
-		onlineWaitAccentBar.color = 0xFF38BDF8;
-		onlineWaitAccentBar.scrollFactor.set();
-		onlineWaitAccentBar.cameras = [camMobile];
-		add(onlineWaitAccentBar);
-
-		onlineWaitTxt = backend.ui.MiuixUI.makeText(waitX + 18, _onlineWaitBaseY + 18, waitW - 36, 'SYNCING PLAYERS...', 21, 0xFFFFFFFF, true, FlxTextAlign.CENTER, camMobile);
-		onlineWaitTxt.borderStyle = flixel.text.FlxText.FlxTextBorderStyle.OUTLINE;
-		onlineWaitTxt.borderColor = 0xAA05070D;
-		onlineWaitTxt.borderSize = 1.6;
-		add(onlineWaitTxt);
-
-		_onlineWaitAnimT = 0.0;
-		_onlineWaitAlpha = 0.0;
-		_onlineWaitMode = 0;
-		_onlineWaitVisibleTarget = true;
-		applyOnlineWaitBannerVisuals(0.0);
+		// Miuix frosted-glass sync/wait capsule & ultra-compact starting pill (placed on camMobile so mod camOther loaders never cover it)
+		initOnlineWaitBanner(camMobile);
 
 		// show fair-play notice for single-side duet charts and/or notes only mode
 		var notesOnlySuffix:String = isNotesOnlyMode() ? ('  •  ' + Language.getPhrase('online_chip_notes_only', 'NOTES ONLY')) : '';
@@ -5839,8 +5942,8 @@ class PlayState extends MusicBeatState
 
 		online.OnlineManager.onReadyProgress = function(readyCount:Int, totalCount:Int)
 		{
-			if (onlineWaitTxt != null && !_onlineServerStarted && totalCount > 0)
-				onlineWaitTxt.text = 'SYNCING PLAYERS ($readyCount/$totalCount)...';
+			if (!_onlineServerStarted && totalCount > 0)
+				setOnlineWaitReadyProgress(readyCount, totalCount);
 		};
 
 		online.OnlineManager.onStartSong = function(msg:Dynamic)
@@ -5868,8 +5971,11 @@ class PlayState extends MusicBeatState
 			{
 				_onlineTargetStartLocalMs = nowLocal + fallbackDelayMs;
 			}
-			if (onlineWaitTxt != null)
-				onlineWaitTxt.text = 'STARTING...';
+			var initRem:Float = _onlineTargetStartLocalMs - nowLocal;
+			if (initRem > 25.0)
+				setOnlineWaitCountdown(initRem);
+			else
+				setOnlineWaitBannerVisible(false, false);
 		};
 		online.OnlineManager.onRemoteNoteHit = handleRemoteNoteHit;
 		online.OnlineManager.onRemoteNoteMiss = handleRemoteNoteMiss;
@@ -6081,23 +6187,323 @@ class PlayState extends MusicBeatState
 		return spr;
 	}
 
-	function buildOnlineWaitCardSprite(x:Float, y:Float, w:Int, h:Int, cam:FlxCamera):FlxSprite
+	static inline final ONLINE_WAIT_CARD_W:Int = 348;
+	static inline final ONLINE_WAIT_CARD_H:Int = 72;
+	static inline final ONLINE_WAIT_COMPACT_W:Int = 228;
+	static inline final ONLINE_WAIT_COMPACT_H:Int = 46;
+
+	function buildOnlineWaitSpinnerBmp(size:Int, accentCol:Int, trackCol:Int = 0x28FFFFFF, sweepDeg:Float = 105.0, strokeW:Float = 3.2):openfl.display.BitmapData
 	{
-		var bmp = new openfl.display.BitmapData(w, h, true, 0x00000000);
+		var hi = size * 2;
+		var bmp = new openfl.display.BitmapData(hi, hi, true, 0x00000000);
 		var sh = new openfl.display.Shape();
 		var g = sh.graphics;
-		var mat = new openfl.geom.Matrix();
-		mat.createGradientBox(w, h, Math.PI * 0.5, 0, 0);
-		// Borderless deep frosted glass gradient (slightly brighter top sheen, richer bottom depth)
-		g.beginGradientFill(openfl.display.GradientType.LINEAR, [0x171B2A, 0x0B0E17], [0.90, 0.94], [0, 255], mat);
-		g.drawRoundRect(0, 0, w, h, 40, 40);
-		g.endFill();
-		var sheenMat = new openfl.geom.Matrix();
-		sheenMat.createGradientBox(w, h * 0.45, Math.PI * 0.5, 0, 0);
-		g.beginGradientFill(openfl.display.GradientType.LINEAR, [0xFFFFFF, 0xFFFFFF], [0.075, 0.0], [0, 255], sheenMat);
-		g.drawRoundRect(2, 1, w - 4, h * 0.46, 36, 36);
-		g.endFill();
+		var c = hi * 0.5;
+		var r = c - strokeW - 1.5;
+		g.lineStyle(strokeW * 2.0, trackCol & 0xFFFFFF, ((trackCol >>> 24) & 0xFF) / 255.0);
+		g.drawCircle(c, c, r);
+		if (sweepDeg > 0.5)
+		{
+			g.lineStyle(strokeW * 2.0, accentCol & 0xFFFFFF, ((accentCol >>> 24) & 0xFF) / 255.0, false, openfl.display.LineScaleMode.NORMAL, openfl.display.CapsStyle.ROUND);
+			var segs = Std.int(Math.max(8, Math.ceil(sweepDeg / 7.5)));
+			var startRad = -Math.PI * 0.5;
+			var totalRad = sweepDeg * Math.PI / 180.0;
+			g.moveTo(c + Math.cos(startRad) * r, c + Math.sin(startRad) * r);
+			for (i in 1...segs + 1)
+			{
+				var a = startRad + totalRad * (i / segs);
+				g.lineTo(c + Math.cos(a) * r, c + Math.sin(a) * r);
+			}
+		}
 		bmp.draw(sh, null, null, null, null, true);
+		return bmp;
+	}
+
+	function drawOnlineWaitArcBmp(ratio:Float):Void
+	{
+		if (_onlineWaitArcBmp == null) return;
+		var hi = _onlineWaitArcBmp.width;
+		_onlineWaitArcBmp.lock();
+		_onlineWaitArcBmp.fillRect(_onlineWaitArcBmp.rect, 0x00000000);
+		var sh = new openfl.display.Shape();
+		var g = sh.graphics;
+		var c = hi * 0.5;
+		var strokeW = 3.0;
+		var r = c - strokeW - 1.5;
+		g.lineStyle(strokeW * 2.0, 0xFFFFFF, 0.16);
+		g.drawCircle(c, c, r);
+		var clamped = Math.max(0.0, Math.min(1.0, ratio));
+		if (clamped > 0.01)
+		{
+			var sweep = 360.0 * clamped;
+			var segs = Std.int(Math.max(6, Math.ceil(sweep / 8.0)));
+			var startRad = -Math.PI * 0.5;
+			var totalRad = sweep * Math.PI / 180.0;
+			g.lineStyle(strokeW * 2.0, 0x22C55E, 0.96, false, openfl.display.LineScaleMode.NORMAL, openfl.display.CapsStyle.ROUND);
+			g.moveTo(c + Math.cos(startRad) * r, c + Math.sin(startRad) * r);
+			for (i in 1...segs + 1)
+			{
+				var a = startRad + totalRad * (i / segs);
+				g.lineTo(c + Math.cos(a) * r, c + Math.sin(a) * r);
+			}
+		}
+		_onlineWaitArcBmp.draw(sh, null, null, null, null, true);
+		_onlineWaitArcBmp.unlock();
+		#if (lime && openfl)
+		if (_onlineWaitArcBmp.image != null)
+		{
+			_onlineWaitArcBmp.image.dirty = true;
+			_onlineWaitArcBmp.image.version++;
+		}
+		#end
+		if (onlineWaitArc != null) onlineWaitArc.dirty = true;
+	}
+
+	function rebuildOnlineWaitBackdrop(force:Bool = false):Void
+	{
+		if (onlineWaitBg == null || onlineWaitCompactBg == null) return;
+		if (!force && _onlineWaitBackdropCaptured) return;
+		var bd:openfl.display.BitmapData = null;
+		if (camGame != null)
+			bd = online.OnlineUiKit.captureStageBackdropBlur(this, camGame, 0xFF0E111A);
+		var cardX = (FlxG.width - ONLINE_WAIT_CARD_W) * 0.5;
+		var cardY = _onlineWaitBaseY;
+		var cardBmp = online.OnlineUiKit.buildFrostedCardBitmap(bd, cardX, cardY, ONLINE_WAIT_CARD_W, ONLINE_WAIT_CARD_H, ONLINE_WAIT_CARD_H * 0.5, 0x8E121620, 0x66FFFFFF, 1.15, 0.13);
+		onlineWaitBg.loadGraphic(cardBmp, false, 0, 0, true);
+		onlineWaitBg.centerOrigin();
+		try { cardBmp.dispose(); } catch (_:Dynamic) {}
+
+		var compX = (FlxG.width - ONLINE_WAIT_COMPACT_W) * 0.5;
+		var compY = _onlineWaitBaseY + (ONLINE_WAIT_CARD_H - ONLINE_WAIT_COMPACT_H) * 0.5;
+		var compBmp = online.OnlineUiKit.buildFrostedCardBitmap(bd, compX, compY, ONLINE_WAIT_COMPACT_W, ONLINE_WAIT_COMPACT_H, ONLINE_WAIT_COMPACT_H * 0.5, 0x8E121620, 0x66FFFFFF, 1.15, 0.13);
+		onlineWaitCompactBg.loadGraphic(compBmp, false, 0, 0, true);
+		onlineWaitCompactBg.centerOrigin();
+		try { compBmp.dispose(); } catch (_:Dynamic) {}
+
+		if (bd != null)
+		{
+			_onlineWaitBackdropCaptured = true;
+			try { bd.dispose(); } catch (_:Dynamic) {}
+		}
+	}
+
+	function syncOnlineWaitModeLayout(mode:Int):Void
+	{
+		if (mode == _onlineWaitLastMode) return;
+		_onlineWaitLastMode = mode;
+		if (mode == 1)
+		{
+			if (onlineWaitTxt != null)
+			{
+				onlineWaitTxt.fieldWidth = 166;
+				onlineWaitTxt.wordWrap = false;
+				onlineWaitTxt.setFormat(Paths.font('loadScreenBold.ttf'), 16, 0xFFF6F8FC, LEFT);
+			}
+		}
+		else
+		{
+			if (onlineWaitTxt != null)
+			{
+				onlineWaitTxt.fieldWidth = 200;
+				onlineWaitTxt.wordWrap = false;
+				onlineWaitTxt.setFormat(Paths.font('loadScreenBold.ttf'), 17, 0xFFF6F8FC, LEFT);
+				onlineWaitTxt.text = (mode == 2) ? 'Song finished' : 'Syncing players';
+			}
+			if (onlineWaitSubTxt != null)
+				onlineWaitSubTxt.text = (mode == 2) ? 'Waiting for players...' : 'Waiting for opponent...';
+			if (onlineWaitChipTxt != null && mode == 0 && _onlineWaitReadyTotal > 0)
+				onlineWaitChipTxt.text = _onlineWaitReadyCount + ' / ' + _onlineWaitReadyTotal;
+		}
+	}
+
+	function initOnlineWaitBanner(cam:FlxCamera):Void
+	{
+		_onlineWaitCam = cam;
+		_onlineWaitBaseY = FlxG.height * 0.43;
+		_onlineWaitBackdropCaptured = false;
+		var cardX = (FlxG.width - ONLINE_WAIT_CARD_W) * 0.5;
+		var compX = (FlxG.width - ONLINE_WAIT_COMPACT_W) * 0.5;
+		var compY = _onlineWaitBaseY + (ONLINE_WAIT_CARD_H - ONLINE_WAIT_COMPACT_H) * 0.5;
+
+		onlineWaitShadow = buildOnlineWaitShadowSprite(cardX, _onlineWaitBaseY, ONLINE_WAIT_CARD_W, ONLINE_WAIT_CARD_H, cam);
+		add(onlineWaitShadow);
+
+		onlineWaitCompactShadow = buildOnlineWaitShadowSprite(compX, compY, ONLINE_WAIT_COMPACT_W, ONLINE_WAIT_COMPACT_H, cam);
+		add(onlineWaitCompactShadow);
+
+		onlineWaitBg = new FlxSprite(cardX, _onlineWaitBaseY);
+		var cardBmp = online.OnlineUiKit.buildFrostedCardBitmap(null, cardX, _onlineWaitBaseY, ONLINE_WAIT_CARD_W, ONLINE_WAIT_CARD_H, ONLINE_WAIT_CARD_H * 0.5, 0x9E141822, 0x66FFFFFF, 1.15, 0.13);
+		onlineWaitBg.loadGraphic(cardBmp, false, 0, 0, true);
+		onlineWaitBg.centerOrigin();
+		try { cardBmp.dispose(); } catch (_:Dynamic) {}
+		onlineWaitBg.antialiasing = true;
+		onlineWaitBg.scrollFactor.set();
+		if (cam != null) onlineWaitBg.cameras = [cam];
+		add(onlineWaitBg);
+
+		onlineWaitCompactBg = new FlxSprite(compX, compY);
+		var compBmp = online.OnlineUiKit.buildFrostedCardBitmap(null, compX, compY, ONLINE_WAIT_COMPACT_W, ONLINE_WAIT_COMPACT_H, ONLINE_WAIT_COMPACT_H * 0.5, 0x9E141822, 0x66FFFFFF, 1.15, 0.13);
+		onlineWaitCompactBg.loadGraphic(compBmp, false, 0, 0, true);
+		onlineWaitCompactBg.centerOrigin();
+		try { compBmp.dispose(); } catch (_:Dynamic) {}
+		onlineWaitCompactBg.antialiasing = true;
+		onlineWaitCompactBg.scrollFactor.set();
+		if (cam != null) onlineWaitCompactBg.cameras = [cam];
+		add(onlineWaitCompactBg);
+
+		// spinning circular arc (blue for syncing, amber for finished)
+		// NOTE: spinBmp is 2x supersampled (72x72), so origin MUST be center (36, 36) after updateHitbox()!
+		var spinSz = 36;
+		var spinBmp = buildOnlineWaitSpinnerBmp(spinSz, 0xFF277AF7, 0x26FFFFFF, 108.0, 3.2);
+		onlineWaitSpinner = new FlxSprite(cardX + 20, _onlineWaitBaseY + (ONLINE_WAIT_CARD_H - spinSz) * 0.5);
+		onlineWaitSpinner.loadGraphic(spinBmp, false, 0, 0, true);
+		try { spinBmp.dispose(); } catch (_:Dynamic) {}
+		onlineWaitSpinner.setGraphicSize(spinSz, spinSz);
+		onlineWaitSpinner.updateHitbox();
+		onlineWaitSpinner.origin.set(spinSz, spinSz);
+		onlineWaitSpinner.antialiasing = true;
+		onlineWaitSpinner.scrollFactor.set();
+		if (cam != null) onlineWaitSpinner.cameras = [cam];
+		add(onlineWaitSpinner);
+
+		// shrinking green radial arc for ultra-compact Starting pill (2x supersampled 48x48 -> origin 24,24)
+		var arcSz = 24;
+		if (_onlineWaitArcBmp != null) { try { _onlineWaitArcBmp.dispose(); } catch (_:Dynamic) {} _onlineWaitArcBmp = null; }
+		_onlineWaitArcBmp = new openfl.display.BitmapData(arcSz * 2, arcSz * 2, true, 0x00000000);
+		onlineWaitArc = new FlxSprite(compX + 18, compY + (ONLINE_WAIT_COMPACT_H - arcSz) * 0.5);
+		onlineWaitArc.loadGraphic(_onlineWaitArcBmp);
+		onlineWaitArc.setGraphicSize(arcSz, arcSz);
+		onlineWaitArc.updateHitbox();
+		onlineWaitArc.origin.set(arcSz, arcSz);
+		onlineWaitArc.antialiasing = true;
+		onlineWaitArc.scrollFactor.set();
+		if (cam != null) onlineWaitArc.cameras = [cam];
+		add(onlineWaitArc);
+		drawOnlineWaitArcBmp(1.0);
+
+		// primary title (shared between syncing, starting & finished; plain FlxText scale=1.0)
+		onlineWaitTxt = new FlxText(cardX + 70, _onlineWaitBaseY + 15, 200, 'Syncing players', 17);
+		onlineWaitTxt.setFormat(Paths.font('loadScreenBold.ttf'), 17, 0xFFF6F8FC, LEFT);
+		onlineWaitTxt.antialiasing = true;
+		onlineWaitTxt.scrollFactor.set();
+		if (cam != null) onlineWaitTxt.cameras = [cam];
+		add(onlineWaitTxt);
+
+		// secondary subtitle (mode 0 / 2)
+		onlineWaitSubTxt = new FlxText(cardX + 70, _onlineWaitBaseY + 39, 200, 'Waiting for opponent...', 12);
+		onlineWaitSubTxt.setFormat(Paths.font('loadScreen.ttf'), 12, 0xB8C6D4E6, LEFT);
+		onlineWaitSubTxt.antialiasing = true;
+		onlineWaitSubTxt.scrollFactor.set();
+		if (cam != null) onlineWaitSubTxt.cameras = [cam];
+		add(onlineWaitSubTxt);
+
+		// right pill chip ("1 / 2" or "30s")
+		var chipW = 56;
+		var chipH = 28;
+		var chipX = cardX + ONLINE_WAIT_CARD_W - 18 - chipW;
+		var chipY = _onlineWaitBaseY + (ONLINE_WAIT_CARD_H - chipH) * 0.5;
+		var chipBmp = new openfl.display.BitmapData(chipW, chipH, true, 0x00000000);
+		var chipSh = new openfl.display.Shape();
+		var cg = chipSh.graphics;
+		cg.beginFill(0xFFFFFF, 0.14);
+		cg.drawRoundRect(0.5, 0.5, chipW - 1, chipH - 1, chipH - 1, chipH - 1);
+		cg.endFill();
+		cg.lineStyle(1.0, 0xFFFFFF, 0.22);
+		cg.drawRoundRect(0.5, 0.5, chipW - 1, chipH - 1, chipH - 1, chipH - 1);
+		chipBmp.draw(chipSh, null, null, null, null, true);
+		onlineWaitChipBg = new FlxSprite(chipX, chipY);
+		onlineWaitChipBg.loadGraphic(chipBmp, false, 0, 0, true);
+		try { chipBmp.dispose(); } catch (_:Dynamic) {}
+		onlineWaitChipBg.antialiasing = true;
+		onlineWaitChipBg.scrollFactor.set();
+		if (cam != null) onlineWaitChipBg.cameras = [cam];
+		add(onlineWaitChipBg);
+
+		var initTotal:Int = (online.OnlineManager.room != null && online.OnlineManager.room.members != null && online.OnlineManager.room.members.length > 0)
+			? online.OnlineManager.room.members.length : 2;
+		_onlineWaitReadyCount = 0;
+		_onlineWaitReadyTotal = initTotal;
+		onlineWaitChipTxt = new FlxText(chipX, chipY + 5, chipW, '0 / ' + initTotal, 13);
+		onlineWaitChipTxt.setFormat(Paths.font('loadScreenBold.ttf'), 13, 0xFFF4F6FA, CENTER);
+		onlineWaitChipTxt.antialiasing = true;
+		onlineWaitChipTxt.scrollFactor.set();
+		if (cam != null) onlineWaitChipTxt.cameras = [cam];
+		add(onlineWaitChipTxt);
+
+		// legacy fields unused by new capsules (kept null for compatibility)
+		onlineWaitAccentTrack = null;
+		onlineWaitAccentBar = null;
+
+		_onlineWaitAnimT = 0.0;
+		_onlineWaitAlpha = 0.0;
+		_onlineWaitMode = 0;
+		_onlineWaitLastMode = -1;
+		_onlineWaitLastRatio = -1.0;
+		_onlineWaitLastTenths = -1;
+		_onlineWaitVisibleTarget = true;
+		applyOnlineWaitBannerVisuals(0.0);
+	}
+
+	function setOnlineWaitReadyProgress(readyCount:Int, totalCount:Int):Void
+	{
+		if (totalCount <= 0) return;
+		_onlineWaitReadyCount = readyCount;
+		_onlineWaitReadyTotal = totalCount;
+		if (_onlineWaitMode == 0 && onlineWaitChipTxt != null)
+			onlineWaitChipTxt.text = readyCount + ' / ' + totalCount;
+	}
+
+	function setOnlineWaitCountdown(remMs:Float):Void
+	{
+		var clamped = Math.max(0.0, remMs);
+		if (_onlineWaitMode != 1)
+		{
+			_onlineWaitMode = 1;
+			_onlineWaitCountdownMaxMs = Math.max(400.0, clamped);
+			_onlineWaitLastTenths = -1;
+			_onlineWaitLastRatio = -1.0;
+			syncOnlineWaitModeLayout(1);
+		}
+		_onlineWaitCountdownRemMs = clamped;
+		if (onlineWaitTxt != null)
+		{
+			var tenths = Std.int(Math.max(1, Math.ceil(clamped / 100.0)));
+			if (tenths != _onlineWaitLastTenths)
+			{
+				_onlineWaitLastTenths = tenths;
+				var secInt = Std.int(Math.floor(tenths / 10));
+				var secFrac = tenths % 10;
+				onlineWaitTxt.text = 'Starting · ' + secInt + '.' + secFrac + 's';
+			}
+		}
+		setOnlineWaitBannerVisible(true, false);
+	}
+
+	function setOnlineWaitFinished(remSec:Int):Void
+	{
+		if (_onlineWaitMode != 2)
+		{
+			_onlineWaitMode = 2;
+			if (onlineWaitSpinner != null)
+			{
+				var spinBmp = buildOnlineWaitSpinnerBmp(36, 0xFFF59E0B, 0x26FFFFFF, 108.0, 3.2);
+				onlineWaitSpinner.loadGraphic(spinBmp, false, 0, 0, true);
+				try { spinBmp.dispose(); } catch (_:Dynamic) {}
+				onlineWaitSpinner.setGraphicSize(36, 36);
+				onlineWaitSpinner.updateHitbox();
+				onlineWaitSpinner.origin.set(36, 36);
+			}
+			syncOnlineWaitModeLayout(2);
+		}
+		if (onlineWaitTxt != null) onlineWaitTxt.text = 'Song finished';
+		if (onlineWaitSubTxt != null) onlineWaitSubTxt.text = 'Waiting for players...';
+		if (onlineWaitChipTxt != null) onlineWaitChipTxt.text = remSec + 's';
+		setOnlineWaitBannerVisible(true, false);
+	}
+
+	function buildOnlineWaitCardSprite(x:Float, y:Float, w:Int, h:Int, cam:FlxCamera):FlxSprite
+	{
+		var bmp = online.OnlineUiKit.buildFrostedCardBitmap(null, x, y, w, h, h * 0.5, 0x58141822, 0x54FFFFFF, 1.1, 0.13);
 		var spr = new FlxSprite(x, y);
 		spr.loadGraphic(bmp, false, 0, 0, true);
 		try { bmp.dispose(); } catch (_:Dynamic) {}
@@ -6131,109 +6537,225 @@ class PlayState extends MusicBeatState
 			_onlineWaitAlpha = Math.min(1.0, _onlineWaitAlpha + dt * 5.2);
 		else
 			_onlineWaitAlpha = Math.max(0.0, _onlineWaitAlpha - dt * 6.0);
+		if (_onlineWaitAlpha > 0.02 && !_onlineWaitBackdropCaptured && _onlineWaitAnimT > 0.04)
+			rebuildOnlineWaitBackdrop(false);
 		applyOnlineWaitBannerVisuals(dt);
 	}
 
 	function applyOnlineWaitBannerVisuals(dt:Float)
 	{
 		var vis = (_onlineWaitAlpha > 0.005);
-		if (onlineWaitShadow != null) onlineWaitShadow.visible = vis;
-		if (onlineWaitBg != null) onlineWaitBg.visible = vis;
-		if (onlineWaitAccentTrack != null) onlineWaitAccentTrack.visible = vis;
-		if (onlineWaitAccentBar != null) onlineWaitAccentBar.visible = vis;
+		var isCompact = (_onlineWaitMode == 1);
+		if (onlineWaitShadow != null) onlineWaitShadow.visible = (vis && !isCompact);
+		if (onlineWaitCompactShadow != null) onlineWaitCompactShadow.visible = (vis && isCompact);
+		if (onlineWaitBg != null) onlineWaitBg.visible = (vis && !isCompact);
+		if (onlineWaitCompactBg != null) onlineWaitCompactBg.visible = (vis && isCompact);
+		if (onlineWaitSpinner != null) onlineWaitSpinner.visible = (vis && !isCompact);
+		if (onlineWaitArc != null) onlineWaitArc.visible = (vis && isCompact);
 		if (onlineWaitTxt != null) onlineWaitTxt.visible = vis;
+		if (onlineWaitSubTxt != null) onlineWaitSubTxt.visible = (vis && !isCompact);
+		if (onlineWaitChipBg != null) onlineWaitChipBg.visible = (vis && !isCompact);
+		if (onlineWaitChipTxt != null) onlineWaitChipTxt.visible = (vis && !isCompact);
 		if (!vis) return;
 
-		// Smooth ease-out entrance lift + gentle idle breathing float
+		syncOnlineWaitModeLayout(_onlineWaitMode);
+
 		var easeA = 1.0 - Math.pow(1.0 - _onlineWaitAlpha, 3.0);
-		var idleFloat = Math.sin(_onlineWaitAnimT * 2.6) * 2.2 * easeA;
-		var liftY = (1.0 - easeA) * 14.0;
-		var curY:Float = _onlineWaitBaseY + liftY + idleFloat;
-		var sc = 0.93 + 0.07 * easeA;
+		var idleFloat = Math.sin(_onlineWaitAnimT * 2.4) * (isCompact ? 1.2 : 2.0) * easeA;
+		var liftY = (1.0 - easeA) * 12.0;
+		var cardY:Float = _onlineWaitBaseY + liftY + idleFloat;
+		var compY:Float = _onlineWaitBaseY + (ONLINE_WAIT_CARD_H - ONLINE_WAIT_COMPACT_H) * 0.5 + liftY + idleFloat;
+		var cardX:Float = (FlxG.width - ONLINE_WAIT_CARD_W) * 0.5;
+		var compX:Float = (FlxG.width - ONLINE_WAIT_COMPACT_W) * 0.5;
+		var sc = 0.94 + 0.06 * easeA;
 
-		if (onlineWaitShadow != null)
+		if (isCompact)
 		{
-			onlineWaitShadow.y = curY - 34.0;
-			onlineWaitShadow.scale.set(sc, sc);
-			onlineWaitShadow.alpha = easeA * (0.88 + 0.12 * Math.sin(_onlineWaitAnimT * 2.6));
-		}
-		if (onlineWaitBg != null)
-		{
-			onlineWaitBg.y = curY;
-			onlineWaitBg.scale.set(sc, sc);
-			onlineWaitBg.alpha = easeA;
-		}
-		if (onlineWaitTxt != null)
-		{
-			var isTwoLine:Bool = (onlineWaitTxt.text != null && onlineWaitTxt.text.indexOf('\n') >= 0);
-			onlineWaitTxt.y = curY + (isTwoLine ? 10.0 : 18.0);
-			onlineWaitTxt.alpha = easeA;
-		}
-		if (onlineWaitAccentTrack != null && onlineWaitAccentBar != null)
-		{
-			var trackY = curY + 78.0 - 13.0;
-			onlineWaitAccentTrack.y = trackY;
-			onlineWaitAccentTrack.alpha = easeA * 0.55;
-			onlineWaitAccentBar.y = trackY;
-			onlineWaitAccentBar.alpha = easeA * 0.95;
-
-			var trackW:Float = onlineWaitAccentTrack.width;
-			if (_onlineWaitMode == 1)
+			if (onlineWaitCompactShadow != null)
 			{
-				// countdown shrink bar in emerald-green
-				var ratio = Math.max(0.04, Math.min(1.0, _onlineWaitCountdownRemMs / Math.max(250.0, _onlineWaitCountdownMaxMs)));
-				var barW = Math.max(8.0, trackW * ratio);
-				onlineWaitAccentBar.color = 0xFF22E57A;
-				onlineWaitAccentBar.scale.set(barW / 68.0, 1.0);
-				onlineWaitAccentBar.updateHitbox();
-				onlineWaitAccentBar.x = onlineWaitAccentTrack.x + (trackW - barW) * 0.5;
+				onlineWaitCompactShadow.setPosition(compX - 34, compY - 34);
+				onlineWaitCompactShadow.scale.set(sc, sc);
+				onlineWaitCompactShadow.alpha = easeA * 0.65;
 			}
-			else
+			if (onlineWaitCompactBg != null)
 			{
-				// Smooth oscillating scanner bar (cyan for syncing, warm gold for post-song wait)
-				onlineWaitAccentBar.color = (_onlineWaitMode == 2) ? 0xFFF59E0B : 0xFF38BDF8;
-				var sweep = 0.5 + 0.5 * Math.sin(_onlineWaitAnimT * 3.4);
-				var pulseW = 54.0 + 26.0 * (1.0 - Math.abs(sweep * 2.0 - 1.0));
-				onlineWaitAccentBar.scale.set(pulseW / 68.0, 1.0);
-				onlineWaitAccentBar.updateHitbox();
-				onlineWaitAccentBar.x = onlineWaitAccentTrack.x + (trackW - pulseW) * sweep;
+				onlineWaitCompactBg.setPosition(compX, compY);
+				onlineWaitCompactBg.scale.set(sc, sc);
+				onlineWaitCompactBg.alpha = easeA;
+			}
+			if (onlineWaitArc != null)
+			{
+				var ratio = Math.max(0.0, Math.min(1.0, _onlineWaitCountdownRemMs / Math.max(250.0, _onlineWaitCountdownMaxMs)));
+				if (Math.abs(ratio - _onlineWaitLastRatio) >= 0.015)
+				{
+					_onlineWaitLastRatio = ratio;
+					drawOnlineWaitArcBmp(ratio);
+				}
+				onlineWaitArc.setPosition(compX + 18, compY + (ONLINE_WAIT_COMPACT_H - 24) * 0.5);
+				onlineWaitArc.alpha = easeA;
+			}
+			if (onlineWaitTxt != null)
+			{
+				onlineWaitTxt.setPosition(compX + 52, compY + 12);
+				onlineWaitTxt.alpha = easeA;
 			}
 		}
+		else
+		{
+			if (onlineWaitShadow != null)
+			{
+				onlineWaitShadow.setPosition(cardX - 34, cardY - 34);
+				onlineWaitShadow.scale.set(sc, sc);
+				onlineWaitShadow.alpha = easeA * 0.65;
+			}
+			if (onlineWaitBg != null)
+			{
+				onlineWaitBg.setPosition(cardX, cardY);
+				onlineWaitBg.scale.set(sc, sc);
+				onlineWaitBg.alpha = easeA;
+			}
+			if (onlineWaitSpinner != null)
+			{
+				onlineWaitSpinner.setPosition(cardX + 20, cardY + (ONLINE_WAIT_CARD_H - 36) * 0.5);
+				onlineWaitSpinner.angle = (_onlineWaitAnimT * 290.0) % 360.0;
+				onlineWaitSpinner.alpha = easeA;
+			}
+			if (onlineWaitTxt != null)
+			{
+				onlineWaitTxt.setPosition(cardX + 70, cardY + 15);
+				onlineWaitTxt.alpha = easeA;
+			}
+			if (onlineWaitSubTxt != null)
+			{
+				onlineWaitSubTxt.setPosition(cardX + 70, cardY + 39);
+				onlineWaitSubTxt.alpha = easeA;
+			}
+			var chipX = cardX + ONLINE_WAIT_CARD_W - 18 - 56;
+			var chipY = cardY + (ONLINE_WAIT_CARD_H - 28) * 0.5;
+			if (onlineWaitChipBg != null)
+			{
+				onlineWaitChipBg.setPosition(chipX, chipY);
+				onlineWaitChipBg.alpha = easeA;
+			}
+			if (onlineWaitChipTxt != null)
+			{
+				onlineWaitChipTxt.setPosition(chipX, chipY + 5);
+				onlineWaitChipTxt.alpha = easeA;
+			}
+		}
+	}
+
+	function clearOnlineFairPlayToast()
+	{
+		if (_onlineFairPlayToastBg != null) { FlxTween.cancelTweensOf(_onlineFairPlayToastBg); remove(_onlineFairPlayToastBg, true); try { _onlineFairPlayToastBg.destroy(); } catch (_:Dynamic) {} _onlineFairPlayToastBg = null; }
+		if (_onlineFairPlayToastOrb != null) { FlxTween.cancelTweensOf(_onlineFairPlayToastOrb); remove(_onlineFairPlayToastOrb, true); try { _onlineFairPlayToastOrb.destroy(); } catch (_:Dynamic) {} _onlineFairPlayToastOrb = null; }
+		if (_onlineFairPlayToastTxt != null) { FlxTween.cancelTweensOf(_onlineFairPlayToastTxt); remove(_onlineFairPlayToastTxt, true); try { _onlineFairPlayToastTxt.destroy(); } catch (_:Dynamic) {} _onlineFairPlayToastTxt = null; }
+		if (_onlineFairPlayToastSubTxt != null) { FlxTween.cancelTweensOf(_onlineFairPlayToastSubTxt); remove(_onlineFairPlayToastSubTxt, true); try { _onlineFairPlayToastSubTxt.destroy(); } catch (_:Dynamic) {} _onlineFairPlayToastSubTxt = null; }
+	}
+
+	function showMiuixOnlineToast(titleStr:String, subStr:String, holdSec:Float = 3.2, withShieldOrb:Bool = true):Void
+	{
+		clearOnlineFairPlayToast();
+		var tw = withShieldOrb ? 336 : 420;
+		var th = withShieldOrb ? 64 : 52;
+		var tx = (FlxG.width - tw) * 0.5;
+		var targetY:Float = 20;
+
+		var toastBackdrop = (camGame != null) ? online.OnlineUiKit.captureStageBackdropBlur(this, camGame, 0xFF0E111A) : null;
+		var toastBmp = online.OnlineUiKit.buildFrostedCardBitmap(toastBackdrop, tx, targetY, tw, th, th * 0.5, 0x42121620, 0x56FFFFFF, 1.1, 0.12);
+		if (toastBackdrop != null) try { toastBackdrop.dispose(); } catch (_:Dynamic) {}
+
+		_onlineFairPlayToastBg = new FlxSprite(tx, -84);
+		_onlineFairPlayToastBg.loadGraphic(toastBmp);
+		_onlineFairPlayToastBg.antialiasing = true;
+		_onlineFairPlayToastBg.scrollFactor.set();
+		_onlineFairPlayToastBg.cameras = [camMobile];
+		_onlineFairPlayToastBg.alpha = 0;
+		add(_onlineFairPlayToastBg);
+
+		var textX:Float = tx + 20;
+		var textW:Float = tw - 40;
+		if (withShieldOrb)
+		{
+			var orbSz = 46;
+			var orbBmp = new openfl.display.BitmapData(orbSz * 2, orbSz * 2, true, 0x00000000);
+			var orbSh = new openfl.display.Shape();
+			var og = orbSh.graphics;
+			var oc = orbSz * 1.0;
+			var m = new openfl.geom.Matrix();
+			m.createGradientBox(orbSz * 2, orbSz * 2, Math.PI * 0.35, 0, 0);
+			og.beginGradientFill(openfl.display.GradientType.LINEAR, [0x277AF7, 0x4B84D8, 0xF0B232], [0.58, 0.42, 0.48], [0, 145, 255], m);
+			og.drawCircle(oc, oc, orbSz - 1.5);
+			og.endFill();
+			og.lineStyle(2.0, 0xFFFFFF, 0.38);
+			og.drawCircle(oc, oc, orbSz - 1.5);
+			var sw = orbSz * 2.0;
+			og.lineStyle(4.2, 0xF5F8FF, 0.96);
+			og.moveTo(oc, sw * 0.24);
+			og.lineTo(sw * 0.72, sw * 0.33);
+			og.lineTo(sw * 0.70, sw * 0.54);
+			og.curveTo(sw * 0.66, sw * 0.70, oc, sw * 0.76);
+			og.curveTo(sw * 0.34, sw * 0.70, sw * 0.30, sw * 0.54);
+			og.lineTo(sw * 0.28, sw * 0.33);
+			og.lineTo(oc, sw * 0.24);
+			og.lineStyle(3.4, 0xF5F8FF, 0.96);
+			og.drawRoundRect(oc - 10, sw * 0.49, 20, 15, 5, 5);
+			og.moveTo(oc - 5.5, sw * 0.49);
+			og.curveTo(oc, sw * 0.36, oc + 5.5, sw * 0.49);
+			orbBmp.draw(orbSh, null, null, null, null, true);
+
+			_onlineFairPlayToastOrb = new FlxSprite(tx + 9, -75, orbBmp);
+			_onlineFairPlayToastOrb.setGraphicSize(orbSz, orbSz);
+			_onlineFairPlayToastOrb.updateHitbox();
+			_onlineFairPlayToastOrb.antialiasing = true;
+			_onlineFairPlayToastOrb.scrollFactor.set();
+			_onlineFairPlayToastOrb.cameras = [camMobile];
+			_onlineFairPlayToastOrb.alpha = 0;
+			add(_onlineFairPlayToastOrb);
+
+			textX = tx + 9 + orbSz + 14;
+			textW = tw - (textX - tx) - 20;
+		}
+
+		var titleY:Float = withShieldOrb ? (targetY + 11) : (targetY + 14);
+		_onlineFairPlayToastTxt = new FlxText(textX, titleY - 104, textW, titleStr, withShieldOrb ? 18 : 14);
+		_onlineFairPlayToastTxt.setFormat(Paths.font('loadScreenBold.ttf'), withShieldOrb ? 18 : 14, 0xFFF6F8FC, withShieldOrb ? FlxTextAlign.LEFT : FlxTextAlign.CENTER);
+		_onlineFairPlayToastTxt.antialiasing = true;
+		_onlineFairPlayToastTxt.scrollFactor.set();
+		_onlineFairPlayToastTxt.cameras = [camMobile];
+		_onlineFairPlayToastTxt.alpha = 0;
+		add(_onlineFairPlayToastTxt);
+
+		if (subStr != null && subStr.length > 0)
+		{
+			_onlineFairPlayToastSubTxt = new FlxText(textX, targetY + 34 - 104, textW, subStr, 13);
+			_onlineFairPlayToastSubTxt.setFormat(Paths.font('loadScreen.ttf'), 13, 0xFFCDD4E0, FlxTextAlign.LEFT);
+			_onlineFairPlayToastSubTxt.antialiasing = true;
+			_onlineFairPlayToastSubTxt.scrollFactor.set();
+			_onlineFairPlayToastSubTxt.cameras = [camMobile];
+			_onlineFairPlayToastSubTxt.alpha = 0;
+			add(_onlineFairPlayToastSubTxt);
+		}
+
+		FlxTween.tween(_onlineFairPlayToastBg, {y: targetY, alpha: 1}, 0.44, {ease: FlxEase.backOut});
+		if (_onlineFairPlayToastOrb != null) FlxTween.tween(_onlineFairPlayToastOrb, {y: targetY + 9, alpha: 1}, 0.44, {ease: FlxEase.backOut});
+		FlxTween.tween(_onlineFairPlayToastTxt, {y: titleY, alpha: 1}, 0.44, {ease: FlxEase.backOut});
+		if (_onlineFairPlayToastSubTxt != null) FlxTween.tween(_onlineFairPlayToastSubTxt, {y: targetY + 34, alpha: 1}, 0.44, {ease: FlxEase.backOut});
+
+		_onlineInfoBannerTimer = new FlxTimer().start(holdSec, function(_)
+		{
+			_onlineInfoBannerTimer = null;
+			if (_onlineFairPlayToastBg != null) FlxTween.tween(_onlineFairPlayToastBg, {y: -84, alpha: 0}, 0.36, {ease: FlxEase.quadIn});
+			if (_onlineFairPlayToastOrb != null) FlxTween.tween(_onlineFairPlayToastOrb, {y: -75, alpha: 0}, 0.36, {ease: FlxEase.quadIn});
+			if (_onlineFairPlayToastTxt != null) FlxTween.tween(_onlineFairPlayToastTxt, {y: -73, alpha: 0}, 0.36, {ease: FlxEase.quadIn});
+			if (_onlineFairPlayToastSubTxt != null) FlxTween.tween(_onlineFairPlayToastSubTxt, {y: -50, alpha: 0}, 0.36, {ease: FlxEase.quadIn});
+		});
 	}
 
 	function showOnlineInfoBanner(text:String)
 	{
 		if (_onlineInfoBannerTimer != null) { try _onlineInfoBannerTimer.cancel() catch (_:Dynamic) {} _onlineInfoBannerTimer = null; }
-		if (_onlineFairPlayToastBg != null) { FlxTween.cancelTweensOf(_onlineFairPlayToastBg); remove(_onlineFairPlayToastBg, true); _onlineFairPlayToastBg.destroy(); _onlineFairPlayToastBg = null; }
-		if (_onlineFairPlayToastTxt != null) { FlxTween.cancelTweensOf(_onlineFairPlayToastTxt); remove(_onlineFairPlayToastTxt, true); _onlineFairPlayToastTxt.destroy(); _onlineFairPlayToastTxt = null; }
-
-		var tw = 560;
-		var th = 44;
-		var tx = (FlxG.width - tw) * 0.5;
-		var targetY:Float = 18;
-		_onlineFairPlayToastBg = backend.ui.MiuixUI.makeRoundedSprite(tx, -54, tw, th, 0xE8131622, 22, 0xFF3482FF, 1.4, camMobile);
-		_onlineFairPlayToastBg.alpha = 0;
-		add(_onlineFairPlayToastBg);
-
-		_onlineFairPlayToastTxt = backend.ui.MiuixUI.makeText(tx + 16, -42, tw - 32, text, 13, 0xFFEAF2FF, true, FlxTextAlign.CENTER, camMobile);
-		_onlineFairPlayToastTxt.alpha = 0;
-		add(_onlineFairPlayToastTxt);
-
-		FlxTween.tween(_onlineFairPlayToastBg, {y: targetY, alpha: 1}, 0.45, {ease: FlxEase.backOut});
-		FlxTween.tween(_onlineFairPlayToastTxt, {y: targetY + 12, alpha: 1}, 0.45, {
-			ease: FlxEase.backOut,
-			onComplete: function(_)
-			{
-				_onlineInfoBannerTimer = new FlxTimer().start(3.8, function(_)
-				{
-					_onlineInfoBannerTimer = null;
-					if (_onlineFairPlayToastBg != null)
-						FlxTween.tween(_onlineFairPlayToastBg, {y: -54, alpha: 0}, 0.4, {ease: FlxEase.quadIn});
-					if (_onlineFairPlayToastTxt != null)
-						FlxTween.tween(_onlineFairPlayToastTxt, {y: -42, alpha: 0}, 0.4, {ease: FlxEase.quadIn});
-				});
-			}
-		});
+		showMiuixOnlineToast(text, '', 3.8, false);
 	}
 
 	var _onlineClockDriftStreak:Int = 0;
@@ -7169,6 +7691,23 @@ class PlayState extends MusicBeatState
 		onlineEmoteWheel.openForCharacter(ch);
 	}
 
+	function onSharedGameplayReady()
+	{
+		// Single entry point for additive PlayState overlays that work across Psych, V-Slice, and CNE.
+		initTurnCountdownWidget();
+	}
+
+	function onSharedGameplayUpdate(elapsed:Float)
+	{
+		if (turnCountdownWidget != null)
+		{
+			if (cne != null)
+				turnCountdownWidget.updateCountdown(cne.getSharedSongPosition(), cne.getSharedPlaybackRate(), cne.isSharedGameplayActive());
+			else
+				turnCountdownWidget.updateCountdown(Conductor.songPosition, playbackRate, startedCountdown && !inCutscene);
+		}
+	}
+
 	function initTurnCountdownWidget()
 	{
 		if (turnCountdownWidget != null)
@@ -7181,21 +7720,29 @@ class PlayState extends MusicBeatState
 		if (isOnlineMatch() && online.OnlineManager.isPassiveSpectator()) return;
 
 		var times:Array<Float> = [];
-		if (unspawnNotes != null)
+		if (cne != null)
 		{
-			for (n in unspawnNotes)
-				if (n != null && isLocalNote(n) && !n.isSustainNote && !n.ignoreNote)
-					times.push(n.strumTime);
+			times = cne.getSharedLocalNoteTimes();
 		}
-		if (notes != null && notes.members != null)
+		else
 		{
-			for (n in notes.members)
-				if (n != null && isLocalNote(n) && !n.isSustainNote && !n.ignoreNote)
-					times.push(n.strumTime);
+			if (unspawnNotes != null)
+			{
+				for (n in unspawnNotes)
+					if (n != null && isLocalNote(n) && !n.isSustainNote && !n.ignoreNote)
+						times.push(n.strumTime);
+			}
+			if (notes != null && notes.members != null)
+			{
+				for (n in notes.members)
+					if (n != null && isLocalNote(n) && !n.isSustainNote && !n.ignoreNote)
+						times.push(n.strumTime);
+			}
 		}
 		if (times.length == 0) return;
 
 		turnCountdownWidget = new objects.TurnCountdownWidget(camHUD);
+		turnCountdownWidget.setSourceCamera(camGame);
 		turnCountdownWidget.setPlayerNoteTimes(times);
 		syncTurnCountdownAnchor();
 		add(turnCountdownWidget);
@@ -7205,26 +7752,42 @@ class PlayState extends MusicBeatState
 	{
 		if (turnCountdownWidget == null) return;
 		var isDown:Bool = isEffectiveDownScroll();
+		var isMid:Bool = ClientPrefs.data.middleScroll;
 		var hudW:Float = (camHUD != null && camHUD.width > 0) ? camHUD.width : backend.WidescreenUtil.getHudWidth();
 		var hudH:Float = (camHUD != null && camHUD.height > 0) ? camHUD.height : FlxG.height;
-		var fixedBaseY:Float = isDown ? (hudH - 98.0) : 102.0;
 		var plrMinX = 1e9;
 		var plrMaxX = -1e9;
 		var plrCnt = 0;
-		var localStrums = getLocalStrums();
-		if (localStrums != null && localStrums.members != null)
+		if (cne != null)
 		{
-			for (s in localStrums.members)
+			var b = cne.getSharedLocalStrumBounds();
+			if (b != null)
 			{
-				if (s == null) continue;
-				if (s.x < plrMinX) plrMinX = s.x;
-				if (s.x + s.width > plrMaxX) plrMaxX = s.x + s.width;
-				plrCnt++;
+				isDown = b.downscroll;
+				isMid = b.middlescroll;
+				plrMinX = b.minX;
+				plrMaxX = b.maxX;
+				plrCnt = b.count;
 			}
 		}
+		else
+		{
+			var localStrums = getLocalStrums();
+			if (localStrums != null && localStrums.members != null)
+			{
+				for (s in localStrums.members)
+				{
+					if (s == null) continue;
+					if (s.x < plrMinX) plrMinX = s.x;
+					if (s.x + s.width > plrMaxX) plrMaxX = s.x + s.width;
+					plrCnt++;
+				}
+			}
+		}
+		var fixedBaseY:Float = isDown ? (hudH - 98.0) : 102.0;
 		var cx = hudW * 0.5;
 		var cy:Float = fixedBaseY;
-		if (ClientPrefs.data.middleScroll)
+		if (isMid)
 		{
 			if (plrCnt > 0 && plrMaxX > plrMinX)
 				cx = (plrMinX + plrMaxX) * 0.5;
@@ -7940,10 +8503,16 @@ class PlayState extends MusicBeatState
 				camHUD.angle = 0;
 				camHUD.x = hudTargetX;
 				camHUD.y = 0;
-				if (Math.abs(camHUD.zoom - 1.0) > 0.20)
+				var zoomTol:Float = online.OnlineManager.isModchartsDisabled() ? 0.01 : 0.20;
+				if (Math.abs(camHUD.zoom - 1.0) > zoomTol)
 					camHUD.zoom = 1.0;
 			}
 		}
+
+		// When host explicitly disables modcharts, prevent scripts from zeroing scroll speed or hiding notes
+		var mcDisabled:Bool = online.OnlineManager.isModchartsDisabled();
+		if (mcDisabled && SONG != null && SONG.speed >= 0.5 && songSpeed < 0.5)
+			songSpeed = SONG.speed;
 
 		if (!syncNotes) return;
 
@@ -7984,6 +8553,8 @@ class PlayState extends MusicBeatState
 						daNote.followStrumNote(st, fakeCrochet, getSideSongSpeed(daNote.mustPress) / playbackRate);
 					daNote.alpha = st.alpha * daNote.multAlpha;
 				}
+				if (mcDisabled && !daNote.isSustainNote && daNote.alpha < 0.9)
+					daNote.alpha = 1.0;
 				if (!daNote.isSustainNote) daNote.visible = true;
 				else if (isNoteHiddenByVSliceTrail(daNote)) daNote.visible = false;
 			}
@@ -8029,37 +8600,14 @@ class PlayState extends MusicBeatState
 			_onlineHudStartAlpha = camHUD.visible ? camHUD.alpha : 0.0;
 		}
 
-		// HyperOS MIUIX fair play toast sliding down from top-center
-		if (_onlineFairPlayToastBg != null) { remove(_onlineFairPlayToastBg, true); _onlineFairPlayToastBg = null; }
-		if (_onlineFairPlayToastTxt != null) { remove(_onlineFairPlayToastTxt, true); _onlineFairPlayToastTxt = null; }
-
-		var tw = 520;
-		var th = 44;
-		var tx = (FlxG.width - tw) * 0.5;
-		var targetY:Float = 22;
-
-		_onlineFairPlayToastBg = backend.ui.MiuixUI.makeRoundedSprite(tx, -54, tw, th, 0xE8131622, 22, 0xFF3482FF, 1.4, camMobile);
-		_onlineFairPlayToastBg.alpha = 0;
-		add(_onlineFairPlayToastBg);
-
-		_onlineFairPlayToastTxt = backend.ui.MiuixUI.makeText(tx + 16, -42, tw - 32, 'FAIR PLAY LOCK  •  Hidden modchart detected — Strums locked!', 14, 0xFFEAF2FF, true, FlxTextAlign.CENTER, camMobile);
-		_onlineFairPlayToastTxt.alpha = 0;
-		add(_onlineFairPlayToastTxt);
-
-		FlxTween.tween(_onlineFairPlayToastBg, {y: targetY, alpha: 1}, 0.45, {ease: FlxEase.backOut});
-		FlxTween.tween(_onlineFairPlayToastTxt, {y: targetY + 12, alpha: 1}, 0.45, {
-			ease: FlxEase.backOut,
-			onComplete: function(_)
-			{
-				new FlxTimer().start(3.2, function(_)
-				{
-					if (_onlineFairPlayToastBg != null)
-						FlxTween.tween(_onlineFairPlayToastBg, {y: -54, alpha: 0}, 0.4, {ease: FlxEase.quadIn});
-					if (_onlineFairPlayToastTxt != null)
-						FlxTween.tween(_onlineFairPlayToastTxt, {y: -42, alpha: 0}, 0.4, {ease: FlxEase.quadIn});
-				});
-			}
-		});
+		// HyperOS Miuix fair play toast sliding down from top-center (exact frosted blur + shield orb)
+		if (_onlineInfoBannerTimer != null) { try _onlineInfoBannerTimer.cancel() catch (_:Dynamic) {} _onlineInfoBannerTimer = null; }
+		showMiuixOnlineToast(
+			Language.getPhrase('online_fair_toast_title', 'Fair play'),
+			Language.getPhrase('online_fair_toast_sub', 'Notes kept on screen'),
+			3.2,
+			true
+		);
 	}
 
 	override function openSubState(SubState:FlxSubState)
@@ -8787,14 +9335,12 @@ class PlayState extends MusicBeatState
 		{
 			backend.DebugTrace.markFirstPlayUpdate();
 			cne.update(elapsed, function() _superUpdate(elapsed));
+			onSharedGameplayUpdate(elapsed);
 			return;
 		}
 		if (_onlineLockedBfChar != null || _onlineLockedDadChar != null)
 			enforceOnlineLockedSkins();
-		if (turnCountdownWidget != null)
-		{
-			turnCountdownWidget.updateCountdown(Conductor.songPosition, playbackRate, startedCountdown && !inCutscene);
-		}
+		onSharedGameplayUpdate(elapsed);
 		if (isNotesOnlyMode())
 			applyNotesOnlyCameraState(false);
 		_onlineMechFrameCounter++;
@@ -8878,7 +9424,7 @@ class PlayState extends MusicBeatState
 		var allowVSliceCutscenePause:Bool = (!isOnlineMatch() && isVSliceSession() && inCutscene && videoCutscene != null);
 		// ENTER is bound to both ACCEPT and PAUSE by default
 		var cutscenePauseBlockedByEnter = (inCutscene && isVSliceSession() && FlxG.keys.justPressed.ENTER && !FlxG.keys.justPressed.ESCAPE);
-		if (subState == null && pauseCloseCooldown <= 0 && !chatBlocksPause && ((controls.PAUSE && !cutscenePauseBlockedByEnter) || androidBackPause) && (startedCountdown || isOnlineMatch() || allowVSliceCutscenePause) && canPause)
+		if (subState == null && pauseCloseCooldown <= 0 && !chatBlocksPause && ((controls.PAUSE && !cutscenePauseBlockedByEnter) || androidBackPause) && (startedCountdown || !startingSong || isOnlineMatch() || allowVSliceCutscenePause) && canPause)
 		{
 			if (isOnlineMatch() || chartingMode)
 			{
@@ -8979,10 +9525,10 @@ class PlayState extends MusicBeatState
 			{
 				_onlineWaitEndElapsed += elapsed;
 				var remSec = Std.int(Math.max(0, Math.ceil(30.0 - _onlineWaitEndElapsed)));
-				if (remSec != _onlineWaitLastSec && onlineWaitTxt != null)
+				if (remSec != _onlineWaitLastSec)
 				{
 					_onlineWaitLastSec = remSec;
-					onlineWaitTxt.text = 'SONG FINISHED!\nWAITING FOR PLAYERS... (' + remSec + 's)';
+					setOnlineWaitFinished(remSec);
 				}
 				if (_onlineWaitEndElapsed >= 30.0 && online.OnlineManager.onMatchResults != null)
 				{
@@ -9022,21 +9568,7 @@ class PlayState extends MusicBeatState
 				var remMs:Float = _onlineTargetStartLocalMs - online.OnlineManager.localMonotonicMs();
 				if (remMs > 0)
 				{
-					if (_onlineWaitMode != 1)
-					{
-						_onlineWaitMode = 1;
-						_onlineWaitCountdownMaxMs = Math.max(400.0, remMs);
-					}
-					_onlineWaitCountdownRemMs = remMs;
-					if (onlineWaitTxt != null)
-					{
-						var tenths = Std.int(Math.max(1, Math.ceil(remMs / 100.0)));
-						if (tenths != _onlineWaitLastTenths)
-						{
-							_onlineWaitLastTenths = tenths;
-							onlineWaitTxt.text = 'STARTING IN ' + (tenths / 10.0) + 's...';
-						}
-					}
+					setOnlineWaitCountdown(remMs);
 				}
 				else
 				{
@@ -9051,7 +9583,7 @@ class PlayState extends MusicBeatState
 			}
 		}
 
-		if (startedCountdown && !paused)
+		if ((startedCountdown || !startingSong) && !paused)
 		{
 			if (isOnlineMatch() && startingSong && _onlineCountdownStartLocalMs > 0)
 				Conductor.songPosition = -Conductor.crochet * 5 + Conductor.offset + (online.OnlineManager.localMonotonicMs() - _onlineCountdownStartLocalMs) * playbackRate;
@@ -9751,10 +10283,22 @@ class PlayState extends MusicBeatState
 	public dynamic function updateIconsPosition()
 	{
 		var iconOffset = 26;
+		var isVS:Bool = isVSliceSession();
 		if (iconP1 != null && iconP1.autoUpdate)
+		{
 			iconP1.x = healthBar.barCenter + (150 * iconP1.scale.x - 150) / 2 - iconOffset;
+			if (isVS)
+				iconP1.y = healthBar.y - (Math.max(150.0, iconP1.height) / 2);
+		}
 		if (iconP2 != null && iconP2.autoUpdate)
-			iconP2.x = healthBar.barCenter - (150 * iconP2.scale.x) / 2 - iconOffset * 2;
+		{
+			if (isVS && iconP2.animation != null && iconP2.animation.exists('idle'))
+				iconP2.x = healthBar.barCenter - (iconP2.width - iconOffset);
+			else
+				iconP2.x = healthBar.barCenter - (150 * iconP2.scale.x) / 2 - iconOffset * 2;
+			if (isVS)
+				iconP2.y = healthBar.y - (Math.max(150.0, iconP2.height) / 2);
+		}
 	}
 
 	var iconsAnimations:Bool = true;
@@ -9774,9 +10318,11 @@ class PlayState extends MusicBeatState
 		var newPercent:Null<Float> = FlxMath.remapToRange(FlxMath.bound(healthBar.valueFunction(), healthBar.bounds.min, healthBar.bounds.max), healthBar.bounds.min, healthBar.bounds.max, 0, 100);
 		healthBar.percent = (newPercent != null ? newPercent : 0);
 
-		if (iconP1 != null && iconP1.autoUpdate && iconP1.animation != null && iconP1.animation.curAnim != null)
+		if (iconP1 != null && iconP1.autoUpdate && iconP1.animation != null && iconP1.animation.curAnim != null
+			&& !iconP1.animation.exists('losing') && iconP1.animation.curAnim.numFrames >= 2)
 			iconP1.animation.curAnim.curFrame = (healthBar.percent < 20) ? 1 : 0; //If health is under 20%, change player icon to frame 1 (losing icon), otherwise, frame 0 (normal)
-		if (iconP2 != null && iconP2.autoUpdate && iconP2.animation != null && iconP2.animation.curAnim != null)
+		if (iconP2 != null && iconP2.autoUpdate && iconP2.animation != null && iconP2.animation.curAnim != null
+			&& !iconP2.animation.exists('losing') && iconP2.animation.curAnim.numFrames >= 2)
 			iconP2.animation.curAnim.curFrame = (healthBar.percent > 80) ? 1 : 0; //If health is over 80%, change opponent icon to frame 1 (losing icon), otherwise, frame 0 (normal)
 		return health;
 	}
@@ -10429,6 +10975,8 @@ case 'Change Character':
 								if (_onlineLockedBfChar != null && !boyfriendMap.exists(value2))
 									boyfriendMap.set(value2, _onlineLockedBfChar);
 								setOnScripts('boyfriendName', value2);
+								if (isOnlineMatch() && _onlineExtraTrackCount > 0)
+									syncOnlineExtraCharsSwap(true, value2);
 							}
 							else if (boyfriend != null)
 								setOnScripts('boyfriendName', boyfriend.curCharacter);
@@ -10452,6 +11000,8 @@ case 'Change Character':
 								boyfriend.active = true;
 								iconP1.changeIcon(boyfriend.healthIcon);
 								lastChangedCharacter = boyfriend.curCharacter;
+								if (isOnlineMatch() && _onlineExtraTrackCount > 0)
+									syncOnlineExtraCharsSwap(true, boyfriend.curCharacter);
 							}
 							setOnScripts('boyfriendName', boyfriend.curCharacter);
 						}
@@ -10466,6 +11016,8 @@ case 'Change Character':
 								if (_onlineLockedDadChar != null && !dadMap.exists(value2))
 									dadMap.set(value2, _onlineLockedDadChar);
 								setOnScripts('dadName', value2);
+								if (isOnlineMatch() && _onlineExtraTrackCount > 0)
+									syncOnlineExtraCharsSwap(false, value2);
 							}
 							else if (dad != null)
 								setOnScripts('dadName', dad.curCharacter);
@@ -10501,6 +11053,8 @@ case 'Change Character':
 								dad.active = true;
 								iconP2.changeIcon(dad.healthIcon);
 								lastChangedCharacter = dad.curCharacter;
+								if (isOnlineMatch() && _onlineExtraTrackCount > 0)
+									syncOnlineExtraCharsSwap(false, dad.curCharacter);
 							}
 							setOnScripts('dadName', dad.curCharacter);
 						}
@@ -10970,9 +11524,15 @@ case 'Change Character':
 			if (isImmediate)
 			{
 				if (ev.event == 'VSliceZoomCamera')
+				{
 					handleVSliceZoomCamera(ev.value1, true);
+					handleVSliceCustomEvent('ZoomCamera', ev.value1, ev.strumTime);
+				}
 				else
+				{
 					handleVSliceFocusCamera(ev.value1, true);
+					handleVSliceCustomEvent('FocusCamera', ev.value1, ev.strumTime);
+				}
 				eventNotes.splice(i, 1);
 				continue;
 			}
@@ -11322,10 +11882,7 @@ public var transitioning = false;
 				var bads:Int = ratingsData.length > 2 ? ratingsData[2].hits : 0;
 				var shits:Int = ratingsData.length > 3 ? ratingsData[3].hits : 0;
 				online.OnlineManager.sendPlayerEnded(songScore, songMisses, accPct, sicks, goods, bads, shits, onlineMaxCombo, ratingFC);
-				_onlineWaitMode = 2;
-				if (onlineWaitTxt != null)
-					onlineWaitTxt.text = 'SONG FINISHED!\nWAITING FOR PLAYERS... (30s)';
-				setOnlineWaitBannerVisible(true, false);
+				setOnlineWaitFinished(30);
 			}
 			return true;
 		}
@@ -13144,6 +13701,7 @@ public var transitioning = false;
 					if(char.getAnimationName() == holdAnim || char.getAnimationName() == holdAnim + '-loop') canPlay = false;
 				}
 
+				if(char.vsliceNoAutoDance && char.specialAnim && !char.isAnimationFinished()) canPlay = false;
 				if(canPlay) char.playAnim(animToPlay, true);
 				char.holdTimer = 0;
 			}
@@ -13257,6 +13815,7 @@ public var transitioning = false;
 						if(char.getAnimationName() == holdAnim || char.getAnimationName() == holdAnim + '-loop') canPlay = false;
 					}
 	
+					if(char.vsliceNoAutoDance && char.specialAnim && !char.isAnimationFinished()) canPlay = false;
 					if(canPlay)
 					{
 						char.playAnim(animToPlay, true);
@@ -13445,6 +14004,10 @@ public var transitioning = false;
 	}
 
 	override function destroy() {
+		clearOnlineFairPlayToast();
+		if (_onlineWaitArcBmp != null) { try { _onlineWaitArcBmp.dispose(); } catch (_:Dynamic) {} _onlineWaitArcBmp = null; }
+		if (!options.OptionsState.onPlayState)
+			restoreClientPrefsSnapshot();
 		backend.KeepPitchUtil.clear();
 		mobile.TouchHitbox.forceHitboxForSong = false;
 		FlxTimer.globalManager.clear();
@@ -13524,7 +14087,8 @@ public var transitioning = false;
 		psychlua.HScript.CustomInterp.characterVarsMap.clear();
 		psychlua.HScript.CustomInterp.destroyedBasicsMap.clear();
 		backend.VSliceModCompat.clearRuntimeHandlers();
-		if (instance == this && !options.OptionsState.onPlayState) backend.VSliceModCompat.clearActiveSongContext();
+		if (instance == this && !options.OptionsState.onPlayState && !backend.MusicBeatState.isResettingState) backend.VSliceModCompat.clearActiveSongContext();
+		backend.MusicBeatState.isResettingState = false;
 		if (vslicePlayerStrumScale != null) { try { FlxTween.cancelTweensOf(vslicePlayerStrumScale); vslicePlayerStrumScale.destroy(); } catch (_:Dynamic) {} vslicePlayerStrumScale = null; }
 		if (vsliceOppStrumScale != null) { try { FlxTween.cancelTweensOf(vsliceOppStrumScale); vsliceOppStrumScale.destroy(); } catch (_:Dynamic) {} vsliceOppStrumScale = null; }
 		#end
@@ -13803,7 +14367,7 @@ public var transitioning = false;
 			}
 			// return remote BF to idle when local player is dad
 			if (!onlinePlaysAsBF() && boyfriend != null && boyfriend.getAnimationName().startsWith('sing')
-				&& boyfriend.holdTimer >= Conductor.stepCrochet * (0.0011 #if FLX_PITCH / FlxG.sound.music.pitch #end) * boyfriend.singDuration)
+				&& boyfriend.holdTimer >= Conductor.stepCrochet * (0.0011 #if FLX_PITCH / (FlxG.sound.music != null ? FlxG.sound.music.pitch : 1.0) #end) * boyfriend.singDuration)
 			{
 				boyfriend.dance();
 				boyfriend.holdTimer = 0;
@@ -13816,7 +14380,7 @@ public var transitioning = false;
 		var char:Character = getLocalChar();
 		if (char == null) return;
 		var anim:String = char.getAnimationName();
-		if(char.holdTimer > Conductor.stepCrochet * (0.0011 #if FLX_PITCH / FlxG.sound.music.pitch #end) * char.singDuration && anim.startsWith('sing') && !anim.endsWith('miss'))
+		if(char.holdTimer > Conductor.stepCrochet * (0.0011 #if FLX_PITCH / (FlxG.sound.music != null ? FlxG.sound.music.pitch : 1.0) #end) * char.singDuration && anim.startsWith('sing') && !anim.endsWith('miss'))
 			char.dance();
 	}
 

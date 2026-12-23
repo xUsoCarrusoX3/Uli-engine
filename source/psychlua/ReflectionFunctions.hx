@@ -861,8 +861,11 @@ class ReflectionFunctions
 		return switch (variable)
 		{
 			case 'camHUD.angle' | 'camHUD.x' | 'camHUD.y' | 'camHUD.flipY' | 'camHUD.flipX'
+				| 'camHUD.alpha' | 'camHUD.visible' | 'camHUD.zoom'
 				| 'camNotes.angle' | 'camNotes.x' | 'camNotes.y' | 'camNotes.flipY' | 'camNotes.flipX'
-				| 'camNotes.zoom' | 'camNotes.alpha' | 'camNotes.visible': true;
+				| 'camNotes.zoom' | 'camNotes.alpha' | 'camNotes.visible'
+				| 'camGame.alpha' | 'camGame.visible'
+				| 'songSpeed' | 'downScroll' | 'middleScroll': true;
 			default: false;
 		}
 	}

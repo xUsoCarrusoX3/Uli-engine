@@ -62,6 +62,28 @@ class ShaderCompat
 			out = ~/\b1(?:\.0*)?[eE]-(?:10|9)\b/g.replace(out, '1.0e-4');
 		if (out.indexOf('mat4(0)') >= 0)
 			out = out.replace('mat4(0)', 'mat4(0.0)');
+		// Strict GLSL ES preprocessors can fail on compound !defined(GL_ES) && __VERSION__ >= 130
+		if (out.indexOf('!defined(GL_ES)') >= 0 && out.indexOf('__VERSION__') >= 0)
+			out = ~/#if\s+!defined\s*\(\s*GL_ES\s*\)\s*&&\s*__VERSION__\s*>=\s*130\b/g.replace(out, '#ifndef GL_ES\n#if __VERSION__ >= 130');
+		if (out.indexOf('#ifndef GL_ES\n#if __VERSION__ >= 130') >= 0)
+		{
+			// balance the extra nested #if with a second #endif right after the matching block when missing
+			var idxNest = out.indexOf('#ifndef GL_ES\n#if __VERSION__ >= 130');
+			var endIdx = out.indexOf('#endif', idxNest);
+			if (endIdx >= 0 && out.indexOf('#endif', endIdx + 6) < 0 || (endIdx >= 0 && out.indexOf('#endif', endIdx + 6) >= endIdx + 20))
+				out = out.substr(0, endIdx + 6) + '\n#endif' + out.substr(endIdx + 6);
+		}
+		if ((out.indexOf('fwidth(') >= 0 || out.indexOf('dFdx(') >= 0 || out.indexOf('dFdy(') >= 0)
+			&& out.indexOf('GL_OES_standard_derivatives') < 0
+			&& out.indexOf('HAS_DERIVATIVES') < 0)
+		{
+			var derivHdr = "#ifdef GL_ES\n#ifdef GL_OES_standard_derivatives\n#extension GL_OES_standard_derivatives : enable\n#else\n#define dFdx(v) ((v)*0.0)\n#define dFdy(v) ((v)*0.0)\n#define fwidth(v) ((v)*0.0)\n#endif\n#endif\n";
+			var hdrEndD:Int = out.indexOf('#endif\n\n');
+			if (hdrEndD >= 0 && hdrEndD < 240)
+				out = out.substr(0, hdrEndD + 8) + derivHdr + out.substr(hdrEndD + 8);
+			else
+				out = derivHdr + out;
+		}
 
 		// strict GLSL ES 1.00 forbids float / const int (e.g. sumcol.a / num_iter in BarrelBlurEffect)
 		if (out.indexOf('const int ') >= 0)

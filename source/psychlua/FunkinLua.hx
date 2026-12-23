@@ -217,7 +217,7 @@ class FunkinLua {
 		set('scrollSpeed', PlayState.SONG.speed);
 		set('crochet', Conductor.crochet);
 		set('stepCrochet', Conductor.stepCrochet);
-		set('songLength', FlxG.sound.music.length);
+		set('songLength', FlxG.sound.music != null ? FlxG.sound.music.length : 0);
 		set('songName', PlayState.SONG.song);
 		set('songPath', Paths.formatToSongPath(PlayState.SONG.song));
 		set('loadedSongName', Song.loadedSongName);
@@ -1572,6 +1572,49 @@ class FunkinLua {
 			}
 		});
 
+		Lua_helper.add_callback(lua, "unloadImage", function(image:String) {
+			return Paths.unloadImage(image);
+		});
+
+		Lua_helper.add_callback(lua, "flushMemory", function() {
+			Paths.clearUnusedMemory(true);
+		});
+
+		Lua_helper.add_callback(lua, "unloadCharacter", function(name:String, ?type:String = 'dad') {
+			if (PlayState.instance == null || name == null || name.length == 0) return false;
+			var ps = PlayState.instance;
+			var tLow = (type != null) ? type.toLowerCase().trim() : 'dad';
+			var map:Map<String, Character> = null;
+			var activeChar:Character = null;
+			if (tLow == 'bf' || tLow == 'boyfriend') { map = ps.boyfriendMap; activeChar = ps.boyfriend; }
+			else if (tLow == 'gf' || tLow == 'girlfriend') { map = ps.gfMap; activeChar = ps.gf; }
+			else { map = ps.dadMap; activeChar = ps.dad; }
+			if (map == null || !map.exists(name)) return false;
+			var target:Character = map.get(name);
+			if (target == null || target == activeChar) return false;
+			var imgKey:String = (target.graphic != null && target.graphic.key != null) ? target.graphic.key : null;
+			map.remove(name);
+			try { target.kill(); } catch (_:Dynamic) {}
+			if (ps.boyfriendGroup != null) ps.boyfriendGroup.remove(target, true);
+			if (ps.dadGroup != null) ps.dadGroup.remove(target, true);
+			if (ps.gfGroup != null) ps.gfGroup.remove(target, true);
+			try { target.destroy(); } catch (_:Dynamic) {}
+			if (imgKey != null)
+			{
+				var shared = false;
+				for (c in [ps.boyfriend, ps.dad, ps.gf])
+					if (c != null && c.graphic != null && c.graphic.key == imgKey) { shared = true; break; }
+				if (!shared && !Paths.dumpExclusions.contains(imgKey))
+				{
+					var g = Paths.currentTrackedAssets.get(imgKey);
+					Paths.currentTrackedAssets.remove(imgKey);
+					Paths.localTrackedAssets.remove(imgKey);
+					if (g != null) Paths.destroyGraphic(g);
+				}
+			}
+			return true;
+		});
+
 		Lua_helper.add_callback(lua, "luaSpriteExists", function(tag:String) {
 			var obj:FlxSprite = MusicBeatState.getVariables().get(tag);
 			return (obj != null && (Std.isOfType(obj, ModchartSprite) || Std.isOfType(obj, ModchartAnimateSprite)));
@@ -2429,7 +2472,7 @@ class FunkinLua {
 			return null;
 		if (ReflectionFunctions.isModchartLocked() && vars != null && (vars == 'camHUD' || vars == 'hud' || vars.startsWith('camHUD.') || vars == 'camNotes' || vars.startsWith('camNotes.')))
 		{
-			if (funcName == 'doTweenX' || funcName == 'doTweenY' || funcName == 'doTweenAngle')
+			if (funcName == 'doTweenX' || funcName == 'doTweenY' || funcName == 'doTweenAngle' || funcName == 'doTweenAlpha' || funcName == 'doTweenZoom')
 				return null;
 		}
 		var isScalePropTween:Bool = (vars != null && vars.endsWith('.scale') && (funcName == 'doTweenX' || funcName == 'doTweenY'));

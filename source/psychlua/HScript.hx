@@ -674,6 +674,8 @@ class HScript extends Iris
 				var ret:Dynamic = execute();
 				returnValue = ret;
 				initStageInstance();
+				if (this.isVSliceScript && Std.isOfType(resolvedParent, objects.Character) && this.exists('updateHitbox'))
+					(cast resolvedParent : objects.Character).syncVSliceCustomUpdateHitbox();
 			} catch(e:IrisError) {
 				returnValue = null;
 				this.destroy();
@@ -991,6 +993,7 @@ class HScript extends Iris
 			set('HScriptedClass', backend.VSliceModCompat.VSliceHScriptedClass);
 			set('DropShadowShader', backend.VSliceModCompat.VSliceDropShadowShader);
 			set('AdjustColorShader', backend.VSliceModCompat.VSliceAdjustColorShader);
+			set('OverlayBlend', backend.VSliceModCompat.VSliceOverlayBlend);
 			set('Assets', backend.VSliceModCompat.VSliceAssets);
 			set('Subtitles', backend.VSliceModCompat.VSliceSubtitles);
 			set('SubtitlesAlignment', { SUBTITLES_BOTTOM: 0, SUBTITLES_TOP: 1 });
@@ -1101,6 +1104,16 @@ class HScript extends Iris
 			set('SongEventRegistry', backend.VSliceModCompat.VSliceScriptRegistry);
 			set('ModuleHandler', backend.VSliceModCompat.VSliceScriptRegistry);
 			set('NoteKindManager', backend.VSliceModCompat.VSliceScriptRegistry);
+			set('PlayerSettings', backend.VSliceModCompat.VSlicePlayerSettings);
+			set('ScriptEventDispatcher', {
+				callEvent: function(target:Dynamic, ev:Dynamic):Dynamic return null
+			});
+			set('ScriptedMusicBeatState', {
+				init: Reflect.makeVarArgs(function(a:Array<Dynamic>):Dynamic return null)
+			});
+			set('ScriptedMusicBeatSubState', {
+				init: Reflect.makeVarArgs(function(a:Array<Dynamic>):Dynamic return null)
+			});
 			set('Highscore', backend.VSliceModCompat.VSliceHighscore);
 			set('VideoCutscene', backend.VSliceModCompat.VSliceVideoCutscene);
 			set('CutsceneType', { STARTING: 0, ENDING: 1, MIDSONG: 2 });
@@ -1126,8 +1139,11 @@ class HScript extends Iris
 				listEntryIds: function() return []
 			}});
 			set('StageRegistry', { instance: {
-				fetchEntry: function(?id:String, ?params:Dynamic) return null,
-				hasEntry: function(?id:String) return false,
+				fetchEntry: function(?id:String, ?params:Dynamic):Dynamic {
+					if (id == null || id.length == 0) return null;
+					return backend.VSliceModCompat.getStageProxy(id);
+				},
+				hasEntry: function(?id:String):Bool return id != null && id.length > 0,
 				listEntryIds: function() return []
 			}});
 			set('NoteSplash', objects.NoteSplash);
@@ -1666,6 +1682,8 @@ class HScript extends Iris
 			case 'RGBPalette': return shaders.RGBPalette;
 			case 'RGBShaderReference': return shaders.RGBPalette.RGBShaderReference;
 			case 'AdjustColorShader': return (pkg.startsWith('funkin.') || (isVSlice && backend.VSliceModCompat.isActive())) ? backend.VSliceModCompat.VSliceAdjustColorShader : shaders.AdjustColorShader;
+			case 'OverlayBlend': return backend.VSliceModCompat.VSliceOverlayBlend;
+			case 'PlayerSettings': if (pkg.startsWith('funkin.') || (isVSlice && backend.VSliceModCompat.isActive())) return backend.VSliceModCompat.VSlicePlayerSettings;
 			case 'Assets': if (pkg.startsWith('funkin.') || (isVSlice && backend.VSliceModCompat.isActive())) return backend.VSliceModCompat.VSliceAssets;
 			case 'Subtitles': if (pkg.startsWith('funkin.') || (isVSlice && backend.VSliceModCompat.isActive())) return backend.VSliceModCompat.VSliceSubtitles;
 			case 'SubtitlesAlignment': if (pkg.startsWith('funkin.') || (isVSlice && backend.VSliceModCompat.isActive())) return { SUBTITLES_BOTTOM: 0, SUBTITLES_TOP: 1 };
@@ -3097,6 +3115,50 @@ class CustomInterp extends crowplexus.hscript.Interp
 				if (f == 'game' || f == 'camGame') return states.PlayState.instance != null ? states.PlayState.instance.camGame : null;
 				if (f == 'healthBarBG') return (states.PlayState.instance != null && states.PlayState.instance.healthBar != null) ? states.PlayState.instance.healthBar.bg : null;
 				if (f == 'scoreText') return states.PlayState.instance != null ? states.PlayState.instance.scoreTxt : null;
+				if (f == 'remove') return function(obj:Dynamic, ?splice:Bool = false):Dynamic {
+					var ps = states.PlayState.instance;
+					if (ps == null || obj == null) return null;
+					var res:Dynamic = null;
+					try { res = ps.remove(cast obj, splice == true); } catch (_:Dynamic) {}
+					if (Std.isOfType(obj, flixel.FlxSprite))
+					{
+						var spr:flixel.FlxSprite = cast obj;
+						if (ps.uiGroup != null && ps.uiGroup.members != null && ps.uiGroup.members.contains(spr))
+							try { res = ps.uiGroup.remove(spr, splice == true); } catch (_:Dynamic) {}
+						if (ps.noteGroup != null && ps.noteGroup.members != null && ps.noteGroup.members.contains(spr))
+							try { res = ps.noteGroup.remove(spr, splice == true); } catch (_:Dynamic) {}
+						if (ps.comboGroup != null && ps.comboGroup.members != null && ps.comboGroup.members.contains(spr))
+							try { res = ps.comboGroup.remove(spr, splice == true); } catch (_:Dynamic) {}
+					}
+					return res;
+				};
+				if (f == 'resetCamera') return function(?resetZoom:Bool = true, ?cancelTweens:Bool = true, ?snap:Bool = true):Void {
+					var ps = states.PlayState.instance;
+					if (ps == null) return;
+					if (cancelTweens == true)
+					{
+						if (ps.vsliceCamFollowTween != null)
+						{
+							try { ps.vsliceCamFollowTween.cancel(); } catch (_:Dynamic) {}
+							ps.vsliceCamFollowTween = null;
+						}
+						if (ps.camFollow != null)
+							try { flixel.tweens.FlxTween.cancelTweensOf(ps.camFollow); } catch (_:Dynamic) {}
+					}
+					if (ps.camFollow != null && ps.camGame != null)
+					{
+						ps.camGame.follow(ps.camFollow, LOCKON, ps.cameraSpeed * 0.04);
+						if (ps.paused) ps.camGame.followLerp = 0;
+					}
+					if (resetZoom == true && ps.camGame != null)
+					{
+						ps.camGame.zoom = ps.defaultCamZoom;
+					}
+					if (snap == true && ps.camFollow != null && ps.camGame != null)
+					{
+						ps.camGame.snapToTarget();
+					}
+				};
 				if (f == 'songEvents') return (backend.VSliceModCompat.activeChartEvents != null) ? backend.VSliceModCompat.activeChartEvents : [];
 				if (f == 'hudCameraZoomIntensity') return states.PlayState.instance != null ? states.PlayState.instance.hudCameraZoomIntensity : 0.03;
 				if (f == 'defaultHUDCameraZoom') return states.PlayState.instance != null ? states.PlayState.instance.defaultHUDCameraZoom : 1.0;
@@ -3120,7 +3182,27 @@ class CustomInterp extends crowplexus.hscript.Interp
 					return states.PlayState.instance != null ? states.PlayState.instance.inCutscene : false;
 				if (f == 'currentChart')
 				{
+					var sName:String = (states.PlayState.SONG != null && states.PlayState.SONG.song != null)
+						? backend.VSliceModCompat.getActiveSongId(states.PlayState.SONG.song) : '';
+					var stName:String = (states.PlayState.SONG != null && states.PlayState.SONG.stage != null)
+						? states.PlayState.SONG.stage : '';
+					var nStyle:String = (backend.VSliceModCompat.activeNoteStyle != null && backend.VSliceModCompat.activeNoteStyle.length > 0)
+						? backend.VSliceModCompat.activeNoteStyle : 'funkin';
+					var rawMeta:Dynamic = backend.VSliceModCompat.activeSongMeta;
+					var sArtist:String = (rawMeta != null && Reflect.hasField(rawMeta, 'artist') && Reflect.field(rawMeta, 'artist') != null)
+						? Std.string(Reflect.field(rawMeta, 'artist')) : '';
+					var sCharter:String = (rawMeta != null && Reflect.hasField(rawMeta, 'charter') && Reflect.field(rawMeta, 'charter') != null)
+						? Std.string(Reflect.field(rawMeta, 'charter')) : '';
+					var sAlbum:String = (rawMeta != null && Reflect.hasField(rawMeta, 'playData') && Reflect.field(rawMeta, 'playData') != null
+						&& Reflect.hasField(Reflect.field(rawMeta, 'playData'), 'album') && Reflect.field(Reflect.field(rawMeta, 'playData'), 'album') != null)
+						? Std.string(Reflect.field(Reflect.field(rawMeta, 'playData'), 'album')) : '';
 					return {
+						songName: sName,
+						songArtist: sArtist,
+						charter: sCharter,
+						album: sAlbum,
+						stage: stName,
+						noteStyle: nStyle,
 						notes: [],
 						events: (backend.VSliceModCompat.activeChartEvents != null) ? backend.VSliceModCompat.activeChartEvents : [],
 						scrollSpeed: states.PlayState.SONG != null ? states.PlayState.SONG.speed : 1.0
@@ -3821,7 +3903,7 @@ class CustomInterp extends crowplexus.hscript.Interp
 				};
 			}
 			if (o == substates.PauseSubState && f == 'musicSuffix')
-				return '';
+				return substates.PauseSubState.musicSuffix != null ? substates.PauseSubState.musicSuffix : '';
 
 			if (f == 'zIndex' && Std.isOfType(o, flixel.FlxBasic))
 				return backend.VSliceModCompat.getZIndex(cast o);
@@ -4316,6 +4398,12 @@ class CustomInterp extends crowplexus.hscript.Interp
 				}
 				if (f == 'blueballed') { HScript._vslice_gameOverBlueballed = (v == true); return v; }
 			}
+			if (o == substates.PauseSubState && f == 'musicSuffix')
+			{
+				var pSuf:String = (v != null) ? Std.string(v) : '';
+				substates.PauseSubState.musicSuffix = (pSuf.length > 0) ? pSuf : null;
+				return v;
+			}
 			// GameOverSubstate instance set proxy
 			if (Std.isOfType(o, substates.GameOverSubstate))
 			{
@@ -4674,11 +4762,28 @@ class CustomInterp extends crowplexus.hscript.Interp
 	}
 
 	override function fcall(o:Dynamic, funcToRun:String, args:Array<Dynamic>):Dynamic {
-		if (o == StringTools && funcToRun == 'contains')
+		if (o == StringTools)
 		{
-			if (args == null || args.length < 2 || args[0] == null || args[1] == null)
-				return false;
-			return Std.string(args[0]).indexOf(Std.string(args[1])) != -1;
+			if (funcToRun == 'contains')
+			{
+				if (args == null || args.length < 2 || args[0] == null || args[1] == null)
+					return false;
+				return Std.string(args[0]).indexOf(Std.string(args[1])) != -1;
+			}
+			if (funcToRun == 'stripSuffix')
+			{
+				if (args == null || args.length < 1 || args[0] == null) return '';
+				var s:String = Std.string(args[0]);
+				var suf:String = (args.length > 1 && args[1] != null) ? Std.string(args[1]) : '';
+				return (suf.length > 0 && StringTools.endsWith(s, suf)) ? s.substr(0, s.length - suf.length) : s;
+			}
+			if (funcToRun == 'stripPrefix')
+			{
+				if (args == null || args.length < 1 || args[0] == null) return '';
+				var s:String = Std.string(args[0]);
+				var pre:String = (args.length > 1 && args[1] != null) ? Std.string(args[1]) : '';
+				return (pre.length > 0 && StringTools.startsWith(s, pre)) ? s.substr(pre.length) : s;
+			}
 		}
 		if (funcToRun == 'playNoteSplash' && states.PlayState.instance != null
 			&& (o == states.PlayState.instance.opponentStrums || o == states.PlayState.instance.playerStrums))

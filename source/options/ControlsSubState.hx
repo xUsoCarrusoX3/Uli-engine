@@ -271,19 +271,25 @@ class ControlsSubState extends MusicBeatSubstate
 	{
 		var keys:Array<Null<FlxKey>> = ClientPrefs.keyBinds.get(option[2]);
 		if(keys == null && onKeyboardMode)
-			keys = ClientPrefs.defaultKeys.get(option[2]).copy();
+		{
+			var defKeys = ClientPrefs.defaultKeys.get(option[2]);
+			keys = (defKeys != null) ? defKeys.copy() : [NONE, NONE];
+		}
 
 		var gmpds:Array<Null<FlxGamepadInputID>> = ClientPrefs.gamepadBinds.get(option[2]);
 		if(gmpds == null && !onKeyboardMode)
-			gmpds = ClientPrefs.defaultButtons.get(option[2]).copy();
+		{
+			var defBtns = ClientPrefs.defaultButtons.get(option[2]);
+			gmpds = (defBtns != null) ? defBtns.copy() : [NONE, NONE];
+		}
 
 		for (n in 0...2)
 		{
 			var key:String = null;
 			if(onKeyboardMode)
-				key = InputFormatter.getKeyName((keys[n] != null) ? keys[n] : NONE);
+				key = InputFormatter.getKeyName((keys != null && n < keys.length && keys[n] != null) ? keys[n] : NONE);
 			else
-				key = InputFormatter.getGamepadName((gmpds[n] != null) ? gmpds[n] : NONE);
+				key = InputFormatter.getGamepadName((gmpds != null && n < gmpds.length && gmpds[n] != null) ? gmpds[n] : NONE);
 
 			var attach = new Alphabet(560 + n * 300, 248, key, false);
 			attach.isMenuItem = true;

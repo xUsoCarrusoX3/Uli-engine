@@ -176,8 +176,50 @@ class Character extends FlxSprite
 		return super.set_y(value);
 	}
 
+	private var _inVSliceUpdateHitbox:Bool = false;
+
+	public function __vsliceSuperUpdateHitbox()
+	{
+		var prev:Bool = _inVSliceUpdateHitbox;
+		_inVSliceUpdateHitbox = true;
+		updateHitbox();
+		_inVSliceUpdateHitbox = prev;
+	}
+
+	public function syncVSliceCustomUpdateHitbox()
+	{
+		if (!isVSliceChar || isAnimateAtlas || vsliceScript == null) return;
+		if (frameWidth > 0 && frameHeight > 0)
+		{
+			width = frameWidth;
+			height = frameHeight;
+			vsliceHitboxWidth = width;
+			vsliceHitboxHeight = height;
+			offset.set(0, 0);
+			centerOrigin();
+		}
+		updateHitbox();
+	}
+
 	override public function updateHitbox()
 	{
+		if (isVSliceChar && !_inVSliceUpdateHitbox && vsliceScript != null)
+		{
+			try
+			{
+				var hs:Dynamic = vsliceScript;
+				if (Reflect.hasField(hs, 'exists') && hs.exists('updateHitbox'))
+				{
+					_inVSliceUpdateHitbox = true;
+					hs.call('updateHitbox', []);
+					_inVSliceUpdateHitbox = false;
+					vsliceHitboxWidth = width;
+					vsliceHitboxHeight = height;
+					return;
+				}
+			}
+			catch (_:Dynamic) { _inVSliceUpdateHitbox = false; }
+		}
 		#if flxanimate
 		if (isVSliceChar && isAnimateAtlas)
 		{
@@ -744,7 +786,7 @@ class Character extends FlxSprite
 
 	public inline function isOnlineHorizontallyMirrored():Bool
 	{
-		return onlineMirrorOffsets && _mirrorBasisReady && !isVSliceChar && (flipX != _mirrorAuthoredFlipX) && _mirrorIdleFrameW > 1.0;
+		return onlineMirrorOffsets && _mirrorBasisReady && !(isVSliceChar && isAnimateAtlas) && (flipX != _mirrorAuthoredFlipX) && _mirrorIdleFrameW > 1.0;
 	}
 
 	public inline function getLiveMirrorFrameWidth():Float
@@ -1946,11 +1988,12 @@ class Character extends FlxSprite
 		{
 			var daOffset = animOffsets.get(AnimName);
 			var effOffX:Float = getEffectiveAnimOffsetX(AnimName);
+			var effOffY:Float = (daOffset != null && daOffset.length >= 2) ? daOffset[1] : 0.0;
 			if (isVSliceChar || useVSliceSparrowOffsetModel())
-				setVSliceOffset(effOffX, daOffset[1]);
+				setVSliceOffset(effOffX, effOffY);
 			else
 			{
-				offset.set(effOffX * onlineScaleRatio, daOffset[1] * onlineScaleRatio);
+				offset.set(effOffX * onlineScaleRatio, effOffY * onlineScaleRatio);
 				if (onlineMirrorOffsets && !isAnimateAtlas && isEmoteAnimName(AnimName))
 				{
 					var refOx:Float = onlineEmoteHasCustomIdleOff ? onlineEmoteIdleOffX : (_mirrorIdleOffX * onlineScaleRatio);

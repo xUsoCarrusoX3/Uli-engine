@@ -26,6 +26,20 @@ class HealthIcon extends FlxSprite
 	{
 		super.update(elapsed);
 
+		if (animation != null && animation.exists('idle'))
+		{
+			var wantAnim:String = 'idle';
+			if (animation.exists('losing') && states.PlayState.instance != null && states.PlayState.instance.healthBar != null)
+			{
+				var pct:Float = states.PlayState.instance.healthBar.percent;
+				if (isPlayer ? (pct < 20) : (pct > 80))
+					wantAnim = 'losing';
+			}
+			var curName:String = (animation.curAnim != null) ? animation.curAnim.name : null;
+			if (curName == null || (curName != wantAnim && (curName == 'idle' || curName == 'losing')))
+				animation.play(wantAnim, true);
+		}
+
 		if (sprTracker != null)
 			setPosition(sprTracker.x + sprTracker.width + 12, sprTracker.y - 30);
 	}
@@ -140,17 +154,106 @@ class HealthIcon extends FlxSprite
 		return backend.CNECompact.CnePaths.getGraphic(cneKey);
 	}
 
+	static function resolveVSliceAtlasIconGraphic(spec:String):FlxGraphic
+	{
+		#if sys
+		if (spec == null || spec.length == 0) return null;
+		var sepIdx:Int = spec.lastIndexOf('::');
+		if (sepIdx <= 0) return null;
+		var atlasNoExt:String = spec.substr(0, sepIdx);
+		var prefix:String = spec.substr(sepIdx + 2);
+		if (atlasNoExt.length == 0 || prefix.length == 0) return null;
+
+		var cacheKey:String = '__diskicon::vslice_atlas::' + spec;
+		var cached:FlxGraphic = Paths.currentTrackedAssets.get(cacheKey);
+		if (Paths.isGraphicValid(cached))
+		{
+			if (!Paths.localTrackedAssets.contains(cacheKey))
+				Paths.localTrackedAssets.push(cacheKey);
+			return cached;
+		}
+		var pngPath:String = atlasNoExt + '.png';
+		var xmlPath:String = atlasNoExt + '.xml';
+		if (!sys.FileSystem.exists(pngPath) || !sys.FileSystem.exists(xmlPath))
+			return null;
+		try
+		{
+			var bmp:BitmapData = BitmapData.fromFile(pngPath);
+			if (bmp == null) return null;
+			var srcGfx:FlxGraphic = FlxGraphic.fromBitmapData(bmp, false, '__vs_icon_src::' + pngPath, false);
+			var xmlTxt:String = sys.io.File.getContent(xmlPath);
+			if (srcGfx == null || xmlTxt == null) return null;
+			var framesCol:flixel.graphics.frames.FlxAtlasFrames = flixel.graphics.frames.FlxAtlasFrames.fromSparrow(srcGfx, xmlTxt);
+			if (framesCol != null && framesCol.frames != null && framesCol.frames.length > 0)
+			{
+				var chosen:flixel.graphics.frames.FlxFrame = null;
+				for (fr in framesCol.frames)
+				{
+					if (fr != null && fr.name != null && StringTools.startsWith(fr.name, prefix))
+					{
+						chosen = fr;
+						break;
+					}
+				}
+				if (chosen == null) chosen = framesCol.frames[0];
+				if (chosen != null)
+				{
+					var painted:BitmapData = chosen.paint();
+					try { srcGfx.destroy(); } catch (_:Dynamic) {}
+					if (painted != null)
+					{
+						var bakedGfx:FlxGraphic = Paths.cacheBitmap(cacheKey, null, painted, false, cacheKey);
+						if (Paths.isGraphicValid(bakedGfx))
+						{
+							if (!Paths.localTrackedAssets.contains(cacheKey))
+								Paths.localTrackedAssets.push(cacheKey);
+							return bakedGfx;
+						}
+					}
+				}
+			}
+		}
+		catch (_:Dynamic) {}
+		#end
+		return null;
+	}
+
 	private var iconOffsets:Array<Float> = [0, 0];
+	private var _inChangeIcon:Bool = false;
+
+	override function set_frames(Frames:flixel.graphics.frames.FlxFramesCollection):flixel.graphics.frames.FlxFramesCollection
+	{
+		var res = super.set_frames(Frames);
+		if (!_inChangeIcon && Frames != null)
+		{
+			// V-Slice character scripts replace frames directly (e.g. Sparrow atlas) — clear stale Psych iconOffsets
+			iconOffsets[0] = 0;
+			iconOffsets[1] = 0;
+			if (offset != null) offset.set(0, 0);
+		}
+		return res;
+	}
+
+	public function getCurrentAnimation():String
+	{
+		return (animation != null && animation.curAnim != null) ? animation.curAnim.name : null;
+	}
+
 	public function changeIcon(char:String, ?allowGPU:Bool = true, ?preResolvedName:String = null) {
 		if (onlineIconLocked) return;
 		var curMod:String = (Mods.currentModDirectory != null) ? Mods.currentModDirectory : '';
 		var needsGraphicReload:Bool = (this.graphic == null || this.graphic.isDestroyed || !Paths.isGraphicValid(this.graphic)
 			|| (this.graphic.key != null && this.graphic.key.indexOf('flixel/images/logo/default') >= 0));
 		if(needsGraphicReload || this.char != char || this.modDir != curMod || (preResolvedName != null && this.resolvedOverride != preResolvedName)) {
+			_inChangeIcon = true;
 			var name:String = preResolvedName;
 			var graphic:FlxGraphic = null;
 			var foundDiskPath:String = null;
-			if (name != null && StringTools.startsWith(name, 'cne::'))
+			if (name != null && StringTools.startsWith(name, 'vslice_atlas::'))
+			{
+				graphic = resolveVSliceAtlasIconGraphic(name.substr(14));
+			}
+			else if (name != null && StringTools.startsWith(name, 'cne::'))
 			{
 				var cneKey = name.substr(5);
 				graphic = resolveCodenameIconGraphic(cneKey);
@@ -209,6 +312,12 @@ class HealthIcon extends FlxSprite
 					#end
 				}
 
+				if (!Paths.isGraphicValid(graphic) && curMod != null && curMod.length > 0)
+				{
+					var vsSpec:String = backend.VSliceModCompat.resolveVSliceScriptIconSpec(Paths.mods(curMod + '/'), char);
+					if (vsSpec != null && StringTools.startsWith(vsSpec, 'vslice_atlas::'))
+						graphic = resolveVSliceAtlasIconGraphic(vsSpec.substr(14));
+				}
 				if (!Paths.isGraphicValid(graphic) && backend.CNECompact.isActive() && backend.CNECompact.isCodenameModFolder(curMod))
 				{
 					var cneIconPath:String = backend.CNECompact.resolveIconDiskPath(curMod, char);
@@ -250,6 +359,7 @@ class HealthIcon extends FlxSprite
 				this.resolvedOverride = preResolvedName;
 				this.resolvedDiskPath = null;
 				antialiasing = false;
+				_inChangeIcon = false;
 				return;
 			}
 
@@ -330,6 +440,7 @@ class HealthIcon extends FlxSprite
 				antialiasing = false;
 			else
 				antialiasing = ClientPrefs.data.antialiasing;
+			_inChangeIcon = false;
 		}
 	}
 
@@ -346,6 +457,14 @@ class HealthIcon extends FlxSprite
 
 	override function updateHitbox()
 	{
+		if (animation != null && animation.exists('idle'))
+		{
+			var savedOx:Float = (offset != null) ? offset.x : 0.0;
+			var savedOy:Float = (offset != null) ? offset.y : 0.0;
+			super.updateHitbox();
+			if (offset != null) offset.set(savedOx, savedOy);
+			return;
+		}
 		super.updateHitbox();
 		if(autoAdjustOffset)
 		{
