@@ -1315,6 +1315,16 @@ class FreeplayState extends MusicBeatState
 		var selectedSong:SongMetadata = syncSelectedSongContext();
 		if (selectedSong == null) return;
 
+		if (selectedSong.folder != null && selectedSong.folder.length > 0 && backend.CNECompact.isActive() && backend.CNECompact.isCodenameSong(selectedSong.folder, selectedSong.songName))
+		{
+			FlxG.sound.play(Paths.sound('cancelMenu'));
+			missingText.text = 'CODENAME ENGINE SONGS ARE NOT SUPPORTED IN CHART EDITOR YET';
+			missingText.screenCenter(Y);
+			missingText.visible = true;
+			missingTextBG.visible = true;
+			return;
+		}
+
 		var songLowercase = Paths.formatToSongPath(selectedSong.songName);
 		var poop:String = Highscore.formatSong(songLowercase, curDifficulty);
 
@@ -4086,10 +4096,18 @@ updateTexts(elapsed);
 			name = 'icons/icon-' + iconChar;
 		if (!Paths.fileExists('images/' + name + '.png', IMAGE))
 		{
-			if (backend.CNECompact.isActive() && backend.CNECompact.isCodenameModFolder(fKey))
+			if (fKey.length > 0)
 			{
-				var cneIconPath:String = backend.CNECompact.resolveIconDiskPath(fKey, iconChar);
-				name = (cneIconPath != null) ? ('cne::' + cneIconPath) : 'icons/icon-face';
+				var vsSpec:String = backend.VSliceModCompat.resolveVSliceScriptIconSpec(Paths.mods(fKey + '/'), iconChar);
+				if (vsSpec != null)
+					name = vsSpec;
+				else if (backend.CNECompact.isActive() && backend.CNECompact.isCodenameModFolder(fKey))
+				{
+					var cneIconPath:String = backend.CNECompact.resolveIconDiskPath(fKey, iconChar);
+					name = (cneIconPath != null) ? ('cne::' + cneIconPath) : 'icons/icon-face';
+				}
+				else
+					name = 'icons/icon-face';
 			}
 			else
 				name = 'icons/icon-face';
@@ -4113,6 +4131,13 @@ updateTexts(elapsed);
 		if (cachedName == 'icons/icon-face')
 			return cachedName;
 
+		if (StringTools.startsWith(cachedName, 'vslice_atlas::'))
+		{
+			var vKey = '__diskicon::vslice_atlas::' + cachedName.substr(14);
+			if (Paths.isGraphicValid(Paths.currentTrackedAssets.get(vKey)))
+				return cachedName;
+			return null;
+		}
 		if (StringTools.startsWith(cachedName, 'cne::'))
 		{
 			var cnePath = cachedName.substr(5);
@@ -4329,6 +4354,12 @@ updateTexts(elapsed);
 							break;
 						}
 					}
+				}
+				if (finalName == null && item.folder.length > 0)
+				{
+					var vsSpec:String = backend.VSliceModCompat.resolveVSliceScriptIconSpec(Paths.mods(item.folder + '/'), item.iconChar);
+					if (vsSpec != null)
+						finalName = vsSpec;
 				}
 				if (finalName == null && item.folder.length > 0 && backend.CNECompact.isActive() && backend.CNECompact.isCodenameModFolder(item.folder))
 				{

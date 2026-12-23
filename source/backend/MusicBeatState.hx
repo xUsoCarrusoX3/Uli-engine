@@ -229,7 +229,6 @@ class MusicBeatState extends FlxState
 	}
 
 	override function create() {
-		backend.ui.SystemTheme.sync();
 		var skip = FlxTransitionableState.skipNextTransOut || ClientPrefs.data.reduceMotion;
 		#if MODS_ALLOWED Mods.updatedOnState = false; #end
 
@@ -440,8 +439,14 @@ class MusicBeatState extends FlxState
 		FlxTransitionableState.skipNextTransIn = false;
 	}
 
+	public static var isResettingState:Bool = false;
+
 	public static function resetState() {
-		if(FlxTransitionableState.skipNextTransIn || ClientPrefs.data.reduceMotion) FlxG.resetState();
+		if(FlxTransitionableState.skipNextTransIn || ClientPrefs.data.reduceMotion)
+		{
+			isResettingState = true;
+			FlxG.resetState();
+		}
 		else startTransition();
 		FlxTransitionableState.skipNextTransIn = false;
 	}
@@ -454,9 +459,15 @@ class MusicBeatState extends FlxState
 
 		FlxG.state.openSubState(new CustomFadeTransition(0.5, false));
 		if(nextState == FlxG.state)
-			CustomFadeTransition.finishCallback = function() FlxG.resetState();
+			CustomFadeTransition.finishCallback = function() {
+				isResettingState = true;
+				FlxG.resetState();
+			};
 		else
-			CustomFadeTransition.finishCallback = function() FlxG.switchState(nextState);
+			CustomFadeTransition.finishCallback = function() {
+				isResettingState = false;
+				FlxG.switchState(nextState);
+			};
 	}
 
 	public static function getState():MusicBeatState {

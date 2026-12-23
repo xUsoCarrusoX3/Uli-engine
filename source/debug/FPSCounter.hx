@@ -76,15 +76,32 @@ class FPSCounter extends TextField
 
 	public var memoryPeak(default, null):Float = 0.0;
 
+	public static final BUILD_GIT_HASH:String = backend.BuildInfoMacro.getBuildGitHash();
+	public static final BUILD_GIT_COMMIT_COUNT:Int = backend.BuildInfoMacro.getBuildGitCommitCount();
+
+	@:noCompletion private static inline var FRAME_RING_SIZE:Int = 240;
+
 	@:noCompletion private var times:Array<Float>;
+	@:noCompletion private var _frameDeltasMs:haxe.ds.Vector<Float>;
+	@:noCompletion private var _frameRingIdx:Int = 0;
+	@:noCompletion private var _frameRingCount:Int = 0;
+	@:noCompletion private var _lastFrameStampMs:Float = -1.0;
+	@:noCompletion private var _onePercentLowFPS:Int = 0;
+	@:noCompletion private var _lastDetailedRefreshMs:Float = -1000.0;
+	@:noCompletion private var _lastDetailedMode:Bool = false;
 	@:noCompletion private var _rawMemBytes:Float = 0.0;
 	@:noCompletion private var _displayMemBytes:Float = 0.0;
 	@:noCompletion private var _lastMemPollMs:Float = -1000.0;
 	@:noCompletion private var _lastRenderedText:String = '';
 	@:noCompletion private var _lastRenderedColor:Int = -1;
+	@:noCompletion private var _baseColor:Int = 0xFFFFFF;
+	@:noCompletion private var _detailedBg:openfl.display.Shape = null;
+	@:noCompletion private var _bgLastW:Float = -1.0;
+	@:noCompletion private var _bgLastH:Float = -1.0;
+	@:noCompletion private var _bgLastX:Float = -9999.0;
+	@:noCompletion private var _bgLastY:Float = -9999.0;
 	#if mobile
 	@:noCompletion private var _lastMobileFontSize:Int = -1;
-	@:noCompletion private var _baseColor:Int = 0xFFFFFF;
 	#end
 
 	public function new(x:Float = 10, y:Float = 10, color:Int = 0x000000)
@@ -97,8 +114,8 @@ class FPSCounter extends TextField
 		currentFPS = 0;
 		selectable = false;
 		mouseEnabled = false;
-		#if mobile
 		_baseColor = color;
+		#if mobile
 		applyMobileLayout();
 		var initSz:Int = computeMobileFontSize();
 		_lastMobileFontSize = initSz;
@@ -111,6 +128,139 @@ class FPSCounter extends TextField
 		text = "FPS: ";
 
 		times = [];
+		_frameDeltasMs = new haxe.ds.Vector<Float>(FRAME_RING_SIZE);
+		_lastDetailedMode = isDetailedEnabled();
+	}
+
+	inline function isDetailedEnabled():Bool
+	{
+		return backend.ClientPrefs.data != null && backend.ClientPrefs.data.detailedFPS;
+	}
+
+	public function refreshMode():Void
+	{
+		var wantDetailed:Bool = isDetailedEnabled();
+		_lastDetailedMode = wantDetailed;
+		_lastRenderedText = '';
+		_lastRenderedColor = -1;
+		_lastDetailedRefreshMs = -1000.0;
+		filters = null;
+		#if mobile
+		var sz:Int = computeMobileFontSize();
+		_lastMobileFontSize = sz;
+		var fmt = new TextFormat("_sans", sz, _baseColor, true);
+		#else
+		var fmt = new TextFormat("_sans", 14, _baseColor);
+		#end
+		defaultTextFormat = fmt;
+		setTextFormat(fmt);
+		if (!wantDetailed && _detailedBg != null)
+			_detailedBg.visible = false;
+		if (visible)
+			updateText();
+		else if (_detailedBg != null)
+			_detailedBg.visible = false;
+	}
+
+	@:noCompletion
+	function syncDetailedBackdrop(show:Bool):Void
+	{
+		if (!show || !visible || parent == null)
+		{
+			if (_detailedBg != null) _detailedBg.visible = false;
+			return;
+		}
+		if (_detailedBg == null)
+		{
+			_detailedBg = new openfl.display.Shape();
+		}
+		if (_detailedBg.parent != parent)
+		{
+			var idx:Int = parent.getChildIndex(this);
+			parent.addChildAt(_detailedBg, idx);
+		}
+		else
+		{
+			var myIdx:Int = parent.getChildIndex(this);
+			var bgIdx:Int = parent.getChildIndex(_detailedBg);
+			if (bgIdx != myIdx - 1)
+				parent.setChildIndex(_detailedBg, myIdx > 0 ? myIdx - 1 : 0);
+		}
+
+		var padX:Float = 6.0;
+		var padY:Float = 3.0;
+		var tw:Float = (textWidth > 0) ? textWidth : width;
+		var th:Float = (textHeight > 0) ? textHeight : height;
+		var bw:Float = Math.ceil(tw + padX * 2.0 + 4.0);
+		var bh:Float = Math.ceil(th + padY * 2.0 + 2.0);
+		var bx:Float = Math.max(0.0, Math.round(x - padX));
+		var by:Float = Math.max(0.0, Math.round(y - padY));
+
+		if (Math.abs(bw - _bgLastW) > 1.0 || Math.abs(bh - _bgLastH) > 1.0)
+		{
+			_bgLastW = bw;
+			_bgLastH = bh;
+			var g = _detailedBg.graphics;
+			g.clear();
+			g.beginFill(0x000000, 0.56);
+			g.lineStyle(1.0, 0xFFFFFF, 0.14);
+			g.drawRoundRect(0, 0, bw, bh, 10, 10);
+			g.endFill();
+		}
+		if (bx != _bgLastX || by != _bgLastY)
+		{
+			_bgLastX = bx;
+			_bgLastY = by;
+			_detailedBg.x = bx;
+			_detailedBg.y = by;
+		}
+		_detailedBg.visible = true;
+	}
+
+	@:noCompletion
+	function computeOnePercentLow():Int
+	{
+		var count:Int = _frameRingCount;
+		if (count <= 0)
+			return currentFPS;
+
+		// Average of the slowest 1% of frames (top 1..3 largest deltas for <=240 frames), zero allocations
+		var worstCount:Int = Math.ceil(count * 0.01);
+		if (worstCount < 1) worstCount = 1;
+		if (worstCount > 3) worstCount = 3;
+
+		var w0:Float = 0.0;
+		var w1:Float = 0.0;
+		var w2:Float = 0.0;
+		var deltas = _frameDeltasMs;
+		for (i in 0...count)
+		{
+			var d:Float = deltas[i];
+			if (d >= w0)
+			{
+				w2 = w1;
+				w1 = w0;
+				w0 = d;
+			}
+			else if (d >= w1)
+			{
+				w2 = w1;
+				w1 = d;
+			}
+			else if (d >= w2)
+			{
+				w2 = d;
+			}
+		}
+
+		var avgWorstMs:Float = (worstCount == 1) ? w0 : (worstCount == 2 ? (w0 + w1) * 0.5 : (w0 + w1 + w2) / 3.0);
+		if (avgWorstMs <= 0.01)
+			return currentFPS;
+
+		var low:Int = Math.round(1000.0 / avgWorstMs);
+		if (low < 0) low = 0;
+		if (low > currentFPS && currentFPS > 0) low = currentFPS;
+		return low;
 	}
 
 	#if mobile
@@ -175,7 +325,34 @@ class FPSCounter extends TextField
 		var unlockedFps:Bool = (backend.ClientPrefs.data != null && backend.ClientPrefs.data.unlockFramerate);
 		currentFPS = (unlockedFps || times.length < FlxG.updateFramerate) ? times.length : FlxG.updateFramerate;
 
-		if (!visible) return;
+		if (_lastFrameStampMs > 0.0)
+		{
+			var frameDtMs:Float = now - _lastFrameStampMs;
+			if (frameDtMs > 2000.0)
+			{
+				// Reset ring after long pause/backgrounding so 1% low doesn't stay stuck
+				_frameRingIdx = 0;
+				_frameRingCount = 0;
+			}
+			else if (frameDtMs > 0.05)
+			{
+				_frameDeltasMs[_frameRingIdx] = frameDtMs;
+				_frameRingIdx = (_frameRingIdx + 1) % FRAME_RING_SIZE;
+				if (_frameRingCount < FRAME_RING_SIZE)
+					_frameRingCount++;
+			}
+		}
+		_lastFrameStampMs = now;
+
+		if (!visible)
+		{
+			if (_detailedBg != null) _detailedBg.visible = false;
+			return;
+		}
+
+		var wantDetailed:Bool = isDetailedEnabled();
+		if (wantDetailed != _lastDetailedMode)
+			refreshMode();
 
 		#if mobile
 		applyMobileLayout();
@@ -185,7 +362,10 @@ class FPSCounter extends TextField
 			_lastMobileFontSize = wantSz;
 			var fmt = new TextFormat("_sans", wantSz, _lastRenderedColor >= 0 ? _lastRenderedColor : _baseColor, true);
 			defaultTextFormat = fmt;
-			setTextFormat(fmt);
+			if (!wantDetailed)
+				setTextFormat(fmt);
+			_lastRenderedText = '';
+			_lastDetailedRefreshMs = -1000.0;
 		}
 		#end
 
@@ -214,11 +394,51 @@ class FPSCounter extends TextField
 				_displayMemBytes += diff * Math.min(1.0, dtSec * 22.0);
 		}
 
-		updateText();
+		if (wantDetailed)
+		{
+			if ((now - _lastDetailedRefreshMs) >= 100.0 || _lastRenderedText == '')
+			{
+				_onePercentLowFPS = computeOnePercentLow();
+				_lastDetailedRefreshMs = now;
+				updateText();
+			}
+		}
+		else
+		{
+			updateText();
+		}
 	}
 
 	public dynamic function updateText() { // so people can override it in hscript
 		var curBytes:Float = _displayMemBytes > 0 ? _displayMemBytes : memoryMegas;
+		var lowFpsThresh:Float = (backend.ClientPrefs.data != null && backend.ClientPrefs.data.unlockFramerate) ? 30.0 : (FlxG.drawFramerate * 0.5);
+		var isLowFps:Bool = (currentFPS < lowFpsThresh);
+
+		if (isDetailedEnabled())
+		{
+			var peakBytes:Float = (memoryPeak > curBytes) ? memoryPeak : curBytes;
+			var nextText:String = '${currentFPS} FPS  |  1% Low: ${_onePercentLowFPS}'
+				+ '\n${formatBytesLive(curBytes)}  |  Peak: ${formatBytesLive(peakBytes)}'
+				+ '\nUli Engine ' + states.MainMenuState.ulisegasVersion;
+
+			if (nextText != _lastRenderedText)
+			{
+				_lastRenderedText = nextText;
+				text = nextText;
+			}
+
+			var nextColor:Int = isLowFps ? 0xFFFF453A : 0xFFFFFFFF;
+			if (nextColor != _lastRenderedColor)
+			{
+				_lastRenderedColor = nextColor;
+				textColor = nextColor;
+			}
+			syncDetailedBackdrop(true);
+			return;
+		}
+
+		syncDetailedBackdrop(false);
+
 		var nextText = 'FPS: ${currentFPS}'
 			+ '\nMemory: ${formatBytesLive(curBytes)}';
 
@@ -228,8 +448,7 @@ class FPSCounter extends TextField
 			text = nextText;
 		}
 
-		var lowFpsThresh:Float = (backend.ClientPrefs.data != null && backend.ClientPrefs.data.unlockFramerate) ? 30.0 : (FlxG.drawFramerate * 0.5);
-		var nextColor:Int = (currentFPS < lowFpsThresh) ? 0xFFFF0000 : 0xFFFFFFFF;
+		var nextColor:Int = isLowFps ? 0xFFFF0000 : 0xFFFFFFFF;
 		if (nextColor != _lastRenderedColor)
 		{
 			_lastRenderedColor = nextColor;

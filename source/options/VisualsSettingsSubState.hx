@@ -8,6 +8,7 @@ import objects.Alphabet;
 class VisualsSettingsSubState extends BaseOptionsMenu
 {
 	var noteOptionID:Int = -1;
+	var detailedFPSOption:Option = null;
 	var notes:FlxTypedGroup<StrumNote>;
 	var splashes:FlxTypedGroup<NoteSplash>;
 	var noteY:Float = 90;
@@ -80,16 +81,6 @@ class VisualsSettingsSubState extends BaseOptionsMenu
 		addOption(option);
 		option.onChange = playNoteSplashes;
 
-		var option = new Option('UI Theme:',
-			'Match your device Light/Dark theme automatically, or force Dark / Light mode for Miuix & Online menus.',
-			'uiTheme',
-			STRING,
-			['System', 'Dark', 'Light']);
-		option.onChange = function() {
-			backend.ui.SystemTheme.sync(true);
-		};
-		addOption(option);
-
 		var option = new Option('Hide HUD',
 			'If checked, hides most HUD elements.',
 			'hideHud',
@@ -156,6 +147,15 @@ class VisualsSettingsSubState extends BaseOptionsMenu
 			BOOL);
 		addOption(option);
 		option.onChange = onChangeFPSCounter;
+
+		var option = new Option('Detailed FPS Counter',
+			'Shows 1% low FPS, peak memory and engine version.\nRequires FPS Counter to be enabled.',
+			'detailedFPS',
+			BOOL);
+		option.disabled = !ClientPrefs.data.showFPS;
+		addOption(option);
+		option.onChange = onChangeDetailedFPS;
+		detailedFPSOption = option;
 		
 		var option = new Option('Pause Music:',
 			"What song do you prefer for the Pause Screen?",
@@ -345,6 +345,18 @@ class VisualsSettingsSubState extends BaseOptionsMenu
 	function onChangeFPSCounter()
 	{
 		if(Main.fpsVar != null)
+		{
 			Main.fpsVar.visible = ClientPrefs.data.showFPS;
+			Main.fpsVar.refreshMode();
+		}
+		if (detailedFPSOption != null)
+			detailedFPSOption.disabled = !ClientPrefs.data.showFPS;
+		refreshOptionStates();
+	}
+
+	function onChangeDetailedFPS()
+	{
+		if(Main.fpsVar != null)
+			Main.fpsVar.refreshMode();
 	}
 }

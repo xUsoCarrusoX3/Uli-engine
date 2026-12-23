@@ -635,8 +635,9 @@ class FreeplayCategoryState extends MusicBeatState
 
 	static function makeJumpToStartGraphic(w:Int, h:Int, mode:Int):FlxGraphic
 	{
-		// mode: 0 = idle slate+cyan cap, 1 = hover lifted slate+gold cap, 2 = pressed
-		var key = '__uli_cat_jump0_${w}x${h}_$mode';
+		// Concept C: Minimal flat MIUIX pill keeping the recognizable |<< icon (supports Dark & Light themes)
+		var isDark:Bool = backend.ui.MiuixUI.isDarkMode;
+		var key = '__uli_cat_jump0_miuix_${w}x${h}_${mode}_${isDark ? "D" : "L"}';
 		var cached = FlxG.bitmap.get(key);
 		if (Paths.isGraphicValid(cached))
 			return cached;
@@ -645,89 +646,45 @@ class FreeplayCategoryState extends MusicBeatState
 			try { Paths.destroyGraphic(cached); } catch (_:Dynamic) {}
 		}
 
-		var shOff:Int = (mode == 2) ? 2 : 5;
-		var press:Float = (mode == 2) ? 3.0 : 0.0;
-		var bmp = new BitmapData(w + 6, h + 6, true, 0x00000000);
+		var bmp = new BitmapData(w, h, true, 0x00000000);
 		var sh = new openfl.display.Shape();
 		var g = sh.graphics;
 
-		var sk = 10.0;
-		var capW = 46.0;
-		var bodyTop:Int = (mode == 1) ? 0x26345C : ((mode == 2) ? 0x161E36 : 0x1B2440);
-		var bodyBot:Int = (mode == 1) ? 0x1B2544 : ((mode == 2) ? 0x101628 : 0x12182C);
-		var capTop:Int = (mode == 1) ? 0xFFE055 : ((mode == 2) ? 0xD9A31E : 0x45CCFF);
-		var capBot:Int = (mode == 1) ? 0xF0A918 : ((mode == 2) ? 0xA8760E : 0x1D98D6);
+		var r:Float = h;
+		var bgCol:Int = isDark
+			? ((mode == 1) ? 0x2B3B54 : ((mode == 2) ? 0x277AF7 : 0x16181C))
+			: ((mode == 1) ? 0xEAF2FF : ((mode == 2) ? 0x3482FF : 0xFFFFFF));
+		var bgAlpha:Float = isDark ? ((mode == 0) ? 0.90 : 0.98) : 0.96;
+		var borderCol:Int = isDark
+			? ((mode == 1) ? 0x277AF7 : ((mode == 2) ? 0x3E8BFF : 0x444852))
+			: ((mode == 1) ? 0x3482FF : ((mode == 2) ? 0x3482FF : 0xD2D6DE));
+		var iconCol:Int = (mode == 2) ? 0xFFFFFF : (isDark ? 0x38B0FF : 0x3482FF);
 
-		inline function drawSlant(ox:Float, oy:Float, rw:Float, rh:Float)
-		{
-			g.moveTo(ox + sk, oy);
-			g.lineTo(ox + rw, oy);
-			g.lineTo(ox + rw - sk, oy + rh);
-			g.lineTo(ox, oy + rh);
-			g.lineTo(ox + sk, oy);
-		}
-
-		// hard offset arcade black shadow (zero blur)
-		g.beginFill(0x000000, 0.92);
-		drawSlant(press + shOff, press + shOff, w, h);
+		g.beginFill(bgCol, bgAlpha);
+		g.lineStyle(mode == 1 ? 1.5 : 1.0, borderCol, 1.0);
+		g.drawRoundRect(1, 1, w - 2, h - 2, r, r);
 		g.endFill();
 
-		g.beginFill(0x070910, 1.0);
-		drawSlant(press, press, w, h);
-		g.endFill();
-
-		var b = 3.0;
-		var iw = w - b * 2.0;
-		var ih = h - b * 2.0;
-		var mat = new openfl.geom.Matrix();
-		mat.createGradientBox(iw, ih, Math.PI * 0.5, press + b, press + b);
-		g.beginGradientFill(openfl.display.GradientType.LINEAR, [bodyTop, bodyBot], [1.0, 1.0], [0, 255], mat);
-		g.moveTo(press + b + sk - 1.0, press + b);
-		g.lineTo(press + b + iw, press + b);
-		g.lineTo(press + b + iw - sk + 1.0, press + b + ih);
-		g.lineTo(press + b, press + b + ih);
-		g.lineTo(press + b + sk - 1.0, press + b);
-		g.endFill();
-
-		// slanted accent left cap holding the skip-to-start |<< glyph
-		g.beginGradientFill(openfl.display.GradientType.LINEAR, [capTop, capBot], [1.0, 1.0], [0, 255], mat);
-		g.moveTo(press + b + sk - 1.0, press + b);
-		g.lineTo(press + b + capW, press + b);
-		g.lineTo(press + b + capW - sk + 1.0, press + b + ih);
-		g.lineTo(press + b, press + b + ih);
-		g.lineTo(press + b + sk - 1.0, press + b);
-		g.endFill();
-
-		g.lineStyle(2.6, 0x070910, 1.0);
-		g.moveTo(press + b + capW, press + b);
-		g.lineTo(press + b + capW - sk + 1.0, press + b + ih);
-
-		g.lineStyle(1.4, 0xFFFFFF, (mode == 1) ? 0.55 : 0.28);
-		g.moveTo(press + b + sk + 2.0, press + b + 1.6);
-		g.lineTo(press + b + iw - 4.0, press + b + 1.6);
-
-		// unmistakable skip-to-first icon (|<<: stop bar + double left chevron) in bold ink
-		var cy = press + h * 0.5;
-		var gx = press + b + 11.5;
+		// Minimal |<< glyph (stop bar + double left chevron)
+		var cy:Float = h * 0.5;
+		var gx:Float = 15.0;
 		g.lineStyle();
-		g.beginFill(0x0B0F1A, 1.0);
-		g.drawRect(gx, cy - 8.5, 3.6, 17.0);
+		g.beginFill(iconCol, 1.0);
+		g.drawRect(gx, cy - 6.0, 2.2, 12.0);
 		g.endFill();
 
-		// left triangle
-		g.beginFill(0x0B0F1A, 1.0);
-		g.moveTo(gx + 5.0, cy);
-		g.lineTo(gx + 14.5, cy - 8.5);
-		g.lineTo(gx + 14.5, cy + 8.5);
-		g.lineTo(gx + 5.0, cy);
+		g.beginFill(iconCol, 1.0);
+		g.moveTo(gx + 3.8, cy);
+		g.lineTo(gx + 10.2, cy - 6.0);
+		g.lineTo(gx + 10.2, cy + 6.0);
+		g.lineTo(gx + 3.8, cy);
 		g.endFill();
 
-		// right trailing triangle
-		g.beginFill(0x0B0F1A, 1.0);
-		g.moveTo(gx + 13.8, cy);
-		g.lineTo(gx + 23.2, cy - 8.5);
-		g.lineTo(gx + 23.2, cy + 8.5);
-		g.lineTo(gx + 13.8, cy);
+		g.beginFill(iconCol, 1.0);
+		g.moveTo(gx + 9.4, cy);
+		g.lineTo(gx + 15.8, cy - 6.0);
+		g.lineTo(gx + 15.8, cy + 6.0);
+		g.lineTo(gx + 9.4, cy);
 		g.endFill();
 
 		bmp.draw(sh, null, null, null, null, true);
@@ -758,14 +715,14 @@ class FreeplayCategoryState extends MusicBeatState
 			: Language.getPhrase('freeplay_all_songs', 'ALL SONGS').toUpperCase();
 		if (firstName.length > 14) firstName = firstName.substr(0, 13) + '.';
 
-		jumpStartBtnTxt = new FlxText(0, 0, 0, firstName, 15);
-		jumpStartBtnTxt.setFormat(Paths.font("vcr.ttf"), 15, FlxColor.WHITE, CENTER, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
-		jumpStartBtnTxt.borderSize = 1.6;
+		jumpStartBtnTxt = new FlxText(0, 0, 0, firstName, 14);
+		jumpStartBtnTxt.setFormat(Paths.font("loadScreenBold.ttf"), 14, 0xFFF4F7FC, CENTER);
+		jumpStartBtnTxt.antialiasing = true;
 		jumpStartBtnTxt.drawFrame(true);
 		var tw:Float = (jumpStartBtnTxt.textField != null && jumpStartBtnTxt.textField.textWidth > 0)
 			? jumpStartBtnTxt.textField.textWidth
-			: (firstName.length * 9.5);
-		_jumpBtnW = Std.int(Math.max(148, Math.min(244, Math.ceil(tw) + 78)));
+			: (firstName.length * 8.6);
+		_jumpBtnW = Std.int(Math.max(148, Math.min(244, Math.ceil(tw) + 74)));
 		_jumpBtnH = 40;
 		// top-right, tucked slightly inward & lower so it clears top-left FPS/Memory, screen edges, and the title
 		_jumpBtnBaseX = FlxG.width - _jumpBtnW - 68;
@@ -797,7 +754,10 @@ class FreeplayCategoryState extends MusicBeatState
 			jumpStartBtnBg.updateHitbox();
 		}
 		if (jumpStartBtnTxt != null)
-			jumpStartBtnTxt.color = (mode == 1) ? 0xFFFFF1A8 : FlxColor.WHITE;
+		{
+			var isDark:Bool = backend.ui.MiuixUI.isDarkMode;
+			jumpStartBtnTxt.color = (mode == 2) ? FlxColor.WHITE : (isDark ? 0xFFF0F2F6 : 0xFF141418);
+		}
 	}
 
 	function triggerJumpToStart()

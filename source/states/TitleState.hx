@@ -141,6 +141,59 @@ class TitleState extends MusicBeatState
 			StoryMenuState.weekCompleted = FlxG.save.data.weekCompleted;
 		}
 
+		#if (sys && !mobile)
+		if (!initialized)
+		{
+			for (arg in Sys.args())
+			{
+				if (arg != null && arg.startsWith('--bench='))
+				{
+					var spec:String = arg.substr('--bench='.length).trim();
+					var parts:Array<String> = spec.split(':');
+					if (parts.length >= 2)
+					{
+						var bMod:String = parts[0].trim();
+						var bSong:String = parts[1].trim();
+						var bChart:String = (parts.length >= 3 && parts[2].trim().length > 0) ? parts[2].trim() : bSong;
+						if (bMod.length > 0 && bSong.length > 0)
+						{
+							initialized = true;
+							closedState = true;
+							LoadingState.benchAutoExit = true;
+							Mods.currentModDirectory = bMod;
+							backend.Difficulty.resetList();
+							PlayState.storyDifficulty = 0;
+							if (backend.CNECompact.isActive() && backend.CNECompact.isCodenameSong(bMod, bSong))
+							{
+								var cneChart = backend.CNECompact.loadChartForPlay(bMod, bSong, bChart);
+								if (cneChart != null)
+								{
+									backend.CNECompact.loadLoadedChart(cneChart, bMod, bChart);
+									LoadingState.prepareToCodenameSong(true);
+									FlxTransitionableState.skipNextTransIn = true;
+									FlxTransitionableState.skipNextTransOut = true;
+									LoadingState.loadAndSwitchState(new PlayState(), true, true);
+									return;
+								}
+								Sys.exit(1);
+							}
+							backend.Song.loadFromJson(bChart, bSong);
+							if (PlayState.SONG != null)
+							{
+								LoadingState.prepareToSong(true);
+								FlxTransitionableState.skipNextTransIn = true;
+								FlxTransitionableState.skipNextTransOut = true;
+								LoadingState.loadAndSwitchState(new PlayState(), true, true);
+								return;
+							}
+							Sys.exit(1);
+						}
+					}
+				}
+			}
+		}
+		#end
+
 		FlxG.mouse.visible = false;
 		#if FREEPLAY
 		MusicBeatState.switchState(new FreeplayState());
@@ -156,13 +209,6 @@ class TitleState extends MusicBeatState
 			return;
 		}
 		#end
-		if (!ClientPrefs.data.themePromptSeenV451 && !states.ThemeBootState.selectedThisSession)
-		{
-			FlxTransitionableState.skipNextTransIn = true;
-			FlxTransitionableState.skipNextTransOut = true;
-			MusicBeatState.switchState(new states.ThemeBootState());
-			return;
-		}
 		if (!ClientPrefs.data.freeplayPromptSeen && !states.FreeplayBootState.selectedThisSession)
 		{
 			FlxTransitionableState.skipNextTransIn = true;

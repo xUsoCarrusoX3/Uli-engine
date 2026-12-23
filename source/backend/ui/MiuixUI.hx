@@ -22,7 +22,7 @@ import openfl.text.TextFormatAlign;
 
 class MiuixUI
 {
-	// official Miuix (HyperOS) color scheme - live light & dark tokens synced via SystemTheme
+	// official Miuix (HyperOS) dark color scheme
 	public static var isDarkMode:Bool = true;
 	public static var COL_SURFACE:Int = 0xFF000000;
 	public static var COL_PANEL:Int = 0xF7242424;
@@ -1404,6 +1404,7 @@ class MiuixInputField extends FlxSpriteGroup
 
 	var _bgNormal:FlxSprite;
 	var _bgFocused:FlxSprite;
+	public var showBackground:Bool = true;
 	var _placeholderTxt:FlxText;
 	var _w:Int;
 	var _h:Int;
@@ -1518,8 +1519,8 @@ class MiuixInputField extends FlxSpriteGroup
 			if (input.behindText != null) input.behindText.visible = false;
 		}
 		var foc = Value && (PsychUIInputText.focusOn == input);
-		if (_bgFocused != null) _bgFocused.visible = foc;
-		if (_bgNormal != null) _bgNormal.visible = Value && !foc;
+		if (_bgFocused != null) _bgFocused.visible = showBackground && Value && foc;
+		if (_bgNormal != null) _bgNormal.visible = showBackground && Value && !foc;
 		if (_placeholderTxt != null) _placeholderTxt.visible = Value && (input == null || input.text.length == 0);
 		return res;
 	}
@@ -1541,8 +1542,8 @@ class MiuixInputField extends FlxSpriteGroup
 		if (visible)
 		{
 			var foc = (PsychUIInputText.focusOn == input);
-			if (_bgFocused != null) _bgFocused.visible = foc;
-			if (_bgNormal != null) _bgNormal.visible = !foc;
+			if (_bgFocused != null) _bgFocused.visible = showBackground && foc;
+			if (_bgNormal != null) _bgNormal.visible = showBackground && !foc;
 			if (_placeholderTxt != null) _placeholderTxt.visible = (input == null || input.text.length == 0);
 		}
 	}

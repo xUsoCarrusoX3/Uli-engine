@@ -6,6 +6,7 @@ class LoadingTips
 {
 	static final CURATED_TIPS:Array<String> = [
 		"BF really said 'beep boop' and somehow won a rap battle against a demon.",
+		"Ftbb was the first V-slice mod compatible with Uli Engine.",
 		"No thoughts, just 4 arrows and questionable posture.",
 		"If you miss on the easiest part, pretend it was a lag spike. We won't snitch.",
 		"Ghost tapping is on, so technically you didn't miss — you just freestyled.",

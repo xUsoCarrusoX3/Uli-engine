@@ -323,6 +323,25 @@ class ResultsSubState extends MusicBeatSubstate
 	{
 		super.create();
 
+		// Clear any shader/filter left active by PlayState mods so they do not bleed into Results.
+		if (FlxG.cameras != null && FlxG.cameras.list != null)
+		{
+			for (cam in FlxG.cameras.list)
+			{
+				if (cam != null)
+				{
+					cam.setFilters([]);
+					backend.PsychCamera.disposeCameraFilterFBOs(cam);
+				}
+			}
+		}
+		if (FlxG.camera != null)
+		{
+			FlxG.camera.setFilters([]);
+			backend.PsychCamera.disposeCameraFilterFBOs(FlxG.camera);
+		}
+		if (FlxG.game != null) FlxG.game.setFilters([]);
+
 		if (FlxG.sound.music != null) FlxG.sound.music.stop();
 
 		cameraBG = new FlxCamera(0, 0, FlxG.width, FlxG.height);

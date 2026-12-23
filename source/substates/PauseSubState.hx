@@ -30,8 +30,10 @@ class PauseSubState extends MusicBeatSubstate
 	var missingText:FlxText;
 
 	public static var songName:String = null;
+	public static var musicSuffix:String = null;
 	var pauseCam:FlxCamera;
 	private var pauseAuxButtons:mobile.TouchAuxButtons = null;
+	private var cnePauseScript:backend.CNECompact.CneHScript = null;
 
 	override function create()
 	{
@@ -190,6 +192,29 @@ class PauseSubState extends MusicBeatSubstate
 
 		super.create();
 
+		if (PlayState.instance != null && PlayState.instance.isCNESession())
+		{
+			var pauseScriptPath:String = backend.CNECompact.CnePaths.script('data/states/PauseSubState');
+			if (pauseScriptPath != null && backend.CNECompact.CneAssets.exists(pauseScriptPath))
+			{
+				cnePauseScript = new backend.CNECompact.CneHScript(pauseScriptPath);
+				cnePauseScript.setParent(this);
+				cnePauseScript.set('camera', pauseCam);
+				cnePauseScript.set('cameras', cameras);
+				cnePauseScript.set('members', members);
+				cnePauseScript.set('menuItems', menuItems);
+				cnePauseScript.set('curSelected', curSelected);
+				cnePauseScript.set('pauseMusic', pauseMusic);
+				cnePauseScript.set('add', function(obj:flixel.FlxBasic) return add(obj));
+				cnePauseScript.set('insert', function(pos:Int, obj:flixel.FlxBasic) return insert(pos, obj));
+				cnePauseScript.set('remove', function(obj:flixel.FlxBasic, ?splice:Bool = false) return remove(obj, splice));
+				cnePauseScript.load();
+				cnePauseScript.call('create');
+				cnePauseScript.call('postCreate');
+				cnePauseScript.call('onPause');
+			}
+		}
+
 		#if mobile
 		if (ClientPrefs.data.auxButtonsEnabled && ClientPrefs.data.auxButtonsMode == 'Gameplay + Pause')
 		{
@@ -202,6 +227,17 @@ class PauseSubState extends MusicBeatSubstate
 	
 	function getPauseSong()
 	{
+		if (PlayState.instance != null && PlayState.instance.isVSliceSession() && musicSuffix != null && musicSuffix.length > 0)
+		{
+			for (cand in ['breakfast$musicSuffix/breakfast$musicSuffix', 'breakfast$musicSuffix'])
+			{
+				var p:String = Paths.getPath('music/$cand.${Paths.SOUND_EXT}', SOUND);
+				#if sys
+				if (sys.FileSystem.exists(p)) return cand;
+				#end
+				if (openfl.utils.Assets.exists(p, SOUND)) return cand;
+			}
+		}
 		var formattedSongName:String = (songName != null ? Paths.formatToSongPath(songName) : '');
 		var formattedPauseMusic = Paths.formatToSongPath(ClientPrefs.data.pauseMusic);
 		if(formattedSongName == 'none' || (formattedSongName != 'none' && formattedPauseMusic == 'none')) return null;
@@ -221,6 +257,11 @@ class PauseSubState extends MusicBeatSubstate
 			pauseMusic.volume += 0.01 * elapsed;
 
 		super.update(elapsed);
+		if (cnePauseScript != null)
+		{
+			cnePauseScript.set('curSelected', curSelected);
+			cnePauseScript.call('update', [elapsed]);
+		}
 
 		var backPressed:Bool = controls.BACK #if android || FlxG.android.justReleased.BACK #end;
 		if(backPressed && cantUnpause <= 0)
@@ -574,6 +615,7 @@ menuItems = menuItemsOG;
 						if (PlayState.instance.cne.vocals != null) PlayState.instance.cne.vocals.volume = 0;
 					}
 					PlayState.instance.canResync = false;
+					PlayState.restoreClientPrefsSnapshot();
 					OptionsState.onPlayState = true;
 					MusicBeatState.switchState(new OptionsState());
 					if(ClientPrefs.data.pauseMusic != 'None')
@@ -687,6 +729,13 @@ menuItems = menuItemsOG;
 
 	override function destroy()
 	{
+		if (cnePauseScript != null)
+		{
+			cnePauseScript.call('onResume');
+			cnePauseScript.call('onDestroy');
+			cnePauseScript.destroy();
+			cnePauseScript = null;
+		}
 		#if mobile
 		if (pauseAuxButtons != null)
 			pauseAuxButtons.deactivate();

@@ -30,6 +30,33 @@ import crowplexus.hscript.Expr.Error as IrisError;
 import crowplexus.hscript.Printer;
 #end
 
+private typedef ActiveGpuUpload = {
+	cacheKey:String,
+	cneAssetId:String,
+	bitmap:BitmapData,
+	#if cpp
+	nativePtr:cpp.UInt64,
+	#end
+	swizzleBGRA:Bool,
+	workerDecodeMs:Float,
+	tex:openfl.display3D.textures.RectangleTexture,
+	ctx:openfl.display3D.Context3D,
+	w:Int,
+	h:Int,
+	row:Int,
+	phase:Int,
+	chunkRows:Int,
+	decodeMs:Float,
+	premulMs:Float,
+	uploadMs:Float,
+	maxChunkMs:Float,
+	chunks:Int,
+	glErr:Int,
+	fmt:Int,
+	ifmt:Int,
+	errChecked:Bool
+}
+
 #if cpp
 @:headerCode('
 #include <iostream>
@@ -43,6 +70,578 @@ class LoadingState extends MusicBeatState
 	public static var decodedCount:Int = 0;
 	public static var decodeTotal:Int = 0;
 
+	static var _activeUpload:ActiveGpuUpload = null;
+	static var _ldStartStamp:Float = 0.0;
+	static var _ldLastFrameStamp:Float = 0.0;
+	static var _ldFrameCount:Int = 0;
+	static var _ldMaxFrameGapMs:Float = 0.0;
+	static var _ldImagesCount:Int = 0;
+	static var _ldSlicedCount:Int = 0;
+	static var _ldFallbackCount:Int = 0;
+	static var _ldTotalDecodeMs:Float = 0.0;
+	static var _ldTotalWorkerDecodeMs:Float = 0.0;
+	static var _ldTotalPremulMs:Float = 0.0;
+	static var _ldTotalUploadMs:Float = 0.0;
+	static var _ldSummaryLogged:Bool = false;
+	static var _ldLastCheckMs:Float = 0.0;
+	static var _ldLastCheckTag:String = 'none';
+	static var _cachedMaxTexDim:Int = 0;
+	static var _benchBudgetSec:Float = 0.0;
+	static var _benchChunkBytes:Int = 512 * 1024;
+	public static var benchAutoExit:Bool = false;
+	static var _nativeScratchBytes:haxe.io.Bytes = null;
+	static var _nativeScratchView:lime.utils.UInt8Array = null;
+	#if cpp
+	static var requestedNativeBitmaps:Map<String, {ptr:cpp.UInt64, w:Int, h:Int, workerDecodeMs:Float, cneId:String}> = new Map();
+	static var pendingNativeImages:Int = 0;
+	static var activeNativeDecodes:Int = 0;
+	#end
+
+	static inline function _ldRound1(v:Float):Float
+		return Math.round(v * 10.0) / 10.0;
+
+	static inline function getFrameUploadBudgetSec():Float
+	{
+		if (_benchBudgetSec > 0.0) return _benchBudgetSec;
+		var fps:Float = (FlxG.drawFramerate > 0) ? FlxG.drawFramerate : 60.0;
+		if (fps < 30.0) fps = 30.0;
+		if (fps > 240.0) fps = 240.0;
+		return Math.min(0.0035, Math.max(0.0015, (1.0 / fps) * 0.22));
+	}
+
+	static function canUseNativeOffThread(cacheKey:String, cneAssetId:String):Bool
+	{
+		#if cpp
+		var lowK:String = (cacheKey != null) ? cacheKey.toLowerCase() : '';
+		var cneLow:String = (cneAssetId != null) ? cneAssetId.toLowerCase() : '';
+		if (lowK.contains('icons/') || lowK.contains('spritemap') || cneLow.contains('icons/') || cneLow.contains('game/notes/'))
+			return false;
+		if (cneAssetId == null && ClientPrefs.data != null && ClientPrefs.data.textureStreaming)
+			return false;
+		return true;
+		#else
+		return false;
+		#end
+	}
+
+	static function acquireNativeDecodeSlot(session:Int):Bool
+	{
+		#if cpp
+		var maxPending:Int = 1;
+		var maxActive:Int = 2;
+		while (session == loadSessionId)
+		{
+			mutex.acquire();
+			var ok:Bool = (pendingNativeImages < maxPending && activeNativeDecodes < maxActive);
+			if (ok) activeNativeDecodes++;
+			mutex.release();
+			if (ok) return true;
+			Sys.sleep(0.004);
+		}
+		return false;
+		#else
+		return false;
+		#end
+	}
+
+	static function releaseNativeDecodeSlot()
+	{
+		#if cpp
+		mutex.acquire();
+		if (activeNativeDecodes > 0) activeNativeDecodes--;
+		mutex.release();
+		#end
+	}
+
+	static function _clearPendingNativeBitmaps()
+	{
+		#if cpp
+		mutex.acquire();
+		var toFree:Array<cpp.UInt64> = [];
+		for (item in requestedNativeBitmaps)
+			if (item != null && item.ptr != 0) toFree.push(item.ptr);
+		requestedNativeBitmaps.clear();
+		pendingNativeImages = 0;
+		var pcmToFree:Array<cpp.UInt64> = [];
+		for (s in pendingMainSounds)
+			if (s != null && s.pcmPtr != 0) pcmToFree.push(s.pcmPtr);
+		mutex.release();
+		for (p in toFree)
+			backend.NativeImageDecode.freePixelsAsync(p);
+		for (p in pcmToFree)
+			backend.NativeImageDecode.freePcmAsync(p);
+		#end
+	}
+
+	@:access(openfl.display.BitmapData)
+	@:access(openfl.display3D.Context3D)
+	static function createGpuOnlyBitmapData(w:Int, h:Int, tex:openfl.display3D.textures.RectangleTexture, ctx:openfl.display3D.Context3D):BitmapData
+	{
+		var bmp = new BitmapData(0, 0, true, 0);
+		bmp.width = w;
+		bmp.height = h;
+		bmp.rect = new openfl.geom.Rectangle(0, 0, w, h);
+		bmp.transparent = true;
+		bmp.__textureWidth = w;
+		bmp.__textureHeight = h;
+		bmp.__textureContext = ctx.__context;
+		bmp.__texture = tex;
+		bmp.__textureVersion = 0;
+		bmp.image = null;
+		bmp.__surface = null;
+		bmp.readable = false;
+		bmp.__isValid = true;
+		return bmp;
+	}
+
+	static function resetLoadingPerfTelemetry()
+	{
+		_ldStartStamp = haxe.Timer.stamp();
+		_ldLastFrameStamp = _ldStartStamp;
+		_ldFrameCount = 0;
+		_ldMaxFrameGapMs = 0.0;
+		_ldImagesCount = 0;
+		_ldSlicedCount = 0;
+		_ldFallbackCount = 0;
+		_ldTotalDecodeMs = 0.0;
+		_ldTotalWorkerDecodeMs = 0.0;
+		_ldTotalPremulMs = 0.0;
+		_ldTotalUploadMs = 0.0;
+		_ldSummaryLogged = false;
+		#if sys
+		var bEnv:String = Sys.getEnv('ULI_LD_BUDGET_MS');
+		if (bEnv != null && bEnv.trim().length > 0)
+		{
+			var v:Float = Std.parseFloat(bEnv.trim());
+			_benchBudgetSec = (Math.isNaN(v) || v <= 0) ? 0.0 : (v / 1000.0);
+		}
+		else _benchBudgetSec = 0.0;
+		var cEnv:String = Sys.getEnv('ULI_LD_CHUNK_KB');
+		if (cEnv != null && cEnv.trim().length > 0)
+		{
+			var kb:Null<Int> = Std.parseInt(cEnv.trim());
+			_benchChunkBytes = (kb != null && kb >= 128) ? (kb * 1024) : (512 * 1024);
+		}
+		else _benchChunkBytes = 512 * 1024;
+		#end
+		if (FlxG.stage != null && FlxG.stage.context3D != null)
+			_cachedMaxTexDim = Paths.getHardwareMaxTextureSize();
+	}
+
+	static function logLoadingPerfSummary(reason:String)
+	{
+		if (_ldSummaryLogged) return;
+		_ldSummaryLogged = true;
+		var wallSec:Float = (_ldStartStamp > 0) ? Math.max(0.001, haxe.Timer.stamp() - _ldStartStamp) : 0.001;
+		var avgFps:Float = _ldFrameCount / wallSec;
+		var msg:String = 'reason=$reason imgs=$_ldImagesCount sliced=$_ldSlicedCount fallback=$_ldFallbackCount'
+			+ ' mainDecode=${_ldRound1(_ldTotalDecodeMs)}ms workerDecode=${_ldRound1(_ldTotalWorkerDecodeMs)}ms'
+			+ ' premul=${_ldRound1(_ldTotalPremulMs)}ms upload=${_ldRound1(_ldTotalUploadMs)}ms'
+			+ ' maxFrameGap=${_ldRound1(_ldMaxFrameGapMs)}ms frames=$_ldFrameCount avgFps=${_ldRound1(avgFps)} wall=${_ldRound1(wallSec)}s';
+		trace('[LD:SUMMARY] $msg');
+		backend.DebugTrace.code('LD:SUMMARY', msg);
+	}
+
+	static function _disposeActiveUpload()
+	{
+		if (_activeUpload == null) return;
+		var u = _activeUpload;
+		_activeUpload = null;
+		#if cpp
+		if (u.nativePtr != 0)
+		{
+			backend.NativeImageDecode.freePixelsAsync(u.nativePtr);
+			u.nativePtr = 0;
+		}
+		#end
+		try { if (u.tex != null) u.tex.dispose(); } catch (_:Dynamic) {}
+		try
+		{
+			if (u.bitmap != null)
+			{
+				@:privateAccess
+				{
+					u.bitmap.__texture = null;
+					u.bitmap.__surface = null;
+				}
+				u.bitmap.disposeImage();
+				u.bitmap.dispose();
+			}
+		}
+		catch (_:Dynamic) {}
+	}
+
+	#if cpp
+	@:access(openfl.display3D.Context3D)
+	@:access(openfl.display3D.textures.TextureBase)
+	static function beginNativeSlicedUpload(cacheKey:String, cneAssetId:String, ptr:cpp.UInt64, w:Int, h:Int, workerDecodeMs:Float):Bool
+	{
+		if (ptr == 0 || w <= 0 || h <= 0 || FlxG.stage == null || FlxG.stage.context3D == null)
+		{
+			backend.NativeImageDecode.freePixels(ptr);
+			return false;
+		}
+		var ctx = FlxG.stage.context3D;
+		var tex:openfl.display3D.textures.RectangleTexture = null;
+		try
+		{
+			var tAlloc0:Float = haxe.Timer.stamp();
+			tex = ctx.createRectangleTexture(w, h, BGRA, false);
+			var allocMs:Float = (haxe.Timer.stamp() - tAlloc0) * 1000.0;
+			if (allocMs >= 10.0)
+				backend.DebugTrace.code('LD:ALLOC', '$cacheKey ${w}x${h} ${_ldRound1(allocMs)}ms');
+		}
+		catch (e:Dynamic)
+		{
+			trace('[LD:UPLOAD_FALLBACK] key=$cacheKey ${w}x${h} nativeAllocErr=$e');
+			backend.NativeImageDecode.freePixels(ptr);
+			return false;
+		}
+		if (tex == null)
+		{
+			backend.NativeImageDecode.freePixels(ptr);
+			return false;
+		}
+		var rowBytes:Int = w * 4;
+		var chunkRows:Int = Std.int(Math.max(16, Math.min(256, Math.floor(_benchChunkBytes / rowBytes))));
+		var needScratch:Int = chunkRows * rowBytes;
+		if (_nativeScratchBytes == null || _nativeScratchBytes.length < needScratch)
+		{
+			_nativeScratchBytes = haxe.io.Bytes.alloc(Std.int(Math.max(needScratch, 2 * 1024 * 1024)));
+			_nativeScratchView = lime.utils.UInt8Array.fromBytes(_nativeScratchBytes, 0, _nativeScratchBytes.length);
+		}
+
+		_activeUpload = {
+			cacheKey: cacheKey,
+			cneAssetId: cneAssetId,
+			bitmap: null,
+			nativePtr: ptr,
+			swizzleBGRA: (tex.__format == 0x80E1),
+			workerDecodeMs: workerDecodeMs,
+			tex: tex,
+			ctx: ctx,
+			w: w,
+			h: h,
+			row: 0,
+			phase: 1,
+			chunkRows: chunkRows,
+			decodeMs: 0.0,
+			premulMs: 0.0,
+			uploadMs: 0.0,
+			maxChunkMs: 0.0,
+			chunks: 0,
+			glErr: 0,
+			fmt: tex.__format,
+			ifmt: tex.__internalFormat,
+			errChecked: false
+		};
+		return true;
+	}
+	#end
+
+	@:access(openfl.display.BitmapData)
+	@:access(openfl.display3D.Context3D)
+	@:access(openfl.display3D.textures.TextureBase)
+	static function beginSlicedUpload(cacheKey:String, cneAssetId:String, bitmap:BitmapData, decodeMs:Float):Bool
+	{
+		if (bitmap == null || bitmap.width <= 0 || bitmap.height <= 0) return false;
+		var w:Int = bitmap.width;
+		var h:Int = bitmap.height;
+		if (w * h < 2097152) return false;
+
+		var lowK:String = (cacheKey != null) ? cacheKey.toLowerCase() : '';
+		var cneLow:String = (cneAssetId != null) ? cneAssetId.toLowerCase() : '';
+		if (lowK.contains('icons/') || lowK.contains('spritemap') || cneLow.contains('icons/') || cneLow.contains('game/notes/'))
+			return false;
+		if (cneAssetId == null && ClientPrefs.data != null && ClientPrefs.data.textureStreaming)
+			return false;
+		if (cneAssetId == null && ClientPrefs.data != null && !ClientPrefs.data.cacheOnGPU && w * h < 2097152)
+			return false;
+
+		var maxTex:Int = Paths.getHardwareMaxTextureSize();
+		if (w > maxTex || h > maxTex) return false;
+
+		if (bitmap.image == null || bitmap.image.data == null || bitmap.image.buffer == null) return false;
+		if (bitmap.image.buffer.bitsPerPixel != 32 || bitmap.image.type != lime.graphics.ImageType.DATA) return false;
+		if (FlxG.stage == null || FlxG.stage.context3D == null) return false;
+
+		var ctx = FlxG.stage.context3D;
+		var tex:openfl.display3D.textures.RectangleTexture = null;
+		try
+		{
+			var tAlloc0:Float = haxe.Timer.stamp();
+			tex = ctx.createRectangleTexture(w, h, BGRA, false);
+			var allocMs:Float = (haxe.Timer.stamp() - tAlloc0) * 1000.0;
+			if (allocMs >= 10.0)
+				backend.DebugTrace.code('LD:ALLOC', '$cacheKey ${w}x${h} ${_ldRound1(allocMs)}ms');
+		}
+		catch (e:Dynamic)
+		{
+			trace('[LD:UPLOAD_FALLBACK] key=$cacheKey ${w}x${h} allocErr=$e');
+			return false;
+		}
+		if (tex == null) return false;
+
+		var needsPremul:Bool = (bitmap.image.transparent && !bitmap.image.premultiplied);
+		var rowBytes:Int = w * 4;
+		var chunkRows:Int = Std.int(Math.max(16, Math.min(256, Math.floor((2 * 1024 * 1024) / rowBytes))));
+
+		_activeUpload = {
+			cacheKey: cacheKey,
+			cneAssetId: cneAssetId,
+			bitmap: bitmap,
+			#if cpp
+			nativePtr: 0,
+			#end
+			swizzleBGRA: false,
+			workerDecodeMs: 0.0,
+			tex: tex,
+			ctx: ctx,
+			w: w,
+			h: h,
+			row: 0,
+			phase: needsPremul ? 0 : 1,
+			chunkRows: chunkRows,
+			decodeMs: decodeMs,
+			premulMs: 0.0,
+			uploadMs: 0.0,
+			maxChunkMs: 0.0,
+			chunks: 0,
+			glErr: 0,
+			fmt: tex.__format,
+			ifmt: tex.__internalFormat,
+			errChecked: false
+		};
+		return true;
+	}
+
+	@:access(openfl.display.BitmapData)
+	@:access(openfl.display3D.Context3D)
+	@:access(openfl.display3D.textures.TextureBase)
+	static function stepActiveUpload():Bool
+	{
+		var u = _activeUpload;
+		if (u == null) return true;
+
+		var frameStart:Float = haxe.Timer.stamp();
+		var budgetSec:Float = getFrameUploadBudgetSec();
+		var shortName:String = u.cacheKey;
+		var sl:Int = shortName.lastIndexOf('/');
+		if (sl >= 0) shortName = shortName.substr(sl + 1);
+
+		if (u.phase == 0)
+		{
+			var img = u.bitmap.image;
+			if (img == null || img.data == null)
+			{
+				u.phase = 1;
+				u.row = 0;
+			}
+			else
+			{
+				var data:lime.utils.UInt8Array = img.data;
+				var rowBytes:Int = u.w * 4;
+				while (u.row < u.h)
+				{
+					var cStart:Float = haxe.Timer.stamp();
+					var endRow:Int = u.row + u.chunkRows;
+					if (endRow > u.h) endRow = u.h;
+					var p:Int = u.row * rowBytes;
+					var endByte:Int = endRow * rowBytes;
+					while (p < endByte)
+					{
+						var a:Int = data[p + 3];
+						if (a == 0)
+						{
+							data[p] = 0;
+							data[p + 1] = 0;
+							data[p + 2] = 0;
+						}
+						else if (a < 255)
+						{
+							var r:Int = data[p] * a + 128;
+							var g:Int = data[p + 1] * a + 128;
+							var b:Int = data[p + 2] * a + 128;
+							data[p] = (r + (r >> 8)) >> 8;
+							data[p + 1] = (g + (g >> 8)) >> 8;
+							data[p + 2] = (b + (b >> 8)) >> 8;
+						}
+						p += 4;
+					}
+					u.row = endRow;
+					u.premulMs += (haxe.Timer.stamp() - cStart) * 1000.0;
+					lastLoadedAsset = 'premul $shortName ${Math.floor((u.row / u.h) * 100)}%';
+					if ((haxe.Timer.stamp() - frameStart) >= budgetSec && u.row < u.h)
+						return false;
+				}
+				if (img.buffer != null) img.buffer.premultiplied = true;
+				u.row = 0;
+				u.phase = 1;
+				if ((haxe.Timer.stamp() - frameStart) >= budgetSec)
+					return false;
+			}
+		}
+
+		if (u.phase == 1)
+		{
+			var gl = u.ctx.gl;
+			var rowBytes:Int = u.w * 4;
+			#if cpp
+			var isNative:Bool = (u.nativePtr != 0);
+			#else
+			var isNative:Bool = false;
+			#end
+			var data:lime.utils.UInt8Array = isNative ? null : u.bitmap.image.data;
+			try
+			{
+				u.ctx.__bindGLTexture2D(u.tex.__textureID);
+				gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+				while (u.row < u.h)
+				{
+					var cStart:Float = haxe.Timer.stamp();
+					var chunkH:Int = u.chunkRows;
+					if (u.row + chunkH > u.h) chunkH = u.h - u.row;
+					var byteOff:Int = u.row * rowBytes;
+					var byteLen:Int = chunkH * rowBytes;
+					var sub:lime.utils.UInt8Array = null;
+					#if cpp
+					if (isNative)
+					{
+						backend.NativeImageDecode.copyChunk(u.nativePtr, byteOff, _nativeScratchBytes, byteLen, u.swizzleBGRA);
+						sub = _nativeScratchView;
+					}
+					else
+					#end
+					{
+						sub = new lime.utils.UInt8Array(data.buffer, byteOff, byteLen);
+					}
+					gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, u.row, u.w, chunkH, u.fmt, gl.UNSIGNED_BYTE, sub);
+					if (!u.errChecked)
+					{
+						u.errChecked = true;
+						var err:Int = gl.getError();
+						u.glErr = err;
+						if (err != 0) throw 'glErr=0x' + StringTools.hex(err);
+					}
+					var cMs:Float = (haxe.Timer.stamp() - cStart) * 1000.0;
+					u.uploadMs += cMs;
+					if (cMs > u.maxChunkMs) u.maxChunkMs = cMs;
+					u.chunks++;
+					u.row += chunkH;
+					lastLoadedAsset = 'gpu $shortName ${Math.floor((u.row / u.h) * 100)}%';
+					if ((haxe.Timer.stamp() - frameStart) >= budgetSec && u.row < u.h)
+					{
+						u.ctx.__bindGLTexture2D(null);
+						return false;
+					}
+				}
+				u.ctx.__bindGLTexture2D(null);
+				u.phase = 2;
+			}
+			catch (e:Dynamic)
+			{
+				try { u.ctx.__bindGLTexture2D(null); } catch (_:Dynamic) {}
+				try { u.tex.dispose(); } catch (_:Dynamic) {}
+				#if cpp
+				if (isNative)
+				{
+					backend.NativeImageDecode.freePixelsAsync(u.nativePtr);
+					u.nativePtr = 0;
+				}
+				#end
+				_ldFallbackCount++;
+				var fbMsg:String = '$shortName ${u.w}x${u.h} fmt=0x${StringTools.hex(u.fmt)} ifmt=0x${StringTools.hex(u.ifmt)} err=$e';
+				trace('[LD:UPLOAD_FALLBACK] $fbMsg');
+				backend.DebugTrace.code('LD:FB', fbMsg);
+				if (u.bitmap != null)
+				{
+					u.bitmap.__texture = null;
+					if (u.cneAssetId != null)
+					{
+						try
+						{
+							u.bitmap.lock();
+							if (u.bitmap.__texture == null && u.bitmap.image != null)
+							{
+								u.bitmap.image.premultiplied = true;
+								u.bitmap.getTexture(u.ctx);
+							}
+							if (u.bitmap.__texture != null)
+							{
+								u.bitmap.__surface = null;
+								u.bitmap.disposeImage();
+								if (u.bitmap.image != null) { u.bitmap.image.data = null; u.bitmap.image = null; }
+								u.bitmap.readable = false;
+							}
+						}
+						catch (_:Dynamic) {}
+						backend.CNECompact.CneAssets.cacheExternalBitmap(u.cneAssetId, u.bitmap);
+					}
+					else
+					{
+						Paths.cacheBitmap(u.cacheKey, null, u.bitmap, !u.cacheKey.contains('icons/'), u.cacheKey);
+					}
+				}
+				decodedCount++;
+				lastLoadedAsset = 'texture $shortName';
+				_activeUpload = null;
+				return true;
+			}
+		}
+
+		// phase 2: finalize GPU-backed BitmapData and register in cache
+		var bmp:BitmapData = null;
+		#if cpp
+		var wasNative:Bool = (u.nativePtr != 0);
+		if (wasNative)
+		{
+			backend.NativeImageDecode.freePixelsAsync(u.nativePtr);
+			u.nativePtr = 0;
+			bmp = createGpuOnlyBitmapData(u.w, u.h, u.tex, u.ctx);
+		}
+		else
+		#else
+		var wasNative:Bool = false;
+		#end
+		{
+			bmp = u.bitmap;
+			bmp.__textureContext = u.ctx.__context;
+			bmp.__texture = u.tex;
+			bmp.__textureVersion = (bmp.image != null) ? bmp.image.version : 0;
+			bmp.__textureWidth = u.w;
+			bmp.__textureHeight = u.h;
+			bmp.__surface = null;
+			bmp.disposeImage();
+			if (bmp.image != null)
+			{
+				bmp.image.data = null;
+				bmp.image = null;
+			}
+			bmp.readable = false;
+		}
+
+		if (u.cneAssetId != null)
+			backend.CNECompact.CneAssets.cacheExternalBitmap(u.cneAssetId, bmp);
+		else
+			Paths.cacheBitmap(u.cacheKey, null, bmp, true, u.cacheKey);
+
+		_ldImagesCount++;
+		_ldSlicedCount++;
+		_ldTotalDecodeMs += u.decodeMs;
+		_ldTotalWorkerDecodeMs += u.workerDecodeMs;
+		_ldTotalPremulMs += u.premulMs;
+		_ldTotalUploadMs += u.uploadMs;
+		var modeStr:String = wasNative ? 'stb_sliced' : 'sliced';
+		var texMsg:String = '$shortName ${u.w}x${u.h} path=$modeStr workerDec=${_ldRound1(u.workerDecodeMs)}ms mainDec=${_ldRound1(u.decodeMs)}ms premul=${_ldRound1(u.premulMs)}ms upload=${_ldRound1(u.uploadMs)}ms chunks=${u.chunks} maxChunk=${_ldRound1(u.maxChunkMs)}ms fmt=0x${StringTools.hex(u.fmt)} ifmt=0x${StringTools.hex(u.ifmt)} glErr=0x${StringTools.hex(u.glErr)}';
+		trace('[LD:TEX] $texMsg');
+		backend.DebugTrace.code('LD:TEX', texMsg);
+
+		decodedCount++;
+		lastLoadedAsset = 'texture $shortName';
+		_activeUpload = null;
+		return true;
+	}
+
 	public static inline function getTotalWorkUnits():Int
 		return loadMax + decodeTotal;
 
@@ -52,7 +651,9 @@ class LoadingState extends MusicBeatState
 	static var originalBitmapKeys:Map<String, String> = [];
 	static var requestedBitmapBytes:Map<String, {bytes:haxe.io.Bytes, image:lime.graphics.Image, file:String, isAsset:Bool}> = [];
 	static var pendingDecodedImages:Int = 0;
-	static var pendingMainSounds:Array<{file:String, baseFile:String, bytes:haxe.io.Bytes, cneId:String, label:String}> = [];
+	static var pendingMainSounds:Array<{file:String, baseFile:String, bytes:haxe.io.Bytes, cneId:String, label:String, #if cpp pcmPtr:cpp.UInt64, pcmLen:Int, pcmCh:Int, pcmRate:Int #end}> = [];
+	static var pendingMainShaders:Array<{name:String, frag:String, vert:String}> = [];
+	static var _queuedShaderNames:Map<String, Bool> = new Map();
 	static var _preExistingImageKeys:Map<String, Bool> = new Map();
 	static var _preExistingSoundKeys:Map<String, Bool> = new Map();
 	static var mutex:Mutex = new Mutex();
@@ -183,9 +784,15 @@ class LoadingState extends MusicBeatState
 	var loadDetailText:FlxText;
 	var loadHeaderText:FlxText;
 	var loadTipText:FlxText;
-	var cancelLoadBtn:backend.ui.MiuixUI.MiuixButton;
+	var cancelLoadBtn:flixel.group.FlxSpriteGroup;
+	var _cancelShadow:FlxSprite;
+	var _cancelBgNormal:FlxSprite;
+	var _cancelBgHover:FlxSprite;
+	var _cancelHoverAlpha:Float = 0.0;
+	var _cancelWasHover:Bool = false;
 	var cancelLoadIcon:FlxSprite;
 	var cancelLoadHint:FlxText;
+	static inline final CANCEL_SHADOW_PAD:Int = 16;
 	var _cancelTriggered:Bool = false;
 	var _loadingBgSprite:FlxSprite = null;
 	var _loadingOverlaySprites:Array<FlxSprite> = [];
@@ -721,6 +1328,7 @@ class LoadingState extends MusicBeatState
 			if (uliRunner != null) add(uliRunner);
 		}
 		super.create();
+		resetLoadingPerfTelemetry();
 
 		if (freeplayMode)
 		{
@@ -871,19 +1479,105 @@ class LoadingState extends MusicBeatState
 		#if !android
 		FlxG.mouse.visible = true;
 		#end
-		var btnW:Int = #if mobile 116 #else 126 #end;
-		var btnH:Int = #if mobile 38 #else 32 #end;
+		var isMob:Bool = #if mobile true #else false #end;
+		var btnW:Int = isMob ? 116 : 164;
+		var btnH:Int = isMob ? 40 : 42;
 		var bx:Float = FlxG.width - btnW - 18;
 		var by:Float = 14;
-		var label:String = #if mobile Language.getPhrase('loading_cancel', 'Cancel') #else Language.getPhrase('loading_cancel_esc', 'Cancel [ESC]') #end;
 
-		cancelLoadBtn = online.OnlineUiKit.styleModernButton(
-			new backend.ui.MiuixUI.MiuixButton(bx, by, btnW, btnH, label, function()
-			{
-				cancelLoading();
-			}, 0xBA242424, 0xE6C62828, 0xFFFFFFFF, 10, 13),
-			0xBA242424, 0xE6C62828, 0x38FFFFFF, 0xFFFFFFFF, 10
-		);
+		// Soft multi-pass drop shadow behind the pill so it stays legible over bright or moving backgrounds
+		var shW:Int = btnW + CANCEL_SHADOW_PAD * 2;
+		var shH:Int = btnH + CANCEL_SHADOW_PAD * 2;
+		var shBmp = new openfl.display.BitmapData(shW, shH, true, 0x00000000);
+		var shShape = new openfl.display.Shape();
+		var sg = shShape.graphics;
+		for (layer in 0...6)
+		{
+			var sp:Float = (5 - layer) * 2.2;
+			var a:Float = 0.05 + layer * 0.045;
+			sg.beginFill(0x02040A, a);
+			sg.drawRoundRect(CANCEL_SHADOW_PAD - sp, CANCEL_SHADOW_PAD + 3.0 - sp * 0.7, btnW + sp * 2.0, btnH + sp * 1.5, btnH + sp * 1.5, btnH + sp * 1.5);
+			sg.endFill();
+		}
+		shBmp.draw(shShape, null, null, null, null, true);
+		_cancelShadow = new FlxSprite(bx - CANCEL_SHADOW_PAD, by - CANCEL_SHADOW_PAD);
+		_cancelShadow.loadGraphic(shBmp, false, 0, 0, true);
+		try { shBmp.dispose(); } catch (_:Dynamic) {}
+		_cancelShadow.antialiasing = true;
+		_cancelShadow.scrollFactor.set();
+		add(_cancelShadow);
+
+		cancelLoadBtn = new flixel.group.FlxSpriteGroup(bx, by);
+		cancelLoadBtn.scrollFactor.set();
+
+		// High-contrast translucent dark glass (opaque enough to read cleanly over any loading screen)
+		var normBmp = online.OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, btnW, btnH, btnH * 0.5, 0xD6121620, 0x7AFFFFFF, 1.2, 0.14);
+		_cancelBgNormal = new FlxSprite(0, 0);
+		_cancelBgNormal.loadGraphic(normBmp, false, 0, 0, true);
+		try { normBmp.dispose(); } catch (_:Dynamic) {}
+		_cancelBgNormal.antialiasing = true;
+		cancelLoadBtn.add(_cancelBgNormal);
+
+		var hovBmp = online.OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, btnW, btnH, btnH * 0.5, 0xE63D1921, 0xB8FF8A94, 1.25, 0.18);
+		_cancelBgHover = new FlxSprite(0, 0);
+		_cancelBgHover.loadGraphic(hovBmp, false, 0, 0, true);
+		try { hovBmp.dispose(); } catch (_:Dynamic) {}
+		_cancelBgHover.antialiasing = true;
+		_cancelBgHover.alpha = 0;
+		cancelLoadBtn.add(_cancelBgHover);
+
+		// crisp 2x supersampled vector × icon
+		var iconSz = 14;
+		var xBmp = new openfl.display.BitmapData(iconSz * 2, iconSz * 2, true, 0x00000000);
+		var xSh = new openfl.display.Shape();
+		var xg = xSh.graphics;
+		xg.lineStyle(3.4, 0xFFFFFFFF, 0.98, false, openfl.display.LineScaleMode.NORMAL, openfl.display.CapsStyle.ROUND);
+		xg.moveTo(5.5, 5.5);
+		xg.lineTo(iconSz * 2 - 5.5, iconSz * 2 - 5.5);
+		xg.moveTo(iconSz * 2 - 5.5, 5.5);
+		xg.lineTo(5.5, iconSz * 2 - 5.5);
+		xBmp.draw(xSh, null, null, null, null, true);
+		cancelLoadIcon = new FlxSprite(isMob ? 18 : 22, (btnH - iconSz) * 0.5);
+		cancelLoadIcon.loadGraphic(xBmp, false, 0, 0, true);
+		try { xBmp.dispose(); } catch (_:Dynamic) {}
+		cancelLoadIcon.setGraphicSize(iconSz, iconSz);
+		cancelLoadIcon.updateHitbox();
+		cancelLoadIcon.antialiasing = true;
+		cancelLoadBtn.add(cancelLoadIcon);
+
+		var label:String = Language.getPhrase('loading_cancel', 'Cancel');
+		var labelTxt = new FlxText(isMob ? 38 : 44, (btnH - 21) * 0.5 - 1, isMob ? 64 : 62, label, 15);
+		labelTxt.setFormat(Paths.font('loadScreenBold.ttf'), 15, 0xFFFFFFFF, LEFT);
+		labelTxt.antialiasing = true;
+		cancelLoadBtn.add(labelTxt);
+
+		if (!isMob)
+		{
+			var keyW = 38;
+			var keyH = 22;
+			var keyX:Float = btnW - keyW - 14;
+			var keyY:Float = (btnH - keyH) * 0.5;
+			var keyBmp = new openfl.display.BitmapData(keyW, keyH, true, 0x00000000);
+			var keySh = new openfl.display.Shape();
+			var kg = keySh.graphics;
+			kg.beginFill(0xFFFFFF, 0.18);
+			kg.drawRoundRect(0.5, 0.5, keyW - 1, keyH - 1, 10, 10);
+			kg.endFill();
+			kg.lineStyle(1.0, 0xFFFFFF, 0.34);
+			kg.drawRoundRect(0.5, 0.5, keyW - 1, keyH - 1, 10, 10);
+			keyBmp.draw(keySh, null, null, null, null, true);
+			var keyBg = new FlxSprite(keyX, keyY);
+			keyBg.loadGraphic(keyBmp, false, 0, 0, true);
+			try { keyBmp.dispose(); } catch (_:Dynamic) {}
+			keyBg.antialiasing = true;
+			cancelLoadBtn.add(keyBg);
+
+			cancelLoadHint = new FlxText(keyX, keyY + 3, keyW, 'ESC', 10);
+			cancelLoadHint.setFormat(Paths.font('loadScreen.ttf'), 10, 0xEAF0F8FF, CENTER);
+			cancelLoadHint.antialiasing = true;
+			cancelLoadBtn.add(cancelLoadHint);
+		}
+
 		add(cancelLoadBtn);
 	}
 
@@ -899,6 +1593,8 @@ class LoadingState extends MusicBeatState
 
 		// invalidate active preload session so background threads abort without leaking RAM
 		loadSessionId++;
+		_disposeActiveUpload();
+		_clearPendingNativeBitmaps();
 		loaded = 0;
 		loadMax = 0;
 		decodedCount = 0;
@@ -911,6 +1607,8 @@ class LoadingState extends MusicBeatState
 		originalBitmapKeys.clear();
 		codenameBitmapTargets.clear();
 		pendingMainSounds = [];
+		pendingMainShaders = [];
+		_queuedShaderNames.clear();
 		_preExistingImageKeys.clear();
 		_preExistingSoundKeys.clear();
 		mutex.release();
@@ -1039,7 +1737,11 @@ class LoadingState extends MusicBeatState
 			uliExitCurtain.setPosition(0, 0);
 		}
 		if (cancelLoadBtn != null)
-			cancelLoadBtn.setPosition(FlxG.width - cancelLoadBtn.width - 18, 14);
+		{
+			var bx:Float = FlxG.width - cancelLoadBtn.width - 18;
+			cancelLoadBtn.setPosition(bx, 14);
+			if (_cancelShadow != null) _cancelShadow.setPosition(bx - CANCEL_SHADOW_PAD, 14 - CANCEL_SHADOW_PAD);
+		}
 		if (modernMode && usingDefaultVisuals)
 		{
 			uliBarW = FlxG.width - 64;
@@ -1173,6 +1875,20 @@ class LoadingState extends MusicBeatState
 
 		if (!transitioning)
 		{
+			if (cancelLoadBtn != null && cancelLoadBtn.active && cancelLoadBtn.visible)
+			{
+				var hovCancel:Bool = FlxG.mouse.overlaps(cancelLoadBtn);
+				var targetHovA:Float = hovCancel ? 1.0 : 0.0;
+				_cancelHoverAlpha += (targetHovA - _cancelHoverAlpha) * Math.min(1.0, elapsed * 14.0);
+				if (_cancelBgHover != null) _cancelBgHover.alpha = _cancelHoverAlpha;
+				if (_cancelBgNormal != null) _cancelBgNormal.alpha = 1.0 - _cancelHoverAlpha * 0.65;
+				if (hovCancel && FlxG.mouse.justPressed)
+				{
+					cancelLoading();
+					return;
+				}
+				_cancelWasHover = hovCancel;
+			}
 			if (FlxG.keys.justPressed.ESCAPE || controls.BACK #if android || FlxG.android.justReleased.BACK #end)
 			{
 				cancelLoading();
@@ -1240,8 +1956,27 @@ class LoadingState extends MusicBeatState
 			}
 			else
 			{
-				if (!_allAssetsReady && !finishedLoading && checkLoaded())
-					_allAssetsReady = true;
+				if (!_allAssetsReady && !finishedLoading)
+				{
+					var nowFrame:Float = haxe.Timer.stamp();
+					if (_ldLastFrameStamp > 0)
+					{
+						var gapMs:Float = (nowFrame - _ldLastFrameStamp) * 1000.0;
+						if (gapMs > _ldMaxFrameGapMs) _ldMaxFrameGapMs = gapMs;
+						if (gapMs >= 20.0)
+							backend.DebugTrace.code('LD:SLOW', '${_ldRound1(gapMs)}ms check=${_ldRound1(_ldLastCheckMs)}ms out=${_ldRound1(gapMs - _ldLastCheckMs)}ms tag=$_ldLastCheckTag after $lastLoadedAsset');
+					}
+					_ldLastFrameStamp = nowFrame;
+					_ldFrameCount++;
+					var chk0:Float = haxe.Timer.stamp();
+					var readyNow:Bool = checkLoaded();
+					_ldLastCheckMs = (haxe.Timer.stamp() - chk0) * 1000.0;
+					if (readyNow)
+					{
+						_allAssetsReady = true;
+						logLoadingPerfSummary('ready');
+					}
+				}
 
 				var totalUnits:Int = getTotalWorkUnits();
 				var doneUnits:Int = getDoneWorkUnits();
@@ -1263,6 +1998,7 @@ class LoadingState extends MusicBeatState
 									curPercent = 1;
 									_exitCurtainActive = true;
 									if (cancelLoadBtn != null) cancelLoadBtn.active = false;
+									if (_cancelShadow != null) _cancelShadow.visible = false;
 									if (uliExitCurtain != null)
 									{
 										uliExitCurtain.visible = true;
@@ -1283,6 +2019,11 @@ class LoadingState extends MusicBeatState
 								_exitCurtainFrames++;
 								if (_exitCurtainFrames >= 2)
 								{
+									if (benchAutoExit && Sys.getEnv('ULI_BENCH_ENTER') != '1')
+									{
+										backend.DebugTrace.code('LD:BENCH_DONE', 'exit=0');
+										#if sys Sys.exit(0); #end
+									}
 									_pendingDefaultExitFade = Std.isOfType(target, PlayState);
 									transitioning = true;
 									onLoad();
@@ -1296,6 +2037,11 @@ class LoadingState extends MusicBeatState
 							_readyFramesRendered++;
 							if (_readyFramesRendered >= 3)
 							{
+								if (benchAutoExit && Sys.getEnv('ULI_BENCH_ENTER') != '1')
+								{
+									backend.DebugTrace.code('LD:BENCH_DONE', 'exit=0');
+									#if sys Sys.exit(0); #end
+								}
 								transitioning = true;
 								onLoad();
 								return;
@@ -1499,6 +2245,8 @@ class LoadingState extends MusicBeatState
 
 	static function _loaded()
 	{
+		_disposeActiveUpload();
+		_clearPendingNativeBitmaps();
 		loaded = 0;
 		loadMax = 0;
 		decodedCount = 0;
@@ -1514,6 +2262,8 @@ class LoadingState extends MusicBeatState
 		originalBitmapKeys.clear();
 		codenameBitmapTargets.clear();
 		pendingMainSounds = [];
+		pendingMainShaders = [];
+		_queuedShaderNames.clear();
 		_preExistingImageKeys.clear();
 		_preExistingSoundKeys.clear();
 		mutex.release();
@@ -1521,6 +2271,52 @@ class LoadingState extends MusicBeatState
 
 	public static function checkLoaded():Bool
 	{
+		_ldLastCheckTag = 'idle';
+		if (_activeUpload != null)
+		{
+			_ldLastCheckTag = 'step:' + _activeUpload.cacheKey;
+			stepActiveUpload();
+			return false;
+		}
+
+		#if cpp
+		var natKey:String = null;
+		var natItem:{ptr:cpp.UInt64, w:Int, h:Int, workerDecodeMs:Float, cneId:String} = null;
+		mutex.acquire();
+		for (k in requestedNativeBitmaps.keys())
+		{
+			natKey = k;
+			natItem = requestedNativeBitmaps.get(k);
+			requestedNativeBitmaps.remove(k);
+			if (pendingNativeImages > 0) pendingNativeImages--;
+			break;
+		}
+		mutex.release();
+		if (natItem != null && natKey != null)
+		{
+			if (natItem.cneId != null && backend.CNECompact.CneAssets.hasCachedBitmap(natItem.cneId))
+			{
+				backend.NativeImageDecode.freePixelsAsync(natItem.ptr);
+				decodedCount++;
+			}
+			else if (natItem.cneId == null && Paths.isGraphicValid(Paths.currentTrackedAssets.get(natKey)))
+			{
+				backend.NativeImageDecode.freePixelsAsync(natItem.ptr);
+				if (!Paths.localTrackedAssets.contains(natKey)) Paths.localTrackedAssets.push(natKey);
+				decodedCount++;
+			}
+			else if (beginNativeSlicedUpload(natKey, natItem.cneId, natItem.ptr, natItem.w, natItem.h, natItem.workerDecodeMs))
+			{
+				_ldLastCheckTag = 'begin:' + natKey;
+				return false;
+			}
+			else
+			{
+				decodedCount++;
+			}
+		}
+		#end
+
 		var batch:Array<{cacheKey:String, bytes:haxe.io.Bytes, image:lime.graphics.Image, file:String, isAsset:Bool}> = [];
 		mutex.acquire();
 		var keys:Array<String> = [for (k in requestedBitmapBytes.keys()) k];
@@ -1539,21 +2335,45 @@ class LoadingState extends MusicBeatState
 		}
 		mutex.release();
 
+		var requeueRemaining = function(fromIdx:Int)
+		{
+			if (fromIdx >= batch.length) return;
+			mutex.acquire();
+			for (rem in fromIdx...batch.length)
+			{
+				var r = batch[rem];
+				if (!requestedBitmapBytes.exists(r.cacheKey))
+				{
+					requestedBitmapBytes.set(r.cacheKey, {bytes: r.bytes, image: r.image, file: r.file, isAsset: r.isAsset});
+					if (r.image != null || r.bytes != null) pendingDecodedImages++;
+					originalBitmapKeys.set(r.cacheKey, r.cacheKey);
+				}
+			}
+			mutex.release();
+		};
+
 		var startT:Float = haxe.Timer.stamp();
+		var didImageWork:Bool = false;
 		for (i in 0...batch.length)
 		{
+			didImageWork = true;
 			var item = batch[i];
+			_ldLastCheckTag = 'direct:' + item.cacheKey;
 			var cneAssetId:String = null;
 			mutex.acquire();
 			cneAssetId = codenameBitmapTargets.get(item.cacheKey);
-			if (cneAssetId != null)
-				codenameBitmapTargets.remove(item.cacheKey);
 			mutex.release();
 
+			var shortName:String = item.cacheKey;
+			var slashIdx:Int = shortName.lastIndexOf('/');
+			if (slashIdx >= 0) shortName = shortName.substr(slashIdx + 1);
+
+			var startedSliced = false;
 			if (cneAssetId != null)
 			{
 				if (!backend.CNECompact.CneAssets.hasCachedBitmap(cneAssetId))
 				{
+					var decStart:Float = haxe.Timer.stamp();
 					var bitmap:BitmapData = null;
 					try
 					{
@@ -1568,8 +2388,22 @@ class LoadingState extends MusicBeatState
 					{
 						bitmap = null;
 					}
+					var decodeMs:Float = (haxe.Timer.stamp() - decStart) * 1000.0;
+					item.bytes = null;
+					item.image = null;
+					if (bitmap != null && beginSlicedUpload(item.cacheKey, cneAssetId, bitmap, decodeMs))
+					{
+						mutex.acquire();
+						codenameBitmapTargets.remove(item.cacheKey);
+						mutex.release();
+						requeueRemaining(i + 1);
+						stepActiveUpload();
+						return false;
+					}
 					if (bitmap != null)
 					{
+						var upStart:Float = haxe.Timer.stamp();
+						var premulMs:Float = 0.0;
 						try
 						{
 							var cneLow = cneAssetId.toLowerCase();
@@ -1581,7 +2415,9 @@ class LoadingState extends MusicBeatState
 									bitmap.lock();
 									if (bitmap.__texture == null && bitmap.image != null)
 									{
+										var pm0:Float = haxe.Timer.stamp();
 										bitmap.image.premultiplied = true;
+										premulMs = (haxe.Timer.stamp() - pm0) * 1000.0;
 										bitmap.getTexture(FlxG.stage.context3D);
 									}
 									if (bitmap.__texture != null)
@@ -1599,12 +2435,23 @@ class LoadingState extends MusicBeatState
 							}
 						}
 						catch (_:Dynamic) {}
+						var uploadMs:Float = Math.max(0.0, (haxe.Timer.stamp() - upStart) * 1000.0 - premulMs);
+						_ldImagesCount++;
+						_ldTotalDecodeMs += decodeMs;
+						_ldTotalPremulMs += premulMs;
+						_ldTotalUploadMs += uploadMs;
+						if (decodeMs + premulMs + uploadMs >= 8.0 || bitmap.width * bitmap.height >= 262144)
+							trace('[LD:TEX] $shortName ${bitmap.width}x${bitmap.height} path=direct decode=${_ldRound1(decodeMs)}ms premul=${_ldRound1(premulMs)}ms upload=${_ldRound1(uploadMs)}ms');
 						backend.CNECompact.CneAssets.cacheExternalBitmap(cneAssetId, bitmap);
 					}
 				}
+				mutex.acquire();
+				codenameBitmapTargets.remove(item.cacheKey);
+				mutex.release();
 			}
 			else if (!Paths.isGraphicValid(Paths.currentTrackedAssets.get(item.cacheKey)))
 			{
+				var decStart:Float = haxe.Timer.stamp();
 				var bitmap:BitmapData = null;
 				try
 				{
@@ -1619,59 +2466,108 @@ class LoadingState extends MusicBeatState
 				{
 					bitmap = null;
 				}
+				var decodeMs:Float = (haxe.Timer.stamp() - decStart) * 1000.0;
+				item.bytes = null;
+				item.image = null;
 				var allowGpuDecode = !item.cacheKey.contains('icons/');
+				if (bitmap != null && allowGpuDecode && beginSlicedUpload(item.cacheKey, null, bitmap, decodeMs))
+				{
+					startedSliced = true;
+					requeueRemaining(i + 1);
+					stepActiveUpload();
+					return false;
+				}
+				var upStart:Float = haxe.Timer.stamp();
 				if (bitmap == null || Paths.cacheBitmap(item.cacheKey, null, bitmap, allowGpuDecode, item.cacheKey) == null)
 					trace('failed to cache image ${item.cacheKey}');
+				var uploadMs:Float = (haxe.Timer.stamp() - upStart) * 1000.0;
+				_ldImagesCount++;
+				_ldTotalDecodeMs += decodeMs;
+				_ldTotalUploadMs += uploadMs;
+				if (bitmap != null && (decodeMs + uploadMs >= 8.0 || bitmap.width * bitmap.height >= 262144))
+					trace('[LD:TEX] $shortName ${bitmap.width}x${bitmap.height} path=direct decode=${_ldRound1(decodeMs)}ms upload=${_ldRound1(uploadMs)}ms');
 			}
 			else
 			{
 				if (!Paths.localTrackedAssets.contains(item.cacheKey))
 					Paths.localTrackedAssets.push(item.cacheKey);
 			}
-			item.bytes = null;
-			item.image = null;
-			decodedCount++;
-			var shortName:String = item.cacheKey;
-			var slashIdx:Int = shortName.lastIndexOf('/');
-			if (slashIdx >= 0) shortName = shortName.substr(slashIdx + 1);
-			lastLoadedAsset = 'texture $shortName';
-
-			if ((haxe.Timer.stamp() - startT) >= 0.012 && i + 1 < batch.length)
+			if (!startedSliced)
 			{
-				mutex.acquire();
-				for (rem in (i + 1)...batch.length)
-				{
-					var r = batch[rem];
-					if (!requestedBitmapBytes.exists(r.cacheKey))
-					{
-						requestedBitmapBytes.set(r.cacheKey, {bytes: r.bytes, image: r.image, file: r.file, isAsset: r.isAsset});
-						if (r.image != null || r.bytes != null) pendingDecodedImages++;
-						originalBitmapKeys.set(r.cacheKey, r.cacheKey);
-					}
-				}
-				mutex.release();
+				item.bytes = null;
+				item.image = null;
+				decodedCount++;
+				lastLoadedAsset = 'texture $shortName';
+			}
+
+			if ((haxe.Timer.stamp() - startT) >= getFrameUploadBudgetSec() && i + 1 < batch.length)
+			{
+				requeueRemaining(i + 1);
 				return false;
 			}
 		}
 
-		// drain audio decode jobs on the MAIN THREAD
-		var soundBatch:Array<{file:String, baseFile:String, bytes:haxe.io.Bytes, cneId:String, label:String}> = [];
-		mutex.acquire();
-		var maxSoundsThisFrame:Int = #if android 1 #else 2 #end;
-		while (pendingMainSounds.length > 0 && soundBatch.length < maxSoundsThisFrame)
-			soundBatch.push(pendingMainSounds.shift());
-		mutex.release();
+		// drain audio decode jobs on the MAIN THREAD (only on frames with no image work and remaining budget)
+		var soundBatch:Array<{file:String, baseFile:String, bytes:haxe.io.Bytes, cneId:String, label:String, #if cpp pcmPtr:cpp.UInt64, pcmLen:Int, pcmCh:Int, pcmRate:Int #end}> = [];
+		if (!didImageWork && (haxe.Timer.stamp() - startT) < getFrameUploadBudgetSec())
+		{
+			mutex.acquire();
+			var maxSoundsThisFrame:Int = 1;
+			while (pendingMainSounds.length > 0 && soundBatch.length < maxSoundsThisFrame)
+				soundBatch.push(pendingMainSounds.shift());
+			mutex.release();
+		}
 		for (sJob in soundBatch)
 		{
 			if (sJob == null || sJob.file == null) continue;
+			_ldLastCheckTag = 'snd:' + sJob.file;
+			#if cpp
+			var predecodedSnd:Sound = null;
+			var hadPcm:Bool = (sJob.pcmPtr != 0 && sJob.pcmLen > 0 && sJob.pcmCh > 0 && sJob.pcmRate > 0);
+			if (hadPcm)
+			{
+				var st0:Float = haxe.Timer.stamp();
+				var cpMs:Float = 0.0;
+				var abMs:Float = 0.0;
+				try
+				{
+					var pcmBytes:haxe.io.Bytes = haxe.io.Bytes.alloc(sJob.pcmLen);
+					backend.NativeImageDecode.copyPcm(sJob.pcmPtr, pcmBytes, sJob.pcmLen);
+					cpMs = (haxe.Timer.stamp() - st0) * 1000.0;
+					var st1:Float = haxe.Timer.stamp();
+					var ab = new lime.media.AudioBuffer();
+					ab.channels = sJob.pcmCh;
+					ab.sampleRate = sJob.pcmRate;
+					ab.bitsPerSample = 16;
+					ab.data = lime.utils.UInt8Array.fromBytes(pcmBytes, 0, pcmBytes.length);
+					predecodedSnd = Sound.fromAudioBuffer(ab);
+					abMs = (haxe.Timer.stamp() - st1) * 1000.0;
+				}
+				catch (e:Dynamic)
+				{
+					predecodedSnd = null;
+					backend.DebugTrace.code('LD:SND_ERR', '${sJob.file} err=$e');
+				}
+				if (cpMs + abMs >= 8.0 || predecodedSnd == null)
+					backend.DebugTrace.code('LD:SND', '${sJob.file} stb_ok=${predecodedSnd != null} len=${sJob.pcmLen} copy=${_ldRound1(cpMs)}ms fromAb=${_ldRound1(abMs)}ms');
+				backend.NativeImageDecode.freePcmAsync(sJob.pcmPtr);
+				sJob.pcmPtr = 0;
+			}
+			else if (sJob.file != null && sJob.file.toLowerCase().endsWith('.ogg') && sJob.bytes != null && sJob.bytes.length >= 131072)
+			{
+				backend.DebugTrace.code('LD:SND', '${sJob.file} stb_miss=true bytes=${sJob.bytes.length}');
+			}
+			#end
 			if (sJob.cneId != null)
 			{
 				if (!backend.CNECompact.CneAssets.hasCachedSound(sJob.cneId))
 				{
-					var cneSnd:Sound = null;
+					var cneSnd:Sound = #if cpp predecodedSnd #else null #end;
 					try
 					{
-						if (sJob.bytes != null)
+						if (cneSnd == null && sJob.file != null && sJob.file.toLowerCase().endsWith('.ogg'))
+							cneSnd = Paths.tryLoadStreamedOggPath(sJob.file);
+						if (cneSnd == null && sJob.bytes != null && sJob.bytes.length < 131072)
 						{
 							var ab = Paths.safeAudioBufferFromBytes(sJob.bytes);
 							if (ab != null) cneSnd = Sound.fromAudioBuffer(ab);
@@ -1689,8 +2585,10 @@ class LoadingState extends MusicBeatState
 			}
 			if (!Paths.currentTrackedSounds.exists(sJob.file) || Paths.currentTrackedSounds.get(sJob.file) == null)
 			{
-				var snd:Sound = null;
-				if (sJob.bytes != null)
+				var snd:Sound = #if cpp predecodedSnd #else null #end;
+				if (snd == null && sJob.file != null && sJob.file.toLowerCase().endsWith('.ogg'))
+					snd = Paths.tryLoadStreamedOggPath(sJob.file);
+				if (snd == null && sJob.bytes != null && sJob.bytes.length < 131072)
 				{
 					try
 					{
@@ -1702,7 +2600,12 @@ class LoadingState extends MusicBeatState
 				if (snd == null)
 					snd = Paths.tryLoadSoundPath(sJob.file);
 				if (snd == null && sJob.baseFile != null && sJob.baseFile != sJob.file)
-					snd = Paths.tryLoadSoundPath(sJob.baseFile);
+				{
+					if (sJob.baseFile.toLowerCase().endsWith('.ogg'))
+						snd = Paths.tryLoadStreamedOggPath(sJob.baseFile);
+					if (snd == null)
+						snd = Paths.tryLoadSoundPath(sJob.baseFile);
+				}
 				if (snd != null)
 					Paths.currentTrackedSounds.set(sJob.file, snd);
 			}
@@ -1715,10 +2618,36 @@ class LoadingState extends MusicBeatState
 			lastLoadedAsset = 'sound $sName';
 		}
 
+		// drain GPU shader precompilation on the MAIN GL THREAD (1 shader per frame when no image/sound work ran)
+		if (!didImageWork && soundBatch.length == 0 && (haxe.Timer.stamp() - startT) < getFrameUploadBudgetSec())
+		{
+			var shJob:{name:String, frag:String, vert:String} = null;
+			mutex.acquire();
+			if (pendingMainShaders.length > 0)
+				shJob = pendingMainShaders.shift();
+			mutex.release();
+			if (shJob != null)
+			{
+				_ldLastCheckTag = 'shader:' + shJob.name;
+				var shT0:Float = haxe.Timer.stamp();
+				var shOk:Bool = shaders.ErrorHandledShader.ErrorHandledRuntimeShader.precompileGL(shJob.name, shJob.frag, shJob.vert);
+				var shMs:Float = (haxe.Timer.stamp() - shT0) * 1000.0;
+				if (shMs >= 1.0 || !shOk)
+					backend.DebugTrace.code('LD:SHADER', '${shJob.name} dt=${_ldRound1(shMs)}ms ok=$shOk');
+				lastLoadedAsset = 'shader ${shJob.name}';
+			}
+		}
+
 		mutex.acquire();
 		var hasPendingBitmaps:Bool = requestedBitmapBytes.keys().hasNext();
+		#if cpp
+		var hasPendingNative:Bool = requestedNativeBitmaps.keys().hasNext();
+		#else
+		var hasPendingNative:Bool = false;
+		#end
 		var hasPendingSounds = (pendingMainSounds.length > 0);
-		var isDone = (loaded >= loadMax && initialThreadCompleted && !hasPendingBitmaps && !hasPendingSounds);
+		var hasPendingShaders = (pendingMainShaders.length > 0);
+		var isDone = (loaded >= loadMax && initialThreadCompleted && !hasPendingBitmaps && !hasPendingNative && !hasPendingSounds && !hasPendingShaders && _activeUpload == null);
 		mutex.release();
 		return isDone;
 	}
@@ -1814,6 +2743,10 @@ class LoadingState extends MusicBeatState
 	public static function prepareToCodenameSong(?intrusive:Bool = #if SHOW_LOADING_SCREEN true #else false #end):Void
 	{
 		loadSessionId++;
+		_disposeActiveUpload();
+		_clearPendingNativeBitmaps();
+		if (FlxG.stage != null && FlxG.stage.context3D != null)
+			_cachedMaxTexDim = Paths.getHardwareMaxTextureSize();
 		var session:Int = loadSessionId;
 		isIntrusive = intrusive;
 		_ensurePool();
@@ -1831,6 +2764,8 @@ class LoadingState extends MusicBeatState
 		originalBitmapKeys.clear();
 		codenameBitmapTargets.clear();
 		pendingMainSounds = [];
+		pendingMainShaders = [];
+		_queuedShaderNames.clear();
 		_preExistingImageKeys.clear();
 		_preExistingSoundKeys.clear();
 		mutex.release();
@@ -2083,16 +3018,54 @@ class LoadingState extends MusicBeatState
 
 			if (ClientPrefs.data.shaders)
 			{
+				// Also discover all .frag shaders inside the Codename mod's shaders/ folder (catches dynamic shader names)
+				try
+				{
+					var cneAdded:Int = 0;
+					for (shFolder in ['shaders', 'songs/' + songName + '/shaders'])
+					{
+						for (id in backend.CNECompact.CnePaths.getFolderContent(shFolder, true, backend.CNECompact.CneAssetSource.MODS))
+						{
+							if (cneAdded >= 64) break;
+							if (id == null) continue;
+							var low = id.toLowerCase();
+							if (low.endsWith('.frag'))
+							{
+								var rel:String = id.replace('\\', '/');
+								var shIdx:Int = rel.toLowerCase().indexOf('shaders/');
+								var subName:String = (shIdx >= 0) ? rel.substr(shIdx + 8) : haxe.io.Path.withoutDirectory(rel);
+								subName = subName.substr(0, subName.length - 5);
+								if (subName.length > 0 && !shaderWarm.contains(subName))
+								{
+									shaderWarm.push(subName);
+									cneAdded++;
+								}
+							}
+						}
+					}
+				}
+				catch (_:Dynamic) {}
+
 				for (shName in shaderWarm)
 				{
 					try
 					{
+						var fTxt:String = null;
+						var vTxt:String = null;
 						var fPath = backend.CNECompact.CnePaths.fragShader(shName);
 						if (backend.CNECompact.CneAssets.exists(fPath))
-							shaders.ShaderCompat.transpileFragment(backend.CNECompact.CneAssets.getText(fPath));
+						{
+							fTxt = backend.CNECompact.CneAssets.getText(fPath);
+							if (fTxt != null) shaders.ShaderCompat.transpileFragment(fTxt);
+						}
 						var vPath = backend.CNECompact.CnePaths.vertShader(shName);
 						if (backend.CNECompact.CneAssets.exists(vPath))
-							shaders.ShaderCompat.transpileVertex(backend.CNECompact.CneAssets.getText(vPath));
+						{
+							vTxt = backend.CNECompact.CneAssets.getText(vPath);
+							if (vTxt != null) shaders.ShaderCompat.transpileVertex(vTxt);
+						}
+						if (fTxt != null || vTxt != null)
+							queueShaderPrecompile(shName, fTxt, vTxt);
 					}
 					catch (_:Dynamic) {}
 				}
@@ -2133,10 +3106,38 @@ class LoadingState extends MusicBeatState
 							if (session != loadSessionId) return;
 							var rawSndBytes:haxe.io.Bytes = null;
 							try { rawSndBytes = sys.io.File.getBytes(preResolvedDisk); } catch (_:Dynamic) { rawSndBytes = null; }
+							#if cpp
+							var pcmPtr:cpp.UInt64 = 0;
+							var pcmLen:Int = 0;
+							var pcmCh:Int = 0;
+							var pcmRate:Int = 0;
+							if (!Paths.isAudioStreamingEnabled() && rawSndBytes != null && preResolvedDisk.toLowerCase().endsWith('.ogg'))
+							{
+								var dec = backend.NativeImageDecode.decodeOggOffThread(rawSndBytes);
+								if (dec != null)
+								{
+									pcmPtr = dec.ptr;
+									pcmLen = dec.byteLen;
+									pcmCh = dec.channels;
+									pcmRate = dec.sampleRate;
+									rawSndBytes = null;
+								}
+							}
+							var queued = false;
+							mutex.acquire();
+							if (session == loadSessionId)
+							{
+								pendingMainSounds.push({file: preResolvedDisk, baseFile: null, bytes: rawSndBytes, cneId: aItem.id, label: aItem.label, pcmPtr: pcmPtr, pcmLen: pcmLen, pcmCh: pcmCh, pcmRate: pcmRate});
+								queued = true;
+							}
+							mutex.release();
+							if (!queued && pcmPtr != 0) backend.NativeImageDecode.freePcmAsync(pcmPtr);
+							#else
 							mutex.acquire();
 							if (session == loadSessionId)
 								pendingMainSounds.push({file: preResolvedDisk, baseFile: null, bytes: rawSndBytes, cneId: aItem.id, label: aItem.label});
 							mutex.release();
+							#end
 						}
 						#end
 					}
@@ -2165,17 +3166,54 @@ class LoadingState extends MusicBeatState
 							waitImageQueueSlot(session);
 							if (session != loadSessionId) return;
 							var bytes = sys.io.File.getBytes(diskPath);
-							var decImg:lime.graphics.Image = null;
 							var cKey = 'cne::' + iItem.id;
-							mutex.acquire();
-							if (session == loadSessionId)
+							var usedNative = false;
+							#if cpp
+							if (bytes != null && canUseNativeOffThread(cKey, iItem.id))
 							{
-								requestedBitmapBytes.set(cKey, {bytes: bytes, image: decImg, file: diskPath, isAsset: false});
-								if (decImg != null || bytes != null) pendingDecodedImages++;
-								originalBitmapKeys.set(cKey, cKey);
-								codenameBitmapTargets.set(cKey, iItem.id);
+								if (acquireNativeDecodeSlot(session))
+								{
+									var nat = null;
+									var wt0:Float = haxe.Timer.stamp();
+									var maxDim:Int = (_cachedMaxTexDim > 0) ? _cachedMaxTexDim : 8192;
+									try { nat = backend.NativeImageDecode.decodeLargeOffThread(bytes, 131072, maxDim); }
+									catch (_:Dynamic) { nat = null; }
+									releaseNativeDecodeSlot();
+									if (session != loadSessionId)
+									{
+										if (nat != null) backend.NativeImageDecode.freePixels(nat.ptr);
+										return;
+									}
+									if (nat != null)
+									{
+										var wMs:Float = (haxe.Timer.stamp() - wt0) * 1000.0;
+										bytes = null;
+										mutex.acquire();
+										if (session == loadSessionId)
+										{
+											requestedNativeBitmaps.set(cKey, {ptr: nat.ptr, w: nat.w, h: nat.h, workerDecodeMs: wMs, cneId: iItem.id});
+											pendingNativeImages++;
+											usedNative = true;
+										}
+										mutex.release();
+										if (!usedNative) backend.NativeImageDecode.freePixels(nat.ptr);
+									}
+								}
 							}
-							mutex.release();
+							#end
+							if (!usedNative)
+							{
+								var decImg:lime.graphics.Image = null;
+								mutex.acquire();
+								if (session == loadSessionId)
+								{
+									requestedBitmapBytes.set(cKey, {bytes: bytes, image: decImg, file: diskPath, isAsset: false});
+									if (decImg != null || bytes != null) pendingDecodedImages++;
+									originalBitmapKeys.set(cKey, cKey);
+									codenameBitmapTargets.set(cKey, iItem.id);
+								}
+								mutex.release();
+							}
 							decoded = true;
 						}
 						#end
@@ -2234,6 +3272,10 @@ class LoadingState extends MusicBeatState
 	public static function prepareToSong(?intrusive:Bool = #if SHOW_LOADING_SCREEN true #else false #end)
 	{
 		loadSessionId++;
+		_disposeActiveUpload();
+		_clearPendingNativeBitmaps();
+		if (FlxG.stage != null && FlxG.stage.context3D != null)
+			_cachedMaxTexDim = Paths.getHardwareMaxTextureSize();
 		var session:Int = loadSessionId;
 		var snapModDir:String = (Mods.currentModDirectory != null) ? Mods.currentModDirectory : '';
 		var snapOnlineMatch:Bool = online.OnlineManager.isInMatch();
@@ -2279,6 +3321,8 @@ class LoadingState extends MusicBeatState
 		}
 
 		_startPool();
+		_disposeActiveUpload();
+		_clearPendingNativeBitmaps();
 		imagesToPrepare = [];
 		soundsToPrepare = [];
 		musicToPrepare = [];
@@ -2289,6 +3333,8 @@ class LoadingState extends MusicBeatState
 		originalBitmapKeys.clear();
 		codenameBitmapTargets.clear();
 		pendingMainSounds = [];
+		pendingMainShaders = [];
+		_queuedShaderNames.clear();
 		_preExistingImageKeys = new Map();
 		for (k in Paths.currentTrackedAssets.keys())
 		{
@@ -2456,6 +3502,8 @@ class LoadingState extends MusicBeatState
 				scriptSnds.push('missnote2');
 				scriptSnds.push('missnote3');
 			}
+			// Preload pauseMusic off-thread via stb_vorbis (or stream when audioStreaming is on)
+			// so PlayState.create() and the first PauseSubState open both hit cache in 0ms.
 			var pauseMusic:String = (substates.PauseSubState.songName != null)
 				? substates.PauseSubState.songName
 				: Paths.formatToSongPath(ClientPrefs.data.pauseMusic);
@@ -2558,15 +3606,17 @@ class LoadingState extends MusicBeatState
 			preloadCharacter(player1, prefixVocals, notesOnly);
 			if (!dontPreloadDefaultVoices && prefixVocals != null)
 			{
-				if(Paths.fileExists('$prefixVocals-Player.${Paths.SOUND_EXT}', SOUND, false, 'songs') && Paths.fileExists('$prefixVocals-Opponent.${Paths.SOUND_EXT}', SOUND, false, 'songs'))
+				var hasPlayerV:Bool = Paths.fileExists('$prefixVocals-Player.${Paths.SOUND_EXT}', SOUND, false, 'songs');
+				var hasOppV:Bool = Paths.fileExists('$prefixVocals-Opponent.${Paths.SOUND_EXT}', SOUND, false, 'songs');
+				if (hasPlayerV) songsToPrepare.push('$prefixVocals-Player');
+				if (hasOppV) songsToPrepare.push('$prefixVocals-Opponent');
+				if (!hasPlayerV && !hasOppV)
 				{
-					songsToPrepare.push('$prefixVocals-Player');
-					songsToPrepare.push('$prefixVocals-Opponent');
+					if (Paths.fileExists('$prefixVocals.${Paths.SOUND_EXT}', SOUND, false, 'songs'))
+						songsToPrepare.push(prefixVocals);
+					else if (internalSongSlug != folder && Paths.fileExists('$folder/Voices.${Paths.SOUND_EXT}', SOUND, false, 'songs'))
+						songsToPrepare.push('$folder/Voices');
 				}
-				else if(Paths.fileExists('$prefixVocals.${Paths.SOUND_EXT}', SOUND, false, 'songs'))
-					songsToPrepare.push(prefixVocals);
-				else if(internalSongSlug != folder && Paths.fileExists('$folder/Voices.${Paths.SOUND_EXT}', SOUND, false, 'songs'))
-					songsToPrepare.push('$folder/Voices');
 			}
 
 			if (notesOnly)
@@ -2792,8 +3842,9 @@ class LoadingState extends MusicBeatState
 		{
 			try
 			{
-				if (!FileSystem.exists(folder) || !FileSystem.isDirectory(folder)) continue;
-				for (file in FileSystem.readDirectory(folder))
+				var probeDir:String = (folder.length > 1 && (folder.endsWith('/') || folder.endsWith('\\'))) ? folder.substr(0, folder.length - 1) : folder;
+				if (!FileSystem.exists(probeDir) || !FileSystem.isDirectory(probeDir)) continue;
+				for (file in FileSystem.readDirectory(probeDir))
 				{
 					var low = file.toLowerCase();
 					if (low == 'shop.lua' && curSongSlug != 'shop')
@@ -2802,10 +3853,18 @@ class LoadingState extends MusicBeatState
 					{
 						try
 						{
-							var content = File.getContent(folder + file);
+							var beforeN:Int = imgs.length;
+							var fullP:String = probeDir + '/' + file;
+							var content = File.getContent(fullP);
 							scanScriptText(content, imgs, snds, mscs, extraChars, shaders);
+							if (relDir.startsWith('data/'))
+								backend.DebugTrace.code('LD:SCRIPT', '$file +${imgs.length - beforeN} imgs');
 						}
-						catch (_:Dynamic) {}
+						catch (e:Dynamic)
+						{
+							if (relDir.startsWith('data/'))
+								backend.DebugTrace.code('LD:SCRIPT_ERR', '$file err=$e');
+						}
 					}
 				}
 			}
@@ -2876,8 +3935,8 @@ class LoadingState extends MusicBeatState
 			pos = mp.pos + mp.len;
 		}
 
-		// Shaders: initLuaShader('name'), createRuntimeShader('name'), setSpriteShader('obj', 'name')
-		var sh1Re = ~/(?:initLuaShader|createRuntimeShader)\s*\(\s*['"]([^'"]+)['"]/g;
+		// Shaders: initLuaShader('name'), createRuntimeShader('name'), setSpriteShader('obj', 'name'), ScriptedFlxRuntimeShader.init('name'), Paths.shaderFragment('name')
+		var sh1Re = ~/(?:initLuaShader|createRuntimeShader|ScriptedFlxRuntimeShader\.init|Paths\.shaderFragment)\s*\(\s*['"]([^'"]+)['"]/g;
 		pos = 0;
 		while (sh1Re.matchSub(code, pos))
 		{
@@ -2893,25 +3952,163 @@ class LoadingState extends MusicBeatState
 			var mp = sh2Re.matchedPos();
 			pos = mp.pos + mp.len;
 		}
+
+		// Inline GLSL shaders inside scripts (Lua [[...]], HScript/V-Slice "..." / '...')
+		if (ClientPrefs.data.shaders && code.indexOf('void main') >= 0 && (code.indexOf('gl_FragColor') >= 0 || code.indexOf('flixel_texture2D') >= 0))
+			extractInlineShadersFromCode('inline_script', code);
+	}
+
+	static function extractInlineShadersFromCode(srcLabel:String, code:String)
+	{
+		if (code == null || code.length == 0) return;
+		var idx:Int = 0;
+		inline function tryQueueGlsl(raw:String)
+		{
+			if (raw == null || raw.length < 40) return;
+			if (raw.indexOf('void main') < 0 || (raw.indexOf('gl_FragColor') < 0 && raw.indexOf('flixel_texture2D') < 0)) return;
+			var unesc:String = raw.replace('\\n', '\n').replace('\\r', '\r').replace('\\t', '\t').replace('\\"', '"').replace("\\'", "'");
+			try { shaders.ShaderCompat.transpileFragment(unesc); } catch (_:Dynamic) {}
+			idx++;
+			var sig:String = haxe.crypto.Md5.encode(unesc).substr(0, 8);
+			queueShaderPrecompile('${srcLabel}_inline_${sig}', unesc, null);
+		}
+		// Match Lua long strings [[ ... ]] or [=[ ... ]=]
+		var luaLongRe = ~/\[(=*)\[([\s\S]*?)\]\1\]/g;
+		var pos:Int = 0;
+		while (luaLongRe.matchSub(code, pos))
+		{
+			tryQueueGlsl(luaLongRe.matched(2));
+			var mp = luaLongRe.matchedPos();
+			pos = mp.pos + mp.len;
+		}
+		// Match multi-line or escaped single/double-quoted GLSL literals in HScript/V-Slice
+		var strRe = ~/(?:"((?:\\.|[^"\\]){40,})"|'((?:\\.|[^'\\]){40,})')/g;
+		pos = 0;
+		while (strRe.matchSub(code, pos))
+		{
+			var m:String = strRe.matched(1);
+			if (m == null) m = strRe.matched(2);
+			tryQueueGlsl(m);
+			var mp = strRe.matchedPos();
+			pos = mp.pos + mp.len;
+		}
+	}
+
+	static function queueShaderPrecompile(name:String, frag:String, vert:String)
+	{
+		if (name == null || name.length == 0) return;
+		if ((frag == null || frag.length == 0) && (vert == null || vert.length == 0)) return;
+		var key:String = name.toLowerCase();
+		mutex.acquire();
+		if (!_queuedShaderNames.exists(key))
+		{
+			_queuedShaderNames.set(key, true);
+			pendingMainShaders.push({name: name, frag: frag, vert: vert});
+		}
+		mutex.release();
 	}
 
 	static function warmShaderCache(shaderNames:Array<String>)
 	{
-		if (shaderNames == null || shaderNames.length == 0 || !ClientPrefs.data.shaders) return;
-		for (name in shaderNames)
+		if (!ClientPrefs.data.shaders) return;
+		var names:Array<String> = (shaderNames != null) ? shaderNames.copy() : [];
+		var folders:Array<String> = Mods.directoriesWithFile(Paths.getSharedPath(), 'shaders/');
+		#if (MODS_ALLOWED && sys)
+		var modDir:String = Mods.currentModDirectory;
+		if (modDir != null && modDir.length > 0)
+		{
+			var directCount:Int = 0;
+			function scanFragDir(dir:String, depth:Int)
+			{
+				if (depth > 5 || directCount >= 64) return;
+				try
+				{
+					for (entry in FileSystem.readDirectory(dir))
+					{
+						if (directCount >= 64) break;
+						if (entry.startsWith('.')) continue;
+						var full:String = dir + entry;
+						if (FileSystem.isDirectory(full))
+						{
+							scanFragDir(full + '/', depth + 1);
+						}
+						else if (entry.toLowerCase().endsWith('.frag'))
+						{
+							var bn:String = entry.substr(0, entry.length - 5);
+							var vPath:String = full.substr(0, full.length - 5) + '.vert';
+							var frag:String = safeReadTextOnWorker(full);
+							var vert:String = FileSystem.exists(vPath) ? safeReadTextOnWorker(vPath) : null;
+							if (frag != null) shaders.ShaderCompat.transpileFragment(frag);
+							if (vert != null) shaders.ShaderCompat.transpileVertex(vert);
+							if (frag != null || vert != null)
+							{
+								queueShaderPrecompile(bn, frag, vert);
+								directCount++;
+							}
+						}
+					}
+				}
+				catch (_:Dynamic) {}
+			}
+
+			for (subSh in ['/shaders/', '/shared/shaders/', '/preload/shaders/'])
+			{
+				var localShaders:String = Paths.mods(modDir + subSh);
+				if (FileSystem.exists(localShaders) && FileSystem.isDirectory(localShaders))
+				{
+					folders.remove(localShaders);
+					folders.insert(0, localShaders);
+					scanFragDir(localShaders, 0);
+				}
+			}
+
+			// Also scan V-Slice / HScript scripts/shaders/*.hxc for inline GLSL shaders
+			var inlineCount:Int = 0;
+			for (subSc in ['/scripts/shaders/', '/shared/scripts/shaders/', '/preload/scripts/shaders/'])
+			{
+				var scDir:String = Paths.mods(modDir + subSc);
+				if (!FileSystem.exists(scDir) || !FileSystem.isDirectory(scDir)) continue;
+				try
+				{
+					for (entry in FileSystem.readDirectory(scDir))
+					{
+						if (inlineCount >= 32) break;
+						var low:String = entry.toLowerCase();
+						if (!low.endsWith('.hxc') && !low.endsWith('.hx')) continue;
+						var full:String = scDir + entry;
+						if (FileSystem.isDirectory(full)) continue;
+						var txt:String = safeReadTextOnWorker(full);
+						if (txt != null && txt.indexOf('void main') >= 0)
+						{
+							extractInlineShadersFromCode(haxe.io.Path.withoutExtension(entry), txt);
+							inlineCount++;
+						}
+					}
+				}
+				catch (_:Dynamic) {}
+			}
+		}
+		#end
+		if (names.length == 0) return;
+		for (name in names)
 		{
 			try
 			{
-				for (folder in Mods.directoriesWithFile(Paths.getSharedPath(), 'shaders/'))
+				for (folder in folders)
 				{
-					var frag = safeReadTextOnWorker(folder + name + '.frag');
+					var fragPath:String = states.PlayState.findShaderFile(folder, name, 'frag');
+					var vertPath:String = states.PlayState.findShaderFile(folder, name, 'vert');
+					var frag:String = (fragPath != null) ? safeReadTextOnWorker(fragPath) : null;
+					var vert:String = (vertPath != null) ? safeReadTextOnWorker(vertPath) : null;
 					if (frag != null)
 						shaders.ShaderCompat.transpileFragment(frag);
-					var vert = safeReadTextOnWorker(folder + name + '.vert');
 					if (vert != null)
 						shaders.ShaderCompat.transpileVertex(vert);
 					if (frag != null || vert != null)
+					{
+						queueShaderPrecompile(name, frag, vert);
 						break;
+					}
 				}
 			}
 			catch (_:Dynamic) {}
@@ -2981,7 +4178,12 @@ class LoadingState extends MusicBeatState
 			if(member.endsWith('/') || (!Paths.fileExists(myKey, type, false, parentFolder) && (doTrace = true)))
 			{
 				arr.remove(member);
-				if(doTrace) trace('Removed invalid $prefix: $member');
+				if(doTrace)
+				{
+					trace('Removed invalid $prefix: $member');
+					if (prefix == 'images')
+						backend.DebugTrace.code('LD:DROP', '$myKey mod=${Mods.currentModDirectory}');
+				}
 			}
 			else i++;
 		}
@@ -2993,6 +4195,7 @@ class LoadingState extends MusicBeatState
 		loaded = 0;
 		decodeTotal = imagesToPrepare.length;
 		decodedCount = 0;
+		backend.DebugTrace.code('LD:QUEUE', 'imgs=${imagesToPrepare.length} snds=${soundsToPrepare.length} mscs=${musicToPrepare.length} songs=${songsToPrepare.length} mod=$modDir');
 
 		//then start threads
 		_threadFunc(modDir);
@@ -3175,10 +4378,39 @@ class LoadingState extends MusicBeatState
 		catch (_:Dynamic) { rawBytes = null; }
 		#end
 
+		#if cpp
+		var pcmPtr:cpp.UInt64 = 0;
+		var pcmLen:Int = 0;
+		var pcmCh:Int = 0;
+		var pcmRate:Int = 0;
+		var usedFile:String = (rawBytes != null && FileSystem.exists(file)) ? file : (baseFile != null ? baseFile : file);
+		if (!Paths.isAudioStreamingEnabled() && rawBytes != null && usedFile != null && usedFile.toLowerCase().endsWith('.ogg'))
+		{
+			var dec = backend.NativeImageDecode.decodeOggOffThread(rawBytes);
+			if (dec != null)
+			{
+				pcmPtr = dec.ptr;
+				pcmLen = dec.byteLen;
+				pcmCh = dec.channels;
+				pcmRate = dec.sampleRate;
+				rawBytes = null;
+			}
+		}
+		var queued = false;
+		mutex.acquire();
+		if (session == loadSessionId)
+		{
+			pendingMainSounds.push({file: file, baseFile: baseFile, bytes: rawBytes, cneId: null, label: null, pcmPtr: pcmPtr, pcmLen: pcmLen, pcmCh: pcmCh, pcmRate: pcmRate});
+			queued = true;
+		}
+		mutex.release();
+		if (!queued && pcmPtr != 0) backend.NativeImageDecode.freePcmAsync(pcmPtr);
+		#else
 		mutex.acquire();
 		if (session == loadSessionId)
 			pendingMainSounds.push({file: file, baseFile: baseFile, bytes: rawBytes, cneId: null, label: null});
 		mutex.release();
+		#end
 		return null;
 	}
 
@@ -3220,6 +4452,42 @@ class LoadingState extends MusicBeatState
 				waitImageQueueSlot(session);
 				if (session != loadSessionId) return null;
 				var bytes:haxe.io.Bytes = sys.io.File.getBytes(file);
+				var usedNative = false;
+				#if cpp
+				if (bytes != null && canUseNativeOffThread(cacheKey, null))
+				{
+					if (acquireNativeDecodeSlot(session))
+					{
+						var nat = null;
+						var wt0:Float = haxe.Timer.stamp();
+						var maxDim:Int = (_cachedMaxTexDim > 0) ? _cachedMaxTexDim : 8192;
+						try { nat = backend.NativeImageDecode.decodeLargeOffThread(bytes, 131072, maxDim); }
+						catch (_:Dynamic) { nat = null; }
+						releaseNativeDecodeSlot();
+						if (session != loadSessionId)
+						{
+							if (nat != null) backend.NativeImageDecode.freePixels(nat.ptr);
+							return null;
+						}
+						if (nat != null)
+						{
+							var wMs:Float = (haxe.Timer.stamp() - wt0) * 1000.0;
+							bytes = null;
+							mutex.acquire();
+							if (session == loadSessionId)
+							{
+								if (requestedNativeBitmaps.exists(cacheKey)) decodedCount++;
+								requestedNativeBitmaps.set(cacheKey, {ptr: nat.ptr, w: nat.w, h: nat.h, workerDecodeMs: wMs, cneId: null});
+								pendingNativeImages++;
+								usedNative = true;
+							}
+							mutex.release();
+							if (!usedNative) backend.NativeImageDecode.freePixels(nat.ptr);
+							return true;
+						}
+					}
+				}
+				#end
 				var decImg:lime.graphics.Image = null;
 				mutex.acquire();
 				if (session == loadSessionId)
@@ -3243,6 +4511,7 @@ class LoadingState extends MusicBeatState
 				return true;
 			}
 			trace('no such image $key exists');
+			backend.DebugTrace.code('LD:MISS', '$key file=$file mod=$activeMod');
 		}
 		catch(e:haxe.Exception)
 		{

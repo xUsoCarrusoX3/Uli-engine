@@ -33,6 +33,7 @@ class ModsMenuState extends MusicBeatState
 	var buttonEnableAll:MenuButton;
 	var buttonDisableAll:MenuButton;
 	var buttonImportMod:MenuButton;
+	var buttonGameBanana:MenuButton;
 	var buttons:Array<MenuButton> = [];
 	var settingsButton:MenuButton;
 	var deleteButton:MenuButton;
@@ -217,10 +218,18 @@ class ModsMenuState extends MusicBeatState
 		add(buttonDisableAll);
 
 		var importY:Float = myY + buttonHeight + 8;
-		buttonImportMod = new MenuButton(buttonX, importY, buttonWidth, 48, Language.getPhrase('import_mod_button', 'IMPORT MOD'), startImportModFlow);
+		buttonImportMod = new MenuButton(buttonX, importY, halfWidth, 48, Language.getPhrase('import_mod_button', 'IMPORT MOD'), startImportModFlow);
 		buttonImportMod.bg.color = 0xFF3B82F6;
 		buttonImportMod.focusChangeCallback = function(focus:Bool) if(!focus) buttonImportMod.bg.color = 0xFF3B82F6;
 		add(buttonImportMod);
+
+		buttonGameBanana = new MenuButton(buttonX + halfWidth + 10, importY, halfWidth, 48, 'GAMEBANANA', function() {
+			FlxG.sound.play(Paths.sound('scrollMenu'), 0.6);
+			openSubState(new online.substates.OnlineErrorSubState('GameBanana', 'This will be ready for 5.4.1'));
+		});
+		buttonGameBanana.bg.color = 0xFFD99B26;
+		buttonGameBanana.focusChangeCallback = function(focus:Bool) if(!focus) buttonGameBanana.bg.color = 0xFFD99B26;
+		add(buttonGameBanana);
 		checkToggleButtons();
 
 		if(modsList.all.length < 1)

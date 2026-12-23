@@ -15,7 +15,6 @@ class MusicBeatSubstate extends FlxSubState
 
 	override public function create()
 	{
-		backend.ui.SystemTheme.sync();
 		super.create();
 		#if mobile
 		if (!Std.isOfType(this, backend.CustomFadeTransition)

@@ -207,6 +207,45 @@ class Paths
 	// define the locally tracked assets
 	public static var localTrackedAssets:Array<String> = [];
 
+	/**
+	 * Safely unloads a single image asset from RAM/VRAM during gameplay (e.g. between heavy stage swaps).
+	 * Only removes the graphic if it is not protected in dumpExclusions.
+	 */
+	public static function unloadImage(key:String):Bool
+	{
+		if (key == null || key.length == 0) return false;
+		var norm:String = key.replace('\\', '/').trim();
+		if (norm.toLowerCase().endsWith('.png')) norm = norm.substr(0, norm.length - 4);
+
+		var candidates:Array<String> = [norm, 'images/$norm.png', 'images/$norm'];
+		var freed:Bool = false;
+		var keys:Array<String> = [for (k in currentTrackedAssets.keys()) k];
+		for (k in keys)
+		{
+			if (dumpExclusions.contains(k)) continue;
+			var kLow = k.toLowerCase().replace('\\', '/');
+			var matched = false;
+			for (c in candidates)
+			{
+				var cLow = c.toLowerCase();
+				if (kLow == cLow || kLow.endsWith('/images/$cLow.png') || kLow.endsWith('/images/$cLow'))
+				{
+					matched = true;
+					break;
+				}
+			}
+			if (!matched) continue;
+			var g:FlxGraphic = currentTrackedAssets.get(k);
+			currentTrackedAssets.remove(k);
+			localTrackedAssets.remove(k);
+			_graphicRescaleRatio.remove(k);
+			try { OpenFlAssets.cache.removeBitmapData(k); } catch (_:Dynamic) {}
+			if (g != null) destroyGraphic(g);
+			freed = true;
+		}
+		return freed;
+	}
+
 	@:access(openfl.media.Sound)
 	@:access(flixel.sound.FlxSound)
 	@:access(states.PlayState)
@@ -916,16 +955,13 @@ class Paths
 			currentTrackedAssets.remove(cacheKey);
 			FlxG.bitmap.removeByKey(cacheKey);
 		}
-		var prevBypass:Bool = bypassMods;
-		if (resolvedToBase) bypassMods = true;
-		var result:FlxGraphic = cacheBitmap(key, parentFolder, bitmap, allowGPU, cacheKey);
-		bypassMods = prevBypass;
+		var result:FlxGraphic = cacheBitmap(key, parentFolder, bitmap, allowGPU, cacheKey, resolvedToBase);
 		if (result == null)
 			_missingImageCache.set(missKey, true);
 		return result;
 	}
 
-	public static function cacheBitmap(key:String, ?parentFolder:String = null, ?bitmap:BitmapData, ?allowGPU:Bool = true, ?cacheKey:String = null):FlxGraphic
+	public static function cacheBitmap(key:String, ?parentFolder:String = null, ?bitmap:BitmapData, ?allowGPU:Bool = true, ?cacheKey:String = null, ?ignoreMods:Bool = false):FlxGraphic
 	{
 		if (cacheKey == null) cacheKey = key;
 		var lowK:String = (key != null ? key.toLowerCase() : '');
@@ -939,7 +975,8 @@ class Paths
 			allowGPU = false;
 		if (bitmap == null)
 		{
-			var file:String = getPath(key, IMAGE, parentFolder, true);
+			var allowMods:Bool = !ignoreMods && !bypassMods;
+			var file:String = getPath(key, IMAGE, parentFolder, allowMods);
 			#if MODS_ALLOWED
 			if (FileSystem.exists(file))
 			{
@@ -954,7 +991,7 @@ class Paths
 
 			// If a mod image on disk failed to decode (corrupt file), fall back to base game asset
 			#if MODS_ALLOWED
-			if (bitmap == null && !bypassMods)
+			if (bitmap == null && allowMods)
 			{
 				var baseImgFile:String = getPath(key, IMAGE, parentFolder, false);
 				if (baseImgFile != file)
@@ -978,7 +1015,7 @@ class Paths
 			if (bitmap == null && key != null && key.toLowerCase().endsWith('.png'))
 			{
 				var jpgKey = key.substr(0, key.length - 4) + '.jpg';
-				var jpgFile:String = getPath(jpgKey, IMAGE, parentFolder, true);
+				var jpgFile:String = getPath(jpgKey, IMAGE, parentFolder, allowMods);
 				#if MODS_ALLOWED
 				if (FileSystem.exists(jpgFile))
 				{
@@ -995,7 +1032,7 @@ class Paths
 				if (bitmap == null)
 				{
 					var astcKey = key.substr(0, key.length - 4) + '.astc';
-					var astcFile:String = getPath(astcKey, IMAGE, parentFolder, true);
+					var astcFile:String = getPath(astcKey, IMAGE, parentFolder, allowMods);
 					if (FileSystem.exists(astcFile))
 						bitmap = backend.AstcDecoder.decodeFileToBitmapData(astcFile);
 				}
@@ -1062,9 +1099,13 @@ class Paths
 			forceGpuOnHugeSheet = true;
 		#end
 
+		var skipStreamUi:Bool = (lowK.contains('note_assets') || lowK.contains('notesplashes') || lowK.contains('healthbar')
+			|| lowK.contains('timebar') || lowK.contains('alphabet') || lowK.contains('icon-') || lowK.contains('/ui/')
+			|| lowK.contains('spritemap'));
 		var wantTextureStream:Bool = (ClientPrefs.data != null && ClientPrefs.data.textureStreaming
-			&& allowGPU && !lowK.contains('spritemap') && bitmap.image != null
-			&& (bitmap.width >= 512 || bitmap.height >= 512));
+			&& allowGPU && !skipStreamUi && bitmap.image != null
+			&& (bitmap.width >= 512 || bitmap.height >= 512)
+			&& pixelArea <= 33554432);
 		var streamedHdBitmap:BitmapData = null;
 		var streamedUseGpu:Bool = (allowGPU && !lowK.contains('spritemap') && (ClientPrefs.data.cacheOnGPU || forceGpuOnHugeSheet || wantTextureStream));
 
@@ -1072,8 +1113,8 @@ class Paths
 		{
 			try
 			{
-				var smallW:Int = Std.int(Math.max(32, Math.round(bitmap.width / 4)));
-				var smallH:Int = Std.int(Math.max(32, Math.round(bitmap.height / 4)));
+				var smallW:Int = Std.int(Math.max(24, Math.round(bitmap.width / 8)));
+				var smallH:Int = Std.int(Math.max(24, Math.round(bitmap.height / 8)));
 				var tiny:BitmapData = new BitmapData(smallW, smallH, true, 0x00000000);
 				var downM = new openfl.geom.Matrix();
 				downM.scale(smallW / bitmap.width, smallH / bitmap.height);
@@ -1137,7 +1178,7 @@ class Paths
 				graphic: graph,
 				hdBitmap: streamedHdBitmap,
 				useGpu: streamedUseGpu,
-				delay: 0.06 + Math.min(0.45, _pendingTextureStreams.length * 0.025)
+				delay: 0.08 + Math.min(0.9, _pendingTextureStreams.length * 0.055)
 			});
 		}
 
@@ -1573,6 +1614,7 @@ class Paths
 	#end
 	static var _streamedSounds:Array<{snd:Sound, pinBytes:haxe.io.Bytes}> = [];
 	static var _pendingTextureStreams:Array<{cacheKey:String, graphic:FlxGraphic, hdBitmap:BitmapData, useGpu:Bool, delay:Float}> = [];
+	static var _retiredStreamBitmaps:Array<{bmp:BitmapData, ttl:Int}> = [];
 
 	public static function prunePendingTextureStreams()
 	{
@@ -1586,7 +1628,7 @@ class Paths
 			if (!stillTracked)
 			{
 				if (item != null && item.hdBitmap != null)
-					try { item.hdBitmap.dispose(); } catch (_:Dynamic) {}
+					_retiredStreamBitmaps.push({bmp: item.hdBitmap, ttl: 4});
 				_pendingTextureStreams.splice(i, 1);
 			}
 			i--;
@@ -1596,6 +1638,30 @@ class Paths
 	@:access(openfl.display.BitmapData)
 	public static function updateTextureStreaming(elapsed:Float)
 	{
+		// Deferred safe disposal: never dispose a BitmapData/GL texture on the same frame sprites may draw it
+		if (_retiredStreamBitmaps.length > 0)
+		{
+			var ri = _retiredStreamBitmaps.length - 1;
+			while (ri >= 0)
+			{
+				var rItem = _retiredStreamBitmaps[ri];
+				if (rItem == null || rItem.bmp == null)
+				{
+					_retiredStreamBitmaps.splice(ri, 1);
+				}
+				else
+				{
+					rItem.ttl--;
+					if (rItem.ttl <= 0)
+					{
+						try { rItem.bmp.dispose(); } catch (_:Dynamic) {}
+						_retiredStreamBitmaps.splice(ri, 1);
+					}
+				}
+				ri--;
+			}
+		}
+
 		if (_pendingTextureStreams.length == 0) return;
 		// pause countdown while LoadingState is still preloading so textures upgrade cleanly after entering PlayState
 		if (FlxG.state != null && Std.isOfType(FlxG.state, states.LoadingState)) return;
@@ -1608,18 +1674,20 @@ class Paths
 			if (item == null || item.graphic == null || item.graphic.isDestroyed || item.hdBitmap == null)
 			{
 				if (item != null && item.hdBitmap != null)
-					try { item.hdBitmap.dispose(); } catch (_:Dynamic) {}
+					_retiredStreamBitmaps.push({bmp: item.hdBitmap, ttl: 4});
 				_pendingTextureStreams.splice(i, 1);
 				i--;
 				continue;
 			}
 			item.delay -= dt;
-			if (upgradedCount < 2 && item.delay <= 0)
+			// Upgrade at most 1 texture per frame for silky progressive pop-in with zero frame spikes
+			if (upgradedCount < 1 && item.delay <= 0)
 			{
 				upgradedCount++;
 				var hd = item.hdBitmap;
 				var oldBmp = item.graphic.bitmap;
-				if (item.useGpu && hd.image != null && FlxG.stage != null && FlxG.stage.context3D != null)
+				var uploadOk:Bool = (hd.width > 0 && hd.height > 0);
+				if (uploadOk && item.useGpu && hd.image != null && FlxG.stage != null && FlxG.stage.context3D != null)
 				{
 					try
 					{
@@ -1640,12 +1708,24 @@ class Paths
 							}
 							hd.readable = false;
 						}
+						else
+						{
+							uploadOk = false;
+						}
 					}
-					catch (_:Dynamic) {}
+					catch (_:Dynamic)
+					{
+						uploadOk = false;
+					}
 				}
-				try { item.graphic.bitmap = hd; } catch (_:Dynamic) {}
-				if (oldBmp != null && oldBmp != hd)
-					try { oldBmp.dispose(); } catch (_:Dynamic) {}
+				if (uploadOk)
+				{
+					try { item.graphic.bitmap = hd; } catch (_:Dynamic) { uploadOk = false; }
+				}
+				if (uploadOk && oldBmp != null && oldBmp != hd)
+					_retiredStreamBitmaps.push({bmp: oldBmp, ttl: 4});
+				else if (!uploadOk && hd != null && hd != oldBmp)
+					_retiredStreamBitmaps.push({bmp: hd, ttl: 4});
 				_pendingTextureStreams.splice(i, 1);
 			}
 			i--;
@@ -1668,6 +1748,8 @@ class Paths
 	static function evictUnusedStreamedSounds()
 	{
 		if (_streamedSounds.length == 0) return;
+		// Never free streamed OpenAL buffers mid-song inside PlayState
+		if (FlxG.state != null && Std.isOfType(FlxG.state, states.PlayState)) return;
 		var kept:Array<{snd:Sound, pinBytes:haxe.io.Bytes}> = [];
 		for (entry in _streamedSounds)
 		{
@@ -1733,11 +1815,10 @@ class Paths
 					// verify first read succeeds cleanly (no initial OV_HOLE / chained-stream break)
 					var probe = haxe.io.Bytes.alloc(4096);
 					var probeRead:Int = vf.read(probe, 0, 4096, false, 2, true);
-					if (probeRead > 0)
+					if (probeRead > 0 && vf.pcmSeek(0) == 0)
 					{
-						vf.timeSeek(0);
 						var ab = lime.media.AudioBuffer.fromVorbisFile(vf);
-						if (ab != null)
+						if (ab != null && ab.sampleRate > 0 && ab.channels > 0)
 						{
 							var snd = Sound.fromAudioBuffer(ab);
 							if (snd != null)
@@ -1750,6 +1831,11 @@ class Paths
 								disposeAudioBuffer(ab);
 								vf = null;
 							}
+						}
+						else if (ab != null)
+						{
+							disposeAudioBuffer(ab);
+							vf = null;
 						}
 					}
 				}

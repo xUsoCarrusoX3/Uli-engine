@@ -22,6 +22,7 @@ typedef AuxButtonConfig = {
 	public var notesOnly:Bool = false;
 	public var turnCountdown:Bool = true;
 	public var showFPS:Bool = true;
+	public var detailedFPS:Bool = false;
 	public var miuixTheme:Bool = true;
 	public var flashing:Bool = true;
 	public var autoPause:Bool = true;
@@ -139,9 +140,7 @@ typedef AuxButtonConfig = {
 	public var auxButtonsMode:String = 'Gameplay';
 	public var auxButtonsJson:String = '';
 	public var language:String = 'en-US';
-	public var uiTheme:String = 'System';
 	public var languagePromptSeenV273:Bool = false;
-	public var themePromptSeenV451:Bool = false;
 	public var disableBaseGameSongs:Bool = false;
 	public var lastSeenChangelogVersion:String = '';
 	public var onlineNickname:String = '';
@@ -881,7 +880,10 @@ class ClientPrefs {
 		sanitizeAuxButtons();
 		
 		if(Main.fpsVar != null)
+		{
 			Main.fpsVar.visible = data.showFPS;
+			Main.fpsVar.refreshMode();
+		}
 
 		#if (!html5 && !switch)
 		FlxG.autoPause = ClientPrefs.data.autoPause;
