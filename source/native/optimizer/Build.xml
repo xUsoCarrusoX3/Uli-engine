@@ -20,6 +20,7 @@
 		<file name="${OPT_ROOT}/NativeLanUtil.cpp" />
 		<file name="${OPT_ROOT}/astc_decomp.cpp" />
 		<file name="${OPT_ROOT}/NativeAstcDecoder.cpp" />
+		<file name="${OPT_ROOT}/NativeStbDecode.cpp" />
 	</files>
 
 	<files id="ulisegas_vorbisenc">
@@ -56,6 +57,7 @@
 		<file name="${VORBIS_ROOT}/src/lookup.c" />
 		<file name="${VORBIS_ROOT}/src/bitrate.c" />
 		<file name="${VORBIS_ROOT}/src/vorbisenc.c" />
+		<file name="${OPT_ROOT}/stb_vorbis.c" />
 	</files>
 
 	<files id="haxe">

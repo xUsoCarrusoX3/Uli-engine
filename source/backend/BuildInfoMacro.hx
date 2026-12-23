@@ -37,6 +37,34 @@ class BuildInfoMacro
 		return macro $v{hash};
 	}
 
+	public static macro function getBuildGitCommitCount():ExprOf<Int>
+	{
+		var envCount:String = Sys.getEnv('ULI_BUILD_GIT_COMMIT_COUNT');
+		if (envCount != null)
+		{
+			var parsedEnv = Std.parseInt(StringTools.trim(envCount));
+			if (parsedEnv != null && parsedEnv > 0)
+				return macro $v{parsedEnv};
+		}
+
+		var count:Int = 0;
+		try
+		{
+			var proc = new sys.io.Process('git', ['rev-list', '--count', 'HEAD']);
+			var out = proc.stdout.readAll().toString();
+			var code = proc.exitCode();
+			proc.close();
+			if (code == 0)
+			{
+				var parsed = Std.parseInt(StringTools.trim(out));
+				if (parsed != null && parsed > 0)
+					count = parsed;
+			}
+		}
+		catch (_:Dynamic) {}
+		return macro $v{count};
+	}
+
 	public static macro function getOnlineIntegrityHash():ExprOf<String>
 	{
 		var files:Array<String> = [

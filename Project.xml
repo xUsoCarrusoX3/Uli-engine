@@ -2,7 +2,7 @@
 <project>
 	<!-- _________________________ Application Settings _________________________ -->
 
-	<app title="Uli Engine" file="UliEngine" packageName="com.ulisegas.ulisegasengine" package="com.ulisegas.ulisegasengine" main="Main" version="5.3.0" company="Ulisegas" />
+	<app title="Uli Engine" file="UliEngine" packageName="com.ulisegas.ulisegasengine" package="com.ulisegas.ulisegasengine" main="Main" version="5.4.0" company="Ulisegas" />
 
 	<!--Switch Export with Unique ApplicationID and Icon-->
 	<set name="APP_ID" value="0x0100f6c013bbc000" />
@@ -253,4 +253,6 @@
 	<icon path="art/icons/icon32.png" size='32'/>
 	<icon path="art/icons/icon64.png" size='64'/>
 	<icon path="art/icons/iconOG.png" />
+
+	<postbuild cmd="python tools/package_build.py" if="windows" unless="debug || no_package" />
 </project>

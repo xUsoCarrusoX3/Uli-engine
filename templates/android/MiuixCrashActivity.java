@@ -55,7 +55,7 @@ public class MiuixCrashActivity extends Activity {
 		final String errorText = safeStr(getIntent().getStringExtra(EXTRA_ERROR), "Unknown error");
 		final String dumpPath = safeStr(getIntent().getStringExtra(EXTRA_PATH), "");
 
-		String verName = "5.3";
+		String verName = "5.4";
 		try { verName = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception ignored) {}
 		final String finalVerName = verName;
 

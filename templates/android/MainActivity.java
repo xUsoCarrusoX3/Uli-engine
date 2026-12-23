@@ -2636,18 +2636,6 @@ public class MainActivity extends org.haxe.lime.GameActivity {
 		}
 	}
 
-	public static boolean isSystemDarkTheme() {
-		try {
-			Context ctx = getAppContext();
-			if (ctx == null || ctx.getResources() == null) return true;
-			int nightMask = ctx.getResources().getConfiguration().uiMode
-				& android.content.res.Configuration.UI_MODE_NIGHT_MASK;
-			return nightMask != android.content.res.Configuration.UI_MODE_NIGHT_NO;
-		} catch (Throwable ignored) {
-			return true;
-		}
-	}
-
 	@Override
 	public void onWindowFocusChanged(boolean hasFocus) {
 		super.onWindowFocusChanged(hasFocus);
