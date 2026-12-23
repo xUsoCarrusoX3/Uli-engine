@@ -1028,7 +1028,11 @@ class OnlineCharPreviewUtil
 				var raw = backend.CoolUtil.stripBom(File.getContent(defPath));
 				var co:Dynamic = haxe.Json.parse(raw);
 				var img:String = (co != null && co.image != null) ? Std.string(co.image).split(',')[0].trim() : '';
-				return hasImageAssetsInRoot(cleanRoot, img, [''], false);
+				if (hasImageAssetsInRoot(cleanRoot, img, [''], false)) return true;
+				var normImg = img.replace('\\', '/');
+				if (normImg.toLowerCase().startsWith('characters/'))
+					return hasImageAssetsInRoot(cleanRoot, normImg.substr('characters/'.length), [''], false);
+				return false;
 			}
 			else if (kind == 'vslice')
 			{
@@ -1036,7 +1040,11 @@ class OnlineCharPreviewUtil
 				var co:Dynamic = haxe.Json.parse(raw);
 				var img:String = (co != null && co.assetPath != null) ? Std.string(co.assetPath)
 					: ((co != null && co.image != null) ? Std.string(co.image).split(',')[0] : '');
-				return hasImageAssetsInRoot(cleanRoot, img, ['', 'shared/', 'preload/'], false);
+				if (hasImageAssetsInRoot(cleanRoot, img, ['', 'shared/', 'preload/'], false)) return true;
+				var normImg = img.replace('\\', '/');
+				if (normImg.toLowerCase().startsWith('characters/'))
+					return hasImageAssetsInRoot(cleanRoot, normImg.substr('characters/'.length), ['', 'shared/', 'preload/'], false);
+				return false;
 			}
 			else if (kind == 'codename')
 			{
@@ -1838,6 +1846,39 @@ class OnlineCharPreviewUtil
 				var pngAbs = resolveDiskFileCaseInsensitive(baseDir, 'images/' + rawImg + '.png');
 				if (pngAbs == null) pngAbs = resolveDiskFileCaseInsensitive(baseDir, 'shared/images/' + rawImg + '.png');
 				if (pngAbs == null) pngAbs = resolveDiskFileCaseInsensitive(baseDir, 'preload/images/' + rawImg + '.png');
+				if (pngAbs == null && rawImg.toLowerCase().startsWith('characters/'))
+				{
+					var strippedImg = rawImg.substr('characters/'.length);
+					pngAbs = resolveDiskFileCaseInsensitive(baseDir, 'images/' + strippedImg + '.png');
+					if (pngAbs == null) pngAbs = resolveDiskFileCaseInsensitive(baseDir, 'shared/images/' + strippedImg + '.png');
+					if (pngAbs == null) pngAbs = resolveDiskFileCaseInsensitive(baseDir, 'preload/images/' + strippedImg + '.png');
+					if (pngAbs != null) rawImg = strippedImg;
+				}
+				// Animate Atlas fallback (spritemap1.png / spritemap.png)
+				if (pngAbs == null)
+				{
+					var atlasRoots:Array<String> = [rawImg];
+					if (rawImg.toLowerCase().startsWith('characters/'))
+						atlasRoots.push(rawImg.substr('characters/'.length));
+					for (ar in atlasRoots)
+					{
+						for (pref in ['images/', 'shared/images/', 'preload/images/'])
+						{
+							for (sm in ['/spritemap1.png', '/spritemap.png'])
+							{
+								var cand = resolveDiskFileCaseInsensitive(baseDir, pref + ar + sm);
+								if (cand != null && FileSystem.exists(cand))
+								{
+									pngAbs = cand;
+									rawImg = ar + sm.substr(0, sm.length - 4);
+									break;
+								}
+							}
+							if (pngAbs != null) break;
+						}
+						if (pngAbs != null) break;
+					}
+				}
 				if (pngAbs == null || !FileSystem.exists(pngAbs)) return false;
 				var img = decodeImageSafe(pngAbs);
 				if (img == null) return false;
@@ -1950,6 +1991,39 @@ class OnlineCharPreviewUtil
 				var pngAbs = resolveDiskFileCaseInsensitive(baseDir, 'images/' + rawImg + '.png');
 				if (pngAbs == null) pngAbs = resolveDiskFileCaseInsensitive(baseDir, 'shared/images/' + rawImg + '.png');
 				if (pngAbs == null) pngAbs = resolveDiskFileCaseInsensitive(baseDir, 'preload/images/' + rawImg + '.png');
+				if (pngAbs == null && rawImg.toLowerCase().startsWith('characters/'))
+				{
+					var strippedImg = rawImg.substr('characters/'.length);
+					pngAbs = resolveDiskFileCaseInsensitive(baseDir, 'images/' + strippedImg + '.png');
+					if (pngAbs == null) pngAbs = resolveDiskFileCaseInsensitive(baseDir, 'shared/images/' + strippedImg + '.png');
+					if (pngAbs == null) pngAbs = resolveDiskFileCaseInsensitive(baseDir, 'preload/images/' + strippedImg + '.png');
+					if (pngAbs != null) rawImg = strippedImg;
+				}
+				// Animate Atlas fallback (spritemap1.png / spritemap.png)
+				if (pngAbs == null)
+				{
+					var atlasRoots:Array<String> = [rawImg];
+					if (rawImg.toLowerCase().startsWith('characters/'))
+						atlasRoots.push(rawImg.substr('characters/'.length));
+					for (ar in atlasRoots)
+					{
+						for (pref in ['images/', 'shared/images/', 'preload/images/'])
+						{
+							for (sm in ['/spritemap1.png', '/spritemap.png'])
+							{
+								var cand = resolveDiskFileCaseInsensitive(baseDir, pref + ar + sm);
+								if (cand != null && FileSystem.exists(cand))
+								{
+									pngAbs = cand;
+									rawImg = ar + sm.substr(0, sm.length - 4);
+									break;
+								}
+							}
+							if (pngAbs != null) break;
+						}
+						if (pngAbs != null) break;
+					}
+				}
 				if (pngAbs == null || !FileSystem.exists(pngAbs)) return false;
 				var img = decodeImageSafe(pngAbs);
 				if (img == null) return false;

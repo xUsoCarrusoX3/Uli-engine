@@ -117,7 +117,7 @@ class OnlineFriendsSubState extends MusicBeatSubstate
 		_my = Math.floor((FlxG.height - _mh) * 0.5);
 		var innerW:Int = _mw - 52;
 
-		add(OnlineUiKit.makeGlassPanel(_mx, _my, _mw, _mh, OnlineUiKit.BG_PANEL_SOLID, 24, OnlineUiKit.isDarkMode ? 0 : OnlineUiKit.BORDER_SUBTLE, OnlineUiKit.isDarkMode ? 0.0 : 1.0, false, _camModal));
+		add(OnlineUiKit.makeGlassPanel(_mx, _my, _mw, _mh, 0xD8121622, 24, 0x4EFFFFFF, 1.15, false, _camModal));
 		add(OnlineUiKit.makeDivider(_mx + 24, _my + 60, _mw - 48, OnlineUiKit.BORDER_SUBTLE, _camModal));
 		add(MiuixUI.makeText(_mx + 26, _my + 18, innerW - 146, _inRoom ? tr('online_invite_friends_title', 'Invite Friends') : tr('online_friends_title', 'Friends'), 21, OnlineUiKit.TXT_PRIMARY, true, LEFT, _camModal));
 
@@ -135,7 +135,7 @@ class OnlineFriendsSubState extends MusicBeatSubstate
 		_guestGroup = new FlxGroup();
 		add(_guestGroup);
 
-		_guestGroup.add(OnlineUiKit.makeGlassPanel(_mx + 26, _my + 86, innerW, 210, OnlineUiKit.BG_INSET, 16, 0, 0.0, false, _camModal));
+		_guestGroup.add(OnlineUiKit.makeGlassPanel(_mx + 26, _my + 86, innerW, 210, 0x22FFFFFF, 16, 0x2AFFFFFF, 1.0, false, _camModal));
 		_guestGroup.add(MiuixUI.makeText(_mx + 44, _my + 114, innerW - 36, tr('online_friends_guest_title', 'Sign in to use Friends'), 20, OnlineUiKit.TXT_PRIMARY, true, CENTER, _camModal));
 		_guestGroup.add(MiuixUI.makeText(_mx + 44, _my + 150, innerW - 36, tr('online_friends_guest_body', 'Create a free account to add friends, see when they are online, and invite them to your room.'), 13, OnlineUiKit.TXT_SECONDARY, false, CENTER, _camModal));
 
@@ -293,7 +293,7 @@ class OnlineFriendsSubState extends MusicBeatSubstate
 				var f = list[i];
 				var ry:Float = startY + (i - startIdx) * (rowH + gap);
 				var isOnlineRow = (f.status != 'offline');
-				_rowsGroup.add(OnlineUiKit.makeGlassPanel(_mx + 26, ry, innerW, rowH, OnlineUiKit.BG_INSET, 15, 0, 0.0, false, _camModal));
+				_rowsGroup.add(OnlineUiKit.makeGlassPanel(_mx + 26, ry, innerW, rowH, 0x1EFFFFFF, 16, 0x2CFFFFFF, 1.0, false, _camModal));
 
 				var fRingCols = [0xFF2CCE66, 0xFF3482FF, 0xFFF59E0B, 0xFF8B5CF6];
 				var avX:Float = _mx + 62;
@@ -426,7 +426,7 @@ class OnlineFriendsSubState extends MusicBeatSubstate
 			{
 				var r = reqs[i];
 				var ry:Float = startY + (i - startIdx) * (rowH + gap);
-				_rowsGroup.add(OnlineUiKit.makeGlassPanel(_mx + 26, ry, innerW, rowH, OnlineUiKit.BG_CARD, 14, OnlineUiKit.BORDER_SUBTLE, 1.0, false, _camModal));
+				_rowsGroup.add(OnlineUiKit.makeGlassPanel(_mx + 26, ry, innerW, rowH, 0x1EFFFFFF, 16, 0x2CFFFFFF, 1.0, false, _camModal));
 
 				_rowsGroup.add(MiuixUI.makeText(_mx + 42, ry + 14, innerW - 320, r.username, 16, OnlineUiKit.TXT_PRIMARY, true, LEFT, _camModal));
 				_rowsGroup.add(MiuixUI.makeText(_mx + 42, ry + 36, innerW - 320, tr('online_request_wants_friend', 'Wants to be your friend'), 12, OnlineUiKit.TXT_SECONDARY, false, LEFT, _camModal));

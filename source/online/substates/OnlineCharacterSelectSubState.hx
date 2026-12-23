@@ -369,6 +369,35 @@ class OnlineCharacterSelectSubState extends MusicBeatSubstate
 		applyFilter(null, false);
 	}
 
+	static function makeStudioGlassGraphic(w:Int, h:Int, radius:Float, fillCol:Int, rimCol:Int, rimW:Float = 1.0, sheen:Float = 0.12):FlxGraphic
+	{
+		var key = '__uli_studio_glass_v1_${w}x${h}_${radius}_${StringTools.hex(fillCol, 8)}_${StringTools.hex(rimCol, 8)}';
+		var cached = FlxG.bitmap.get(key);
+		if (cached != null && Paths.isGraphicValid(cached)) return cached;
+		var bmp = OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, w, h, radius, fillCol, rimCol, rimW, sheen);
+		return @:privateAccess OnlineUiKit.storeGraphic(key, bmp);
+	}
+
+	static function styleStudioGlassBtn(btn:MiuixButton, fillCol:Int, hoverCol:Int, rimCol:Int, hoverRimCol:Int, txtCol:Int, radius:Float = 12):MiuixButton
+	{
+		if (btn == null) return null;
+		btn.radius = radius;
+		var nGfx = makeStudioGlassGraphic(btn.btnW, btn.btnH, radius, fillCol, rimCol, 1.0, 0.11);
+		var hGfx = makeStudioGlassGraphic(btn.btnW, btn.btnH, radius, hoverCol, hoverRimCol, 1.1, 0.17);
+		btn.setGameGraphics(nGfx, hGfx, txtCol, false);
+		return btn;
+	}
+
+	function makeStudioText(x:Float, y:Float, w:Float, str:String, sz:Int, col:Int, bold:Bool = false, ?align:FlxTextAlign):FlxText
+	{
+		var t = new FlxText(x, y, w, str, sz);
+		t.setFormat(Paths.font(bold ? 'loadScreenBold.ttf' : 'loadScreen.ttf'), sz, col, align != null ? align : LEFT);
+		t.antialiasing = true;
+		t.scrollFactor.set();
+		t.cameras = [overlayCam];
+		return t;
+	}
+
 	function refreshTabStyles()
 	{
 		for (i in 0..._tabBtns.length)
@@ -377,9 +406,9 @@ class OnlineCharacterSelectSubState extends MusicBeatSubstate
 			if (b == null) continue;
 			var act = (i == activeFilterTab);
 			if (act)
-				OnlineUiKit.styleMiuixPrimary(b, 11);
+				styleStudioGlassBtn(b, 0xCC277AF7, 0xE63E8BFF, 0x7A93C5FD, 0xA8BFDBFE, 0xFFFFFFFF, 11);
 			else
-				OnlineUiKit.styleMiuixSecondary(b, 11);
+				styleStudioGlassBtn(b, 0x1EFFFFFF, 0x32FFFFFF, 0x2EFFFFFF, 0x52FFFFFF, 0xFFDCE4F2, 11);
 		}
 	}
 
@@ -404,7 +433,7 @@ class OnlineCharacterSelectSubState extends MusicBeatSubstate
 		FlxG.cameras.add(overlayCam, false);
 		cameras = [overlayCam];
 
-		var dim = new FlxSprite().makeGraphic(FlxG.width, FlxG.height, OnlineUiKit.WINDOW_DIM);
+		var dim = new FlxSprite().makeGraphic(FlxG.width, FlxG.height, 0xAA080B14);
 		dim.scrollFactor.set();
 		dim.cameras = [overlayCam];
 		add(dim);
@@ -412,14 +441,19 @@ class OnlineCharacterSelectSubState extends MusicBeatSubstate
 		_ox = Math.floor((FlxG.width - PANEL_W) * 0.5);
 		_oy = Math.floor((FlxG.height - PANEL_H) * 0.5);
 
-		// Miuix SuperDialog container (pure surfaceContainer, 24px squircle, zero artificial border)
-		add(OnlineUiKit.makeGlassPanel(_ox, _oy, PANEL_W, PANEL_H, OnlineUiKit.BG_PANEL_SOLID, 24, OnlineUiKit.BORDER_SUBTLE, 1.0, false, overlayCam));
-		add(OnlineUiKit.makeDivider(_ox + 22, _oy + 62, PANEL_W - 44, OnlineUiKit.BORDER_SUBTLE, overlayCam));
+		// Miuix frosted-glass SuperDialog container
+		var dialogBg = new FlxSprite(_ox, _oy).loadGraphic(makeStudioGlassGraphic(PANEL_W, PANEL_H, 24, 0xD6121622, 0x4EFFFFFF, 1.2, 0.10));
+		dialogBg.antialiasing = true;
+		dialogBg.scrollFactor.set();
+		dialogBg.cameras = [overlayCam];
+		add(dialogBg);
+		add(OnlineUiKit.makeDivider(_ox + 22, _oy + 62, PANEL_W - 44, 0x22FFFFFF, overlayCam));
 
-		add(MiuixUI.makeText(_ox + 26, _oy + 17, 460, 'Character Studio', 22, OnlineUiKit.TXT_PRIMARY, true, LEFT, overlayCam));
+		add(makeStudioText(_ox + 26, _oy + 17, 460, 'Character Studio', 22, 0xFFF4F7FC, true, LEFT));
 
-		var closeBtn = OnlineUiKit.styleMiuixSecondary(new MiuixButton(_ox + PANEL_W - 58, _oy + 13, 36, 36, 'X', closeModal,
-			OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.BTN_SECONDARY_TXT, 12, 14, overlayCam), 12);
+		var closeBtn = styleStudioGlassBtn(new MiuixButton(_ox + PANEL_W - 58, _oy + 13, 36, 36, 'X', closeModal,
+			0x22FFFFFF, 0x38FFFFFF, 0xFFE8EEF7, 12, 14, overlayCam),
+			0x22FFFFFF, 0x38FFFFFF, 0x34FFFFFF, 0x62FFFFFF, 0xFFE8EEF7, 12);
 		add(closeBtn);
 
 		// LEFT COLUMN: search + Miuix filter tabs + Character list
@@ -436,13 +470,14 @@ class OnlineCharacterSelectSubState extends MusicBeatSubstate
 		};
 		add(searchField);
 
-		clearSearchBtn = OnlineUiKit.styleMiuixSecondary(new MiuixButton(leftX + LEFT_W - 40, topContentY + 1, 38, 36, 'X', function()
+		clearSearchBtn = styleStudioGlassBtn(new MiuixButton(leftX + LEFT_W - 40, topContentY + 1, 38, 36, 'X', function()
 		{
 			if (searchField != null) searchField.text = '';
 			_lastSearchText = '';
 			if (clearSearchBtn != null) clearSearchBtn.visible = false;
 			applyFilter('', false);
-		}, OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.BTN_SECONDARY_TXT, 12, 13, overlayCam), 12);
+		}, 0x20FFFFFF, 0x34FFFFFF, 0xFFE8EEF7, 12, 13, overlayCam),
+			0x20FFFFFF, 0x34FFFFFF, 0x30FFFFFF, 0x58FFFFFF, 0xFFE8EEF7, 12);
 		clearSearchBtn.visible = false;
 		add(clearSearchBtn);
 
@@ -456,61 +491,72 @@ class OnlineCharacterSelectSubState extends MusicBeatSubstate
 			var tb = new MiuixButton(leftX + ti * (tabW + tabGap), topContentY + 46, tabW, 30, tabLabels[ti], function()
 			{
 				setFilterTab(capIdx);
-			}, OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.BTN_SECONDARY_TXT, 11, 11, overlayCam);
+			}, 0x1EFFFFFF, 0x32FFFFFF, 0xFFDCE4F2, 11, 11, overlayCam);
 			_tabBtns.push(tb);
 			add(tb);
 		}
 		refreshTabStyles();
 
-		countTxt = MiuixUI.makeText(leftX + 360, topContentY + 53, LEFT_W - 362, '', 11, OnlineUiKit.TXT_MUTED, true, RIGHT, overlayCam);
+		countTxt = makeStudioText(leftX + 360, topContentY + 53, LEFT_W - 362, '', 11, 0xFF9AA7BD, true, RIGHT);
 		add(countTxt);
 
-		// Miuix card container for list
+		// Frosted glass container for list
 		_listX = leftX;
 		_listY = topContentY + 86;
 		_listW = LEFT_W - 18;
 		_listH = VISIBLE_ROWS * (ROW_H + ROW_GAP) - ROW_GAP;
-		var studioSurfaceCol:Int = OnlineUiKit.BG_CARD;
-		add(OnlineUiKit.makeGlassPanel(_listX - 6, _listY - 6, LEFT_W + 10, _listH + 12, studioSurfaceCol, 16, 0, 0.0, false, overlayCam));
+		var listCardSpr = new FlxSprite(_listX - 6, _listY - 6).loadGraphic(makeStudioGlassGraphic(LEFT_W + 10, _listH + 12, 18, 0x580F1420, 0x2AFFFFFF, 1.0, 0.06));
+		listCardSpr.antialiasing = true;
+		listCardSpr.scrollFactor.set();
+		listCardSpr.cameras = [overlayCam];
+		add(listCardSpr);
 
 		_scrollTrackX = leftX + LEFT_W - 9;
 		_scrollTrackY = _listY;
 		_scrollTrackH = _listH;
-		scrollTrackBg = MiuixUI.makeRoundedSprite(_scrollTrackX, _listY, 6, _listH, OnlineUiKit.BG_INSET, 3, 0, 0, overlayCam);
+		scrollTrackBg = MiuixUI.makeRoundedSprite(_scrollTrackX, _listY, 6, _listH, 0x18FFFFFF, 3, 0, 0, overlayCam);
 		add(scrollTrackBg);
-		scrollThumb = MiuixUI.makeRoundedSprite(_scrollTrackX, _listY, 6, 52, OnlineUiKit.BORDER_STRONG, 3, 0, 0, overlayCam);
+		scrollThumb = MiuixUI.makeRoundedSprite(_scrollTrackX, _listY, 6, 52, 0x58FFFFFF, 3, 0, 0, overlayCam);
 		add(scrollThumb);
 
 		rowsGroup = new FlxGroup();
 		add(rowsGroup);
 
-		// RIGHT COLUMN: Miuix preview card (16px squircle, pure tonal elevation)
+		// RIGHT COLUMN: frosted-glass preview card
 		_cardX = leftX + LEFT_W + 22;
 		_cardY = topContentY;
 		_cardW = Std.int(PANEL_W - LEFT_W - 66);
 		var cardH:Int = PANEL_H - 98;
 
-		add(OnlineUiKit.makeGlassPanel(_cardX, _cardY, _cardW, cardH, studioSurfaceCol, 16, 0, 0.0, false, overlayCam));
+		var previewCardSpr = new FlxSprite(_cardX, _cardY).loadGraphic(makeStudioGlassGraphic(_cardW, cardH, 18, 0x580F1420, 0x2EFFFFFF, 1.0, 0.08));
+		previewCardSpr.antialiasing = true;
+		previewCardSpr.scrollFactor.set();
+		previewCardSpr.cameras = [overlayCam];
+		add(previewCardSpr);
 
 		// preview Character identity header
 		var hdrX:Float = _cardX + 14;
 		var hdrY:Float = _cardY + 12;
 		var hdrW:Int = _cardW - 28;
-		add(OnlineUiKit.makeGlassPanel(hdrX, hdrY, hdrW, 60, OnlineUiKit.BG_INSET, 14, 0, 0.0, false, overlayCam));
-		add(OnlineUiKit.makeGlassPanel(hdrX + 8, hdrY + 6, 48, 48, OnlineUiKit.BG_CARD, 12, 0, 0.0, false, overlayCam));
+		var hdrGlass = new FlxSprite(hdrX, hdrY).loadGraphic(makeStudioGlassGraphic(hdrW, 60, 14, 0x20FFFFFF, 0x28FFFFFF, 0.9, 0.08));
+		hdrGlass.antialiasing = true;
+		hdrGlass.scrollFactor.set();
+		hdrGlass.cameras = [overlayCam];
+		add(hdrGlass);
+		add(OnlineUiKit.makeGlassPanel(hdrX + 8, hdrY + 6, 48, 48, 0x240E1320, 12, 0x24FFFFFF, 1.0, false, overlayCam));
 
 		headerIconGroup = new FlxGroup();
 		add(headerIconGroup);
 
-		previewNameTxt = MiuixUI.makeText(hdrX + 66, hdrY + 10, hdrW - 166, 'Song Default', 17, OnlineUiKit.TXT_PRIMARY, true, LEFT, overlayCam);
+		previewNameTxt = makeStudioText(hdrX + 66, hdrY + 10, hdrW - 166, 'Song Default', 17, 0xFFF4F7FC, true, LEFT);
 		add(previewNameTxt);
-		previewSubTxt = MiuixUI.makeText(hdrX + 66, hdrY + 34, hdrW - 80, 'Matches each song automatically', 11, OnlineUiKit.TXT_MUTED, false, LEFT, overlayCam);
+		previewSubTxt = makeStudioText(hdrX + 66, hdrY + 34, hdrW - 80, 'Matches each song automatically', 11, 0xFF9AA7BD, false, LEFT);
 		add(previewSubTxt);
 
 		previewKindBg = MiuixUI.makeRoundedSprite(hdrX + hdrW - 86, hdrY + 12, 76, 22, 0xFFFFFFFF, 8, 0, 0, overlayCam);
 		previewKindBg.color = OnlineUiKit.ACCENT_BLUE;
 		add(previewKindBg);
-		previewKindTxt = MiuixUI.makeText(hdrX + hdrW - 86, hdrY + 16, 76, 'AUTO', 9, 0xFFFFFFFF, true, CENTER, overlayCam);
+		previewKindTxt = makeStudioText(hdrX + hdrW - 86, hdrY + 16, 76, 'AUTO', 9, 0xFFFFFFFF, true, CENTER);
 		add(previewKindTxt);
 
 		// hardware-clipped studio viewport camera
@@ -631,35 +677,42 @@ class OnlineCharacterSelectSubState extends MusicBeatSubstate
 		_emoteStripY = _stageY + _stageH + 12;
 		#end
 		_emoteStripW = _stageW;
-		add(OnlineUiKit.makeGlassPanel(_emoteStripX, _emoteStripY, _emoteStripW, 44, OnlineUiKit.BG_INSET, 14, 0, 0.0, false, overlayCam));
+		var emoteBarSpr = new FlxSprite(_emoteStripX, _emoteStripY).loadGraphic(makeStudioGlassGraphic(_emoteStripW, 44, 14, 0x1EFFFFFF, 0x26FFFFFF, 0.9, 0.06));
+		emoteBarSpr.antialiasing = true;
+		emoteBarSpr.scrollFactor.set();
+		emoteBarSpr.cameras = [overlayCam];
+		add(emoteBarSpr);
 		emoteStripGroup = new FlxGroup();
 		add(emoteStripGroup);
 		rebuildEmoteStrip();
 
 		var ctaY:Float = _cardY + cardH - 54;
 		var favBtnX:Float = _cardX + _cardW - 196;
-		var equipBtn = OnlineUiKit.styleMiuixPrimary(new MiuixButton(_cardX + 14, ctaY, _cardW - 218, 42, 'Equip Character', confirmSelection,
-			OnlineUiKit.ACCENT_BLUE, OnlineUiKit.ACCENT_BLUE_HOVER, 0xFFFFFFFF, 14, 13, overlayCam), 14);
+		var equipBtn = styleStudioGlassBtn(new MiuixButton(_cardX + 14, ctaY, _cardW - 218, 42, 'Equip Character', confirmSelection,
+			0xD4277AF7, 0xEB3E8BFF, 0xFFFFFFFF, 14, 13, overlayCam),
+			0xD4277AF7, 0xEB3E8BFF, 0x8093C5FD, 0xA8BFDBFE, 0xFFFFFFFF, 14);
 		add(equipBtn);
 
-		_previewFavBtn = OnlineUiKit.styleMiuixSecondary(new MiuixButton(favBtnX, ctaY, 42, 42, '', function()
+		_previewFavBtn = styleStudioGlassBtn(new MiuixButton(favBtnX, ctaY, 42, 42, '', function()
 		{
 			if (filtered.length > 0 && selectedIdx >= 0 && selectedIdx < filtered.length && filtered[selectedIdx].id.length > 0)
 				toggleFavoriteId(filtered[selectedIdx].id);
-		}, OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, 0xFFFACC15, 14, 14, overlayCam), 14);
+		}, 0x20FFFFFF, 0x36FFFFFF, 0xFFFACC15, 14, 14, overlayCam),
+			0x20FFFFFF, 0x36FFFFFF, 0x34FFFFFF, 0x62FACC15, 0xFFFACC15, 14);
 		add(_previewFavBtn);
 
 		_previewFavStar = makeStarSprite(favBtnX + 10, ctaY + 10, 22, false);
 		add(_previewFavStar);
 
-		var defBtn = OnlineUiKit.styleMiuixSecondary(new MiuixButton(_cardX + _cardW - 146, ctaY, 132, 42, 'Default', function()
+		var defBtn = styleStudioGlassBtn(new MiuixButton(_cardX + _cardW - 146, ctaY, 132, 42, 'Default', function()
 		{
 			_lastEquippedSkinId = '';
 			FlxG.sound.play(Paths.sound('confirmMenu'));
 			if (!_customSkinMode) OnlineManager.setSkin('');
 			if (onPicked != null) onPicked('');
 			closeModal();
-		}, OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.BTN_SECONDARY_TXT, 14, 13, overlayCam), 14);
+		}, 0x20FFFFFF, 0x34FFFFFF, 0xFFE8EEF7, 14, 13, overlayCam),
+			0x20FFFFFF, 0x34FFFFFF, 0x34FFFFFF, 0x62FFFFFF, 0xFFE8EEF7, 14);
 		add(defBtn);
 
 		loadAllCharactersAsync();
@@ -724,27 +777,34 @@ class OnlineCharacterSelectSubState extends MusicBeatSubstate
 	{
 		#if (sys && MODS_ALLOWED)
 		var modsEnabled = Mods.parseList().enabled;
-		var cacheCount = 0;
-		try
+		var liveMods:Array<String> = [];
+		for (m in modsEnabled)
 		{
-			var cb = mobile.StorageUtil.getModsCacheDirectory();
-			if (FileSystem.exists(cb) && FileSystem.isDirectory(cb))
+			if (m == null || m.length == 0) continue;
+			var d = Paths.mods(m);
+			if (FileSystem.exists(d) && FileSystem.isDirectory(d))
 			{
-				for (e in FileSystem.readDirectory(cb))
-					if (e != null && !e.startsWith('.')) cacheCount++;
+				var chStamp:Int = 0;
+				try
+				{
+					var chDir = d + '/characters';
+					if (FileSystem.exists(chDir) && FileSystem.isDirectory(chDir))
+						chStamp = Std.int(FileSystem.stat(chDir).mtime.getTime() / 1000.0);
+				}
+				catch (_:Dynamic) {}
+				liveMods.push(m + '@' + chStamp);
 			}
 		}
-		catch (_:Dynamic) {}
-		return modsEnabled.join('|') + '|c:' + cacheCount + '|singonly_v3';
+		return liveMods.join('|') + '|singonly_v5';
 		#else
-		return 'base|singonly_v3';
+		return 'base|singonly_v5';
 		#end
 	}
 
 	#if sys
 	static function getDiskIndexPath():String
 	{
-		return mobile.StorageUtil.getModsCacheDirectory() + '.char_studio_index_v3.json';
+		return mobile.StorageUtil.getModsCacheDirectory() + '.char_studio_index_v5.json';
 	}
 
 	static function tryLoadDiskCharIndex(wantScanKey:String):Array<OnlineCharEntry>
@@ -948,21 +1008,16 @@ class OnlineCharacterSelectSubState extends MusicBeatSubstate
 				modRoots.push({name: m, dir: d, cacheRoot: null});
 			}
 		}
-		var cacheBase = mobile.StorageUtil.getModsCacheDirectory();
-		if (FileSystem.exists(cacheBase) && FileSystem.isDirectory(cacheBase))
+		// Clean stale index caches from older scan versions
+		try
 		{
-			try
+			for (oldName in ['.char_studio_index_v3.json', '.char_studio_index_v4.json'])
 			{
-				for (cm in FileSystem.readDirectory(cacheBase))
-				{
-					if (cm == null || cm.startsWith('.') || seenMods.exists(cm.toLowerCase())) continue;
-					var cd = cacheBase + cm;
-					if (FileSystem.isDirectory(cd))
-						modRoots.push({name: cm, dir: cd, cacheRoot: cd});
-				}
+				var oldIdx = mobile.StorageUtil.getModsCacheDirectory() + oldName;
+				if (FileSystem.exists(oldIdx)) FileSystem.deleteFile(oldIdx);
 			}
-			catch (_:Dynamic) {}
 		}
+		catch (_:Dynamic) {}
 
 		_scanLoading = true;
 		var token = ++_scanToken;
@@ -1395,9 +1450,11 @@ class OnlineCharacterSelectSubState extends MusicBeatSubstate
 			var itemIdCopy = item.id;
 
 			var rowMainW:Int = hasStar ? (_listW - 38) : _listW;
-			var rowFill:Int = isSel ? OnlineUiKit.ACCENT_BLUE_BG : OnlineUiKit.BG_INSET;
-			var rowHover:Int = isSel ? (OnlineUiKit.isDarkMode ? 0xFF334766 : 0xFFD9E8FF) : OnlineUiKit.BG_CARD_HOVER;
-			var btn = OnlineUiKit.styleModernButton(new MiuixButton(_listX, ry, rowMainW, ROW_H, '', function()
+			var rowFill:Int = isSel ? 0x46277AF7 : 0x16FFFFFF;
+			var rowHover:Int = isSel ? 0x623B82F6 : 0x2AFFFFFF;
+			var rowRim:Int = isSel ? 0x8860A5FA : 0x22FFFFFF;
+			var rowRimHov:Int = isSel ? 0xAA93C5FD : 0x46FFFFFF;
+			var btn = styleStudioGlassBtn(new MiuixButton(_listX, ry, rowMainW, ROW_H, '', function()
 			{
 				if (selectedIdx == pickIdx)
 					confirmSelection();
@@ -1408,46 +1465,47 @@ class OnlineCharacterSelectSubState extends MusicBeatSubstate
 					refreshPreview();
 					FlxG.sound.play(Paths.sound('scrollMenu'), 0.4);
 				}
-			}, rowFill, rowHover, OnlineUiKit.TXT_PRIMARY, 12, 13, overlayCam),
-				rowFill, rowHover, 0, OnlineUiKit.TXT_PRIMARY, 12);
+			}, rowFill, rowHover, 0xFFF4F7FC, 12, 13, overlayCam),
+				rowFill, rowHover, rowRim, rowRimHov, 0xFFF4F7FC, 12);
 			rowsGroup.add(btn);
 
 			var textOffX:Float = 14;
 			var nameStr = item.label;
 			if (nameStr.length > 25) nameStr = nameStr.substr(0, 24) + '…';
-			var nameT = MiuixUI.makeText(_listX + textOffX, ry + 7, 290, nameStr, 14, isSel ? OnlineUiKit.ACCENT_BLUE_TXT : OnlineUiKit.TXT_PRIMARY, true, LEFT, overlayCam);
+			var nameT = makeStudioText(_listX + textOffX, ry + 7, 290, nameStr, 14, isSel ? 0xFF93C5FD : 0xFFF4F7FC, true, LEFT);
 			rowsGroup.add(nameT);
 
 			var subStr = item.id.length == 0
 				? 'Automatic per song'
 				: (item.modFolder.length > 0 ? item.modFolder : 'Base Game');
 			if (subStr.length > 38) subStr = subStr.substr(0, 37) + '…';
-			rowsGroup.add(MiuixUI.makeText(_listX + textOffX, ry + 25, 300, subStr, 10, OnlineUiKit.TXT_MUTED, false, LEFT, overlayCam));
+			rowsGroup.add(makeStudioText(_listX + textOffX, ry + 25, 300, subStr, 10, 0xFF9AA7BD, false, LEFT));
 
 			if (isEq && item.id.length > 0)
 			{
 				var eqPillW = 74;
 				rowsGroup.add(MiuixUI.makeRoundedSprite(_listX + rowMainW - eqPillW - 8, ry + 12, eqPillW, 20, OnlineUiKit.ACCENT_GREEN, 8, 0, 0, overlayCam));
-				rowsGroup.add(MiuixUI.makeText(_listX + rowMainW - eqPillW - 8, ry + 15, eqPillW, 'EQUIPPED', 8, 0xFFFFFFFF, true, CENTER, overlayCam));
+				rowsGroup.add(makeStudioText(_listX + rowMainW - eqPillW - 8, ry + 15, eqPillW, 'EQUIPPED', 8, 0xFFFFFFFF, true, CENTER));
 			}
 			else
 			{
 				var badge = getKindBadge(item.kind);
 				var pillW = 58;
 				rowsGroup.add(MiuixUI.makeRoundedSprite(_listX + rowMainW - pillW - 8, ry + 12, pillW, 20, badge.bg, 8, 0, 0, overlayCam));
-				rowsGroup.add(MiuixUI.makeText(_listX + rowMainW - pillW - 8, ry + 15, pillW, badge.label, 8, badge.fg, true, CENTER, overlayCam));
+				rowsGroup.add(makeStudioText(_listX + rowMainW - pillW - 8, ry + 15, pillW, badge.label, 8, badge.fg, true, CENTER));
 			}
 
 			if (hasStar)
 			{
 				var starBtnX:Float = _listX + _listW - 34;
-				var starFill:Int = isFav ? OnlineUiKit.ACCENT_AMBER_BG : OnlineUiKit.BG_INSET;
-				var starHover:Int = isFav ? (OnlineUiKit.isDarkMode ? 0xFF4F3D19 : 0xFFFDE68A) : OnlineUiKit.BG_CARD_HOVER;
-				var starBtn = OnlineUiKit.styleModernButton(new MiuixButton(starBtnX, ry + 6, 34, 33, '', function()
+				var starFill:Int = isFav ? 0x4DF59E0B : 0x16FFFFFF;
+				var starHover:Int = isFav ? 0x6EFBBF24 : 0x2CFFFFFF;
+				var starRim:Int = isFav ? 0x88FACC15 : 0x24FFFFFF;
+				var starBtn = styleStudioGlassBtn(new MiuixButton(starBtnX, ry + 6, 34, 33, '', function()
 				{
 					toggleFavoriteId(itemIdCopy);
 				}, starFill, starHover, 0xFFFACC15, 10, 12, overlayCam),
-					starFill, starHover, 0, 0xFFFACC15, 10);
+					starFill, starHover, starRim, 0xAAFEF08A, 0xFFFACC15, 10);
 				rowsGroup.add(starBtn);
 				rowsGroup.add(makeStarSprite(starBtnX + 8, ry + 13, 18, isFav));
 			}
@@ -1464,6 +1522,10 @@ class OnlineCharacterSelectSubState extends MusicBeatSubstate
 		if (previewChar.isVSliceChar && !previewChar.isAnimateAtlas)
 		{
 			previewChar.offset.set(_prevBaseOffX, _prevBaseOffY);
+			var vsDa = previewChar.animOffsets.get(effAnim);
+			var vsEffX:Float = previewChar.getEffectiveAnimOffsetX(effAnim);
+			var vsEffY:Float = (vsDa != null && vsDa.length >= 2) ? vsDa[1] : previewChar.vsliceAnimOffY;
+			@:privateAccess previewChar.setVSliceOffset(vsEffX, vsEffY);
 			return;
 		}
 		var effX:Float = previewChar.getEffectiveAnimOffsetX(effAnim);

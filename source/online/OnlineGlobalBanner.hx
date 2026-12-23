@@ -93,9 +93,9 @@ class OnlineGlobalBanner
 		var padY = 13.0 * uiScale;
 
 		// use 24-bit RGB hex (0xRRGGBB) - OpenFL Graphics.lineStyle does not mask alpha bits
-		var bgCol:Int = urgent ? 0x7A1222 : (OnlineUiKit.BG_PANEL_SOLID & 0xFFFFFF);
-		var rimCol:Int = urgent ? 0xFF3B52 : (OnlineUiKit.BORDER_STRONG & 0xFFFFFF);
-		var textCol:Int = urgent ? 0xFFFFFF : (OnlineUiKit.TXT_PRIMARY & 0xFFFFFF);
+		var bgCol:Int = urgent ? 0x7A1222 : 0x141926;
+		var rimCol:Int = urgent ? 0xFF5C72 : 0xFFFFFF;
+		var textCol:Int = urgent ? 0xFFFFFF : 0xFFF4F7FC;
 
 		var msgTf = new TextField();
 		msgTf.selectable = false;
@@ -123,8 +123,8 @@ class OnlineGlobalBanner
 		g.drawRoundRect(0, 4.0 * uiScale, cardW, cardH, 16.0 * uiScale, 16.0 * uiScale);
 		g.endFill();
 
-		g.lineStyle((urgent ? 2.6 : 2.4) * uiScale, rimCol, urgent ? 0.98 : 0.92);
-		g.beginFill(bgCol, urgent ? 0.96 : 0.95);
+		g.lineStyle((urgent ? 1.8 : 1.2) * uiScale, rimCol, urgent ? 0.90 : 0.36);
+		g.beginFill(bgCol, urgent ? 0.92 : 0.84);
 		g.drawRoundRect(0, 0, cardW, cardH, 16.0 * uiScale, 16.0 * uiScale);
 		g.endFill();
 

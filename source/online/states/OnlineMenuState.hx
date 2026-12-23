@@ -379,6 +379,9 @@ class OnlineMenuState extends MusicBeatState
 	var _settingsTabBuilt:Bool = false;
 	var _deferredNetStarted:Bool = false;
 	var _backdropGroup:FlxGroup;
+	var _hubBlurBackdrop:openfl.display.BitmapData = null;
+	var _hubGlassCards:Array<{spr:FlxSprite, x:Float, y:Float, w:Int, h:Int, r:Float, tint:Int, rim:Int, rimW:Float, sheen:Float}> = [];
+	var _hubGlassBtns:Array<{btn:MiuixButton, r:Float, fill:Int, hov:Int, rim:Int, hRim:Int, txt:Int}> = [];
 	var _lastHubSkin:String = '__INIT__';
 	var _hubCharGen:Int = 0;
 	var _lastSettingsIconSkin:String = '__INIT__';
@@ -647,9 +650,9 @@ class OnlineMenuState extends MusicBeatState
 		add(_backdropGroup);
 
 		// instant Miuix Light/Dark surface veil on frame 1 (0 ms)
-		var gradTop:Int = OnlineUiKit.isDarkMode ? 0xFF0E0E0E : 0xFFF7F7F7;
-		var gradBot:Int = OnlineUiKit.isDarkMode ? 0xFF000000 : 0xFFEFEFEF;
-		var veilAlpha:Float = OnlineUiKit.isDarkMode ? 0.62 : 0.86;
+		var gradTop:Int = 0xFF0A0E1A;
+		var gradBot:Int = 0xFF060912;
+		var veilAlpha:Float = 0.16;
 		var grad = OnlineUiKit.makeVGradient(0, 0, FlxG.width, FlxG.height, gradTop, gradBot, camUI);
 		_backdropGrad = grad;
 		_lastBackdropW = FlxG.width;
@@ -668,6 +671,7 @@ class OnlineMenuState extends MusicBeatState
 			WidescreenUtil.fitCoverBackground(bg);
 			_backdropBg = bg;
 			_backdropGroup.add(bg);
+			rebuildHubBlurBackdrop(g.bitmap);
 			if (animate)
 			{
 				bg.alpha = 0;
@@ -813,6 +817,191 @@ class OnlineMenuState extends MusicBeatState
 		return clean;
 	}
 
+	function rebuildHubBlurBackdrop(srcBmp:openfl.display.BitmapData)
+	{
+		if (srcBmp == null || srcBmp.width <= 0 || srcBmp.height <= 0) return;
+		try
+		{
+			var bw = 160;
+			var bh = 90;
+			var small = new openfl.display.BitmapData(bw, bh, false, 0xFF0A0E1A);
+			var m = new openfl.geom.Matrix();
+			var sc = Math.max(bw / srcBmp.width, bh / srcBmp.height);
+			var tx = (bw - srcBmp.width * sc) * 0.5;
+			var ty = (bh - srcBmp.height * sc) * 0.5;
+			m.scale(sc, sc);
+			m.translate(tx, ty);
+			small.draw(srcBmp, m, null, null, null, true);
+			var blurred = OnlineUiKit.fastSeparableFrostedBlur(small, 5, 3, 1.28);
+			small.dispose();
+			if (_hubBlurBackdrop != null) try { _hubBlurBackdrop.dispose(); } catch (_:Dynamic) {}
+			_hubBlurBackdrop = blurred;
+			refreshAllHubGlassSurfaces();
+		}
+		catch (_:Dynamic) {}
+	}
+
+	function refreshAllHubGlassSurfaces()
+	{
+		if (_hubBlurBackdrop == null) return;
+		for (c in _hubGlassCards)
+		{
+			if (c == null || c.spr == null || !c.spr.exists) continue;
+			var bmp = OnlineUiKit.buildFrostedCardBitmap(_hubBlurBackdrop, c.x, c.y, c.w, c.h, c.r, c.tint, c.rim, c.rimW, c.sheen);
+			var g = flixel.graphics.FlxGraphic.fromBitmapData(bmp, false, '__uli_hub_blur_${c.w}x${c.h}_${Std.int(c.x)}_${Std.int(c.y)}_${StringTools.hex(c.tint, 8)}_${Std.random(9999)}', false);
+			if (Paths.isGraphicValid(g))
+			{
+				c.spr.loadGraphic(g);
+				c.spr.antialiasing = true;
+			}
+		}
+		for (b in _hubGlassBtns)
+		{
+			if (b == null || b.btn == null || !b.btn.exists) continue;
+			var nBmp = OnlineUiKit.buildFrostedCardBitmap(_hubBlurBackdrop, b.btn.x, b.btn.y, b.btn.btnW, b.btn.btnH, b.r, b.fill, b.rim, 1.05, 0.12);
+			var hBmp = OnlineUiKit.buildFrostedCardBitmap(_hubBlurBackdrop, b.btn.x, b.btn.y, b.btn.btnW, b.btn.btnH, b.r, b.hov, b.hRim, 1.15, 0.18);
+			var nGfx = flixel.graphics.FlxGraphic.fromBitmapData(nBmp, false, '__uli_hbtn_n_${b.btn.btnW}x${b.btn.btnH}_${Std.int(b.btn.x)}_${Std.int(b.btn.y)}_${Std.random(9999)}', false);
+			var hGfx = flixel.graphics.FlxGraphic.fromBitmapData(hBmp, false, '__uli_hbtn_h_${b.btn.btnW}x${b.btn.btnH}_${Std.int(b.btn.x)}_${Std.int(b.btn.y)}_${Std.random(9999)}', false);
+			b.btn.setGameGraphics(nGfx, hGfx, b.txt, false);
+		}
+		_lastRoomListSig = '';
+		rebuildUnifiedRoomList();
+	}
+
+	static function makeHubGlassGraphic(w:Int, h:Int, radius:Float, fillCol:Int, rimCol:Int, rimW:Float = 1.0, sheen:Float = 0.11, ?blurBg:openfl.display.BitmapData = null, bx:Float = 0, by:Float = 0):flixel.graphics.FlxGraphic
+	{
+		var hasBlur = (blurBg != null && blurBg.width > 0 && blurBg.height > 0);
+		if (!hasBlur)
+		{
+			var key = '__uli_hub_glass_v1_${w}x${h}_${radius}_${StringTools.hex(fillCol, 8)}_${StringTools.hex(rimCol, 8)}';
+			var cached = FlxG.bitmap.get(key);
+			if (cached != null && Paths.isGraphicValid(cached)) return cached;
+			var bmp = OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, w, h, radius, fillCol, rimCol, rimW, sheen);
+			return @:privateAccess OnlineUiKit.storeGraphic(key, bmp);
+		}
+		var bmp = OnlineUiKit.buildFrostedCardBitmap(blurBg, bx, by, w, h, radius, fillCol, rimCol, rimW, sheen);
+		return flixel.graphics.FlxGraphic.fromBitmapData(bmp, false, '__uli_hbg_${w}x${h}_${Std.int(bx)}_${Std.int(by)}_${StringTools.hex(fillCol, 8)}_${Std.random(9999)}', false);
+	}
+
+	function styleHubGlassBtn(btn:MiuixButton, fillCol:Int, hoverCol:Int, rimCol:Int, hoverRimCol:Int, txtCol:Int, radius:Float = 14):MiuixButton
+	{
+		if (btn == null) return null;
+		btn.radius = radius;
+		var nGfx = makeHubGlassGraphic(btn.btnW, btn.btnH, radius, fillCol, rimCol, 1.05, 0.12, _hubBlurBackdrop, btn.x, btn.y);
+		var hGfx = makeHubGlassGraphic(btn.btnW, btn.btnH, radius, hoverCol, hoverRimCol, 1.15, 0.18, _hubBlurBackdrop, btn.x, btn.y);
+		btn.setGameGraphics(nGfx, hGfx, txtCol, false);
+		_hubGlassBtns.push({btn: btn, r: radius, fill: fillCol, hov: hoverCol, rim: rimCol, hRim: hoverRimCol, txt: txtCol});
+		return btn;
+	}
+
+	function makeHubGlassCard(x:Float, y:Float, w:Int, h:Int, radius:Float, fillCol:Int, rimCol:Int, rimW:Float = 1.0, sheen:Float = 0.10, trackForRefresh:Bool = true):FlxSprite
+	{
+		var sp = new FlxSprite(x, y).loadGraphic(makeHubGlassGraphic(w, h, radius, fillCol, rimCol, rimW, sheen, _hubBlurBackdrop, x, y));
+		sp.antialiasing = true;
+		sp.active = false;
+		sp.scrollFactor.set();
+		sp.cameras = [camUI];
+		if (trackForRefresh)
+			_hubGlassCards.push({spr: sp, x: x, y: y, w: w, h: h, r: radius, tint: fillCol, rim: rimCol, rimW: rimW, sheen: sheen});
+		return sp;
+	}
+
+	static function makeHubVectorIconGraphic(kind:String, sz:Int = 22, col:Int = 0xFFFFFFFF):flixel.graphics.FlxGraphic
+	{
+		var key = '__uli_hub_vec_${kind}_${sz}_${StringTools.hex(col & 0xFFFFFF, 6)}';
+		var cached = FlxG.bitmap.get(key);
+		if (cached != null && Paths.isGraphicValid(cached)) return cached;
+		var sc = 2;
+		var s = sz * sc;
+		var bmp = new openfl.display.BitmapData(s, s, true, 0x00000000);
+		var sh = new openfl.display.Shape();
+		var g = sh.graphics;
+		var cx = s * 0.5;
+		var cy = s * 0.5;
+		var rgb = col & 0xFFFFFF;
+		if (kind == 'gear')
+		{
+			// Sleek rounded minimalist HyperOS gear
+			g.lineStyle(3.0 * sc, rgb, 0.96, false, openfl.display.LineScaleMode.NORMAL, openfl.display.CapsStyle.ROUND);
+			for (k in 0...8)
+			{
+				var a = k * Math.PI * 0.25;
+				g.moveTo(cx + Math.cos(a) * (s * 0.26), cy + Math.sin(a) * (s * 0.26));
+				g.lineTo(cx + Math.cos(a) * (s * 0.39), cy + Math.sin(a) * (s * 0.39));
+			}
+			g.lineStyle();
+			g.beginFill(rgb, 0.96);
+			g.drawCircle(cx, cy, s * 0.29);
+			g.endFill();
+			g.beginFill(0x000000, 1.0);
+			g.drawCircle(cx, cy, s * 0.14);
+			g.endFill();
+			bmp.draw(sh, null, null, null, null, true);
+			// Cut out center hole transparently
+			var hole = new openfl.display.Shape();
+			hole.graphics.beginFill(0xFFFFFFFF, 1.0);
+			hole.graphics.drawCircle(cx, cy, s * 0.13);
+			hole.graphics.endFill();
+			bmp.draw(hole, null, null, openfl.display.BlendMode.ERASE, null, true);
+		}
+		else if (kind == 'user')
+		{
+			g.beginFill(rgb, 0.98);
+			g.drawCircle(cx, cy - s * 0.16, s * 0.18);
+			g.endFill();
+			g.beginFill(rgb, 0.98);
+			g.drawRoundRect(cx - s * 0.31, cy + s * 0.08, s * 0.62, s * 0.28, s * 0.28, s * 0.28);
+			g.endFill();
+			bmp.draw(sh, null, null, null, null, true);
+		}
+		else if (kind == 'bars')
+		{
+			var heights = [0.36, 0.56, 0.78, 1.0];
+			for (i in 0...4)
+			{
+				var bx = (1.5 + i * 5.0) * sc;
+				var bw = 3.2 * sc;
+				var bh = (s * 0.68) * heights[i];
+				g.beginFill(rgb, i < 4 ? 1.0 : 0.25);
+				g.drawRoundRect(bx, s * 0.84 - bh, bw, bh, bw * 0.5, bw * 0.5);
+				g.endFill();
+			}
+			bmp.draw(sh, null, null, null, null, true);
+		}
+		var out = new openfl.display.BitmapData(sz, sz, true, 0x00000000);
+		var m = new openfl.geom.Matrix();
+		m.scale(0.5, 0.5);
+		out.draw(bmp, m, null, null, null, true);
+		bmp.dispose();
+		return @:privateAccess OnlineUiKit.storeGraphic(key, out);
+	}
+
+	static function makeHubRoomTagGraphic(w:Int, h:Int, fillCol:Int, rimCol:Int):flixel.graphics.FlxGraphic
+	{
+		var key = '__uli_hub_rtag_${w}x${h}_${StringTools.hex(fillCol, 8)}_${StringTools.hex(rimCol, 8)}';
+		var cached = FlxG.bitmap.get(key);
+		if (cached != null && Paths.isGraphicValid(cached)) return cached;
+		var bmp = new openfl.display.BitmapData(w, h, true, 0x00000000);
+		var sh = new openfl.display.Shape();
+		var g = sh.graphics;
+		g.beginFill(fillCol & 0xFFFFFF, ((fillCol >>> 24) & 0xFF) / 255.0);
+		g.lineStyle(1.0, rimCol & 0xFFFFFF, ((rimCol >>> 24) & 0xFF) / 255.0);
+		g.drawRoundRect(0.5, 0.5, w - 1, h - 1, h, h);
+		g.endFill();
+		bmp.draw(sh, null, null, null, null, true);
+		return @:privateAccess OnlineUiKit.storeGraphic(key, bmp);
+	}
+
+	function makeHubText(x:Float, y:Float, w:Float, str:String, sz:Int, col:Int, bold:Bool = false, ?align:flixel.text.FlxText.FlxTextAlign):FlxText
+	{
+		var t = new FlxText(x, y, w, str, sz);
+		t.setFormat(Paths.font(bold ? 'loadScreenBold.ttf' : 'loadScreen.ttf'), sz, col, align != null ? align : LEFT);
+		t.antialiasing = true;
+		t.scrollFactor.set();
+		t.cameras = [camUI];
+		return t;
+	}
+
 	function buildTopHeader()
 	{
 		headerGroup = new FlxGroup();
@@ -820,7 +1009,7 @@ class OnlineMenuState extends MusicBeatState
 
 		// keep comfortable breathing room for FPS/Memory text on both PC & Android
 		var leftSafeX = Math.max(_ox + 44, 72);
-		var backBtn = OnlineUiKit.styleMiuixSurface(new MiuixButton(leftSafeX, _oy + 8, 98, 40, tr('online_back_btn', '← Back'), function()
+		var backBtn = styleHubGlassBtn(new MiuixButton(leftSafeX, _oy + 8, 98, 40, tr('online_back_btn', '← Back'), function()
 		{
 			FlxG.sound.play(Paths.sound('cancelMenu'));
 			PsychUIInputText.focusOn = null;
@@ -845,18 +1034,16 @@ class OnlineMenuState extends MusicBeatState
 					_lobbyMusicSoundCache = null;
 				}
 				objects.Character.clearOnlineCharSfxCache();
-				OnlineAvatarManager.clearRuntimeCaches();
-				OnlineUiKit.clearCache();
-				MiuixUI.clearCache();
 				MusicBeatState.switchState(new MainMenuState());
 			}
-		}, OnlineUiKit.BG_CARD, OnlineUiKit.BG_CARD_HOVER, OnlineUiKit.TXT_PRIMARY, 14, 13, camUI), 14);
+		}, 0xAE141926, 0xCC222B3F, 0xFFF2F6FF, 14, 13, camUI),
+			0xAE141926, 0xCC222B3F, 0x46FFFFFF, 0x72FFFFFF, 0xFFF2F6FF, 14);
 		headerGroup.add(backBtn);
 
-		var titleOnline = MiuixUI.makeText(leftSafeX + 114, _oy + 12, 220, 'Online Hub', 24, OnlineUiKit.TXT_PRIMARY, true, LEFT, camUI);
+		var titleOnline = makeHubText(leftSafeX + 114, _oy + 12, 220, 'Online Hub', 24, 0xFFF6F8FF, true, LEFT);
 		headerGroup.add(titleOnline);
 
-		headerSubTxt = MiuixUI.makeText(leftSafeX + 266, _oy + 19, 180, '', 13, OnlineUiKit.TXT_MUTED, true, LEFT, camUI);
+		headerSubTxt = makeHubText(leftSafeX + 266, _oy + 19, 180, '', 13, 0xFF9AA7BD, true, LEFT);
 		headerSubTxt.visible = false;
 		headerGroup.add(headerSubTxt);
 
@@ -864,45 +1051,48 @@ class OnlineMenuState extends MusicBeatState
 		var rightEdge:Float = _ox + _panelW;
 		var gearW = 42;
 		var gearX:Float = rightEdge - gearW;
-		headerSettingsBtn = OnlineUiKit.styleMiuixSurface(new MiuixButton(gearX, _oy + 8, gearW, 40, '', function()
+		headerSettingsBtn = styleHubGlassBtn(new MiuixButton(gearX, _oy + 8, gearW, 40, '', function()
 		{
 			FlxG.sound.play(Paths.sound('scrollMenu'), 0.55);
 			switchTab(curTab == 2 ? 0 : 2);
-		}, OnlineUiKit.BG_CARD, OnlineUiKit.BG_CARD_HOVER, OnlineUiKit.TXT_PRIMARY, 14, 12, camUI), 14);
+		}, 0xAE141926, 0xCC222B3F, 0xFFF2F6FF, 14, 12, camUI),
+			0xAE141926, 0xCC222B3F, 0x46FFFFFF, 0x72FFFFFF, 0xFFF2F6FF, 14);
 		headerGroup.add(headerSettingsBtn);
-		headerGroup.add(OnlineUiKit.makeCartoonIconSprite('gear', gearX + gearW * 0.5, _oy + 28, 22, camUI));
+		var gearSpr = new FlxSprite(gearX + 10, _oy + 17).loadGraphic(makeHubVectorIconGraphic('gear', 22, 0xFFEAF2FF));
+		gearSpr.antialiasing = true;
+		gearSpr.scrollFactor.set();
+		gearSpr.cameras = [camUI];
+		headerGroup.add(gearSpr);
 
 		var frW = 136;
 		var frX:Float = gearX - 10 - frW;
-		headerFriendsBtn = OnlineUiKit.styleMiuixPrimary(new MiuixButton(frX, _oy + 8, frW, 40, '', openFriendsModal,
-			OnlineUiKit.ACCENT_BLUE, OnlineUiKit.ACCENT_BLUE_HOVER, 0xFFFFFFFF, 14, 13, camUI), 14);
+		headerFriendsBtn = styleHubGlassBtn(new MiuixButton(frX, _oy + 8, frW, 40, '', openFriendsModal,
+			0xCC277AF7, 0xE63E8BFF, 0xFFFFFFFF, 14, 13, camUI),
+			0xCC277AF7, 0xE63E8BFF, 0x8093C5FD, 0xAA93C5FD, 0xFFFFFFFF, 14);
 		headerGroup.add(headerFriendsBtn);
-		try
-		{
-			var icFr = OnlineUiKit.makeCenteredCharIcon('dad', 26, camUI);
-			icFr.x = frX + 10;
-			icFr.y = _oy + 15;
-			headerGroup.add(icFr);
-		}
-		catch (_:Dynamic) {}
-		headerGroup.add(MiuixUI.makeText(frX + 40, _oy + 19, 68, tr('online_friends_title', 'Friends'), 13, 0xFFFFFFFF, true, LEFT, camUI));
+		var usrSpr = new FlxSprite(frX + 13, _oy + 18).loadGraphic(makeHubVectorIconGraphic('user', 20, 0xFFFFFFFF));
+		usrSpr.antialiasing = true;
+		usrSpr.scrollFactor.set();
+		usrSpr.cameras = [camUI];
+		headerGroup.add(usrSpr);
+		headerGroup.add(makeHubText(frX + 40, _oy + 18, 68, tr('online_friends_title', 'Friends'), 13, 0xFFFFFFFF, true, LEFT));
 
 		headerFriendsBadgeBg = MiuixUI.makeRoundedSprite(frX + frW - 26, _oy + 18, 20, 20, OnlineUiKit.ACCENT_GREEN, 10, 0, 0, camUI);
 		headerFriendsBadgeBg.visible = false;
 		headerGroup.add(headerFriendsBadgeBg);
-		headerFriendsBadgeTxt = MiuixUI.makeText(frX + frW - 26, _oy + 21, 20, '0', 10, 0xFFFFFFFF, true, CENTER, camUI);
+		headerFriendsBadgeTxt = makeHubText(frX + frW - 26, _oy + 21, 20, '0', 10, 0xFFFFFFFF, true, CENTER);
 		headerFriendsBadgeTxt.visible = false;
 		headerGroup.add(headerFriendsBadgeTxt);
 
 		var pillW = 192;
 		var pillX:Float = frX - 12 - pillW;
-		headerGroup.add(OnlineUiKit.makeGlassPanel(pillX, _oy + 10, pillW, 36, OnlineUiKit.BG_CARD, 18, OnlineUiKit.isDarkMode ? 0 : OnlineUiKit.BORDER_SUBTLE, OnlineUiKit.isDarkMode ? 0.0 : 1.0, false, camUI));
+		headerGroup.add(makeHubGlassCard(pillX, _oy + 10, pillW, 36, 18, 0xA6121723, 0x3CFFFFFF, 1.0, 0.08));
 
 		statusDot = OnlineUiKit.makeDot(pillX + 14, _oy + 24, 8, OnlineUiKit.ACCENT_AMBER, camUI);
 		statusDot.active = true;
 		headerGroup.add(statusDot);
 
-		statusLabel = MiuixUI.makeText(pillX + 28, _oy + 20, pillW - 36, tr('online_connecting', 'Connecting...'), 12, OnlineUiKit.ACCENT_GREEN_TXT, true, LEFT, camUI);
+		statusLabel = makeHubText(pillX + 28, _oy + 19, pillW - 36, tr('online_connecting', 'Connecting...'), 12, OnlineUiKit.ACCENT_GREEN_TXT, true, LEFT);
 		headerGroup.add(statusLabel);
 	}
 
@@ -1164,15 +1354,21 @@ class OnlineMenuState extends MusicBeatState
 		add(tabHubGroup);
 		_hubClickZones = [];
 
-		// LEFT COLUMN: live Character showcase + unified profile & skin card
+		// LEFT COLUMN: frosted Character showcase + unified profile & skin card
 		var lx:Float = _ox + 12;
 		var lw = 336;
 		var cardY:Float = _oy + 468;
 		var cardH = Std.int(Math.max(182, FlxG.height - cardY - 38));
+		var pedY:Float = _oy + 76;
+		var pedH:Int = Std.int(Math.max(200, (cardY - 14) - pedY));
 		_hubCharCenterX = lx + lw * 0.5;
-		_hubCharFloorY = cardY - 12;
+		_hubCharFloorY = cardY - 26;
 
-		var shadowOrb = OnlineUiKit.makeGlowOrb(lx + 40, _hubCharFloorY - 22, lw - 80, 0xFF000000, 0.52, camUI);
+		tabHubGroup.add(makeHubGlassCard(lx, pedY, lw, pedH, 24, 0x6E121622, 0x36FFFFFF, 1.05, 0.11));
+		var ambOrb = OnlineUiKit.makeGlowOrb(lx + 18, pedY + pedH * 0.12, lw - 36, 0xFF3B82F6, 0.18, camUI);
+		tabHubGroup.add(ambOrb);
+
+		var shadowOrb = OnlineUiKit.makeGlowOrb(lx + 52, _hubCharFloorY - 20, lw - 104, 0xFF000000, 0.52, camUI);
 		shadowOrb.scale.y = 0.22;
 		shadowOrb.updateHitbox();
 		shadowOrb.y = _hubCharFloorY - shadowOrb.height * 0.5;
@@ -1184,24 +1380,24 @@ class OnlineMenuState extends MusicBeatState
 
 		// invisible click zone over character to open Character studio directly
 		_hubClickZones.push({
-			x: lx + 16, y: _oy + 84, w: lw - 32, h: Std.int(Math.max(120, cardY - (_oy + 92))),
+			x: lx + 16, y: pedY + 8, w: lw - 32, h: Std.int(Math.max(120, pedH - 16)),
 			bg: null, normalCol: 0, hoverCol: 0, wasOver: false,
 			onClick: openSkinPicker
 		});
 
-		// Miuix profile + skin card (18px squircle, pure Light/Dark surfaceContainer)
-		tabHubGroup.add(OnlineUiKit.makeGlassPanel(lx, cardY, lw, cardH, OnlineUiKit.BG_CARD, 20, OnlineUiKit.isDarkMode ? 0 : OnlineUiKit.BORDER_SUBTLE, OnlineUiKit.isDarkMode ? 0.0 : 1.0, false, camUI));
+		// Miuix frosted-glass profile + skin card
+		tabHubGroup.add(makeHubGlassCard(lx, cardY, lw, cardH, 24, 0x9C121622, 0x40FFFFFF, 1.05, 0.10));
 
-		// clickable inner profile strip blends into the card background (no extra inner box)
+		// clickable inner profile strip blends into the card background
 		var prX:Float = lx + 14;
 		var prY:Float = cardY + 14;
 		var prW:Int = lw - 28;
 		var prH = 76;
-		var profBg = OnlineUiKit.makeGlassPanel(prX, prY, prW, prH, OnlineUiKit.BG_CARD, 15, 0, 0.0, false, camUI);
+		var profBg = OnlineUiKit.makeGlassPanel(prX, prY, prW, prH, 0x00000000, 15, 0, 0.0, false, camUI);
 		tabHubGroup.add(profBg);
 		_hubClickZones.push({
 			x: prX, y: prY, w: prW, h: prH,
-			bg: profBg, normalCol: 0xFFFFFFFF, hoverCol: OnlineUiKit.BG_INSET, wasOver: false,
+			bg: profBg, normalCol: 0xFFFFFFFF, hoverCol: 0x22FFFFFF, wasOver: false,
 			onClick: openAccountModal
 		});
 
@@ -1212,18 +1408,19 @@ class OnlineMenuState extends MusicBeatState
 		rebuildHubProfileAvatar(true);
 
 		var initName:String = OnlineManager.isLoggedIn() ? ('@' + OnlineManager.getNickname()) : OnlineManager.getNickname();
-		hubUserTxt = MiuixUI.makeText(prX + 74, prY + 15, prW - 102, initName, 17, OnlineUiKit.TXT_PRIMARY, true, LEFT, camUI);
+		hubUserTxt = makeHubText(prX + 74, prY + 15, prW - 102, initName, 17, 0xFFF6F9FF, true, LEFT);
 		tabHubGroup.add(hubUserTxt);
 
 		var skInit:String = OnlineManager.getSkin();
-		hubSkinTxt = MiuixUI.makeText(prX + 74, prY + 41, prW - 102, formatSkinDisplay(skInit), 12, OnlineUiKit.ACCENT_BLUE_TXT, true, LEFT, camUI);
+		hubSkinTxt = makeHubText(prX + 74, prY + 41, prW - 102, formatSkinDisplay(skInit), 12, 0xFF7CB8FF, true, LEFT);
 		tabHubGroup.add(hubSkinTxt);
 
-		tabHubGroup.add(MiuixUI.makeText(prX + prW - 26, prY + 23, 20, '›', 22, OnlineUiKit.TXT_MUTED, true, CENTER, camUI));
+		tabHubGroup.add(makeHubText(prX + prW - 26, prY + 23, 20, '›', 22, 0xFF9AA7BD, true, CENTER));
 
-		// single clean change skin primary button
-		var chSkinBtn = OnlineUiKit.styleMiuixPrimary(new MiuixButton(lx + 14, cardY + 114, lw - 28, 46, tr('online_change_skin_short', 'Change Skin'), openSkinPicker,
-			OnlineUiKit.ACCENT_BLUE, OnlineUiKit.ACCENT_BLUE_HOVER, 0xFFFFFFFF, 14, 14, camUI), 14);
+		// luminous frosted-blue Change Skin button
+		var chSkinBtn = styleHubGlassBtn(new MiuixButton(lx + 14, cardY + 114, lw - 28, 46, tr('online_change_skin_short', 'Change Skin'), openSkinPicker,
+			0xD4277AF7, 0xEB3E8BFF, 0xFFFFFFFF, 15, 14, camUI),
+			0xD4277AF7, 0xEB3E8BFF, 0x8893C5FD, 0xA8BFDBFE, 0xFFFFFFFF, 15);
 		tabHubGroup.add(chSkinBtn);
 
 		// RIGHT COLUMN: [+ create room] + [Code] action bar + live open rooms
@@ -1232,24 +1429,27 @@ class OnlineMenuState extends MusicBeatState
 		var barY:Float = _oy + 76;
 		var barH = 54;
 
-		// primary green [+ create room] Miuix button
+		// luminous frosted-green [+ create room] button
 		var createBtnW = 250;
-		var createCta = OnlineUiKit.styleMiuixSuccess(new MiuixButton(rx, barY, createBtnW, barH, '+  ' + tr('online_hub_create', 'Create Room'), openCreateRoomModal,
-			OnlineUiKit.ACCENT_GREEN, OnlineUiKit.ACCENT_GREEN_HOVER, 0xFFFFFFFF, 16, 16, camUI), 16);
+		var createCta = styleHubGlassBtn(new MiuixButton(rx, barY, createBtnW, barH, '+  ' + tr('online_hub_create', 'Create Room'), openCreateRoomModal,
+			0xD416A34A, 0xEB22C55E, 0xFFFFFFFF, 16, 15, camUI),
+			0xD416A34A, 0xEB22C55E, 0x8086EFAC, 0xA8BBF7D0, 0xFFFFFFFF, 16);
 		tabHubGroup.add(createCta);
 
 		var codeX:Float = rx + createBtnW + 14;
 		var codeW:Int = rw - createBtnW - 14;
-		tabHubGroup.add(OnlineUiKit.makeGlassPanel(codeX, barY, codeW, barH, OnlineUiKit.BG_CARD, 16, OnlineUiKit.isDarkMode ? 0 : OnlineUiKit.BORDER_SUBTLE, OnlineUiKit.isDarkMode ? 0.0 : 1.0, false, camUI));
-		tabHubGroup.add(MiuixUI.makeText(codeX + 16, barY + 19, 48, tr('online_hub_code_short', 'CODE'), 11, OnlineUiKit.TXT_MUTED, true, LEFT, camUI));
+		tabHubGroup.add(makeHubGlassCard(codeX, barY, codeW, barH, 16, 0xA2101420, 0x3CFFFFFF, 1.0, 0.08));
+		tabHubGroup.add(makeHubText(codeX + 16, barY + 19, 48, tr('online_hub_code_short', 'CODE'), 11, 0xFF9AA7BD, true, LEFT));
 
 		hubCodeField = OnlineUiKit.themeInput(new MiuixInputField(codeX + 66, barY + 8, codeW - 160, 38, '', tr('online_code_or_ip_ph', 'Enter room code or Local IP...'), 13, camUI));
+		hubCodeField.showBackground = false;
 		hubCodeField.maxLength = 32;
 		hubCodeField.onSubmit = triggerDirectJoin;
 		tabHubGroup.add(hubCodeField);
 
-		var codeJoinBtn = OnlineUiKit.styleMiuixPrimary(new MiuixButton(codeX + codeW - 86, barY + 8, 76, 38, tr('online_join_btn', 'Join'), triggerDirectJoin,
-			OnlineUiKit.ACCENT_BLUE, OnlineUiKit.ACCENT_BLUE_HOVER, 0xFFFFFFFF, 12, 13, camUI), 12);
+		var codeJoinBtn = styleHubGlassBtn(new MiuixButton(codeX + codeW - 86, barY + 8, 76, 38, tr('online_join_btn', 'Join'), triggerDirectJoin,
+			0xCC277AF7, 0xE63E8BFF, 0xFFFFFFFF, 12, 13, camUI),
+			0xCC277AF7, 0xE63E8BFF, 0x7A93C5FD, 0xA8BFDBFE, 0xFFFFFFFF, 12);
 		tabHubGroup.add(codeJoinBtn);
 
 		_roomsPanelX = rx;
@@ -1259,10 +1459,10 @@ class OnlineMenuState extends MusicBeatState
 		var py:Float = _roomsPanelY;
 		var ph:Int = _roomsPanelH;
 
-		tabHubGroup.add(OnlineUiKit.makeGlassPanel(rx, py, rw, ph, OnlineUiKit.BG_CARD, 20, OnlineUiKit.isDarkMode ? 0 : OnlineUiKit.BORDER_SUBTLE, OnlineUiKit.isDarkMode ? 0.0 : 1.0, false, camUI));
-		tabHubGroup.add(MiuixUI.makeText(rx + 22, py + 17, 190, tr('online_open_rooms_title', 'Open Rooms'), 20, OnlineUiKit.TXT_PRIMARY, true, LEFT, camUI));
+		tabHubGroup.add(makeHubGlassCard(rx, py, rw, ph, 24, 0x820F1420, 0x38FFFFFF, 1.05, 0.08));
+		tabHubGroup.add(makeHubText(rx + 22, py + 16, 190, tr('online_open_rooms_title', 'Open Rooms'), 20, 0xFFF4F7FC, true, LEFT));
 
-		roomsFilterSeg = OnlineUiKit.themeSegmented(new MiuixSegmented(rx + 206, py + 13, 294, 36, [
+		roomsFilterSeg = new MiuixSegmented(rx + 206, py + 13, 294, 36, [
 			tr('online_filter_all', 'All') + ' (0)',
 			tr('online_friends_title', 'Friends') + ' (0)',
 			tr('online_filter_wifi', 'Wi-Fi')
@@ -1273,12 +1473,13 @@ class OnlineMenuState extends MusicBeatState
 			_roomScroll = 0;
 			_lastRoomListSig = '';
 			rebuildUnifiedRoomList();
-		}, 12, camUI));
+		}, 12, camUI);
+		roomsFilterSeg.setTheme(0x6E121622, 0xD4277AF7, 0x30FFFFFF, 0xFFFFFFFF, 0xFFB8C6DE);
 		tabHubGroup.add(roomsFilterSeg);
 
 		var refW = 104;
 		var refX:Float = rx + rw - refW - 20;
-		refreshListBtn = OnlineUiKit.styleMiuixSecondary(new MiuixButton(refX, py + 13, refW, 36, '    ' + tr('online_refresh_btn', 'Refresh'), function()
+		refreshListBtn = styleHubGlassBtn(new MiuixButton(refX, py + 13, refW, 36, '    ' + tr('online_refresh_btn', 'Refresh'), function()
 		{
 			FlxG.sound.play(Paths.sound('scrollMenu'));
 			_cachedLanIp = LanDiscovery.getPrimaryLocalIp(true);
@@ -1311,11 +1512,12 @@ class OnlineMenuState extends MusicBeatState
 					OnlineManager.requestRoomList();
 				});
 			}
-		}, OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.BTN_SECONDARY_TXT, 12, 12, camUI), 12);
+		}, 0x22FFFFFF, 0x38FFFFFF, 0xFFE6EEFA, 12, 12, camUI),
+			0x22FFFFFF, 0x38FFFFFF, 0x34FFFFFF, 0x62FFFFFF, 0xFFE6EEFA, 12);
 		tabHubGroup.add(refreshListBtn);
 		tabHubGroup.add(OnlineUiKit.makeCartoonIconSprite('refresh', refX + 19, py + 31, 18, camUI));
 
-		tabHubGroup.add(OnlineUiKit.makeDivider(rx + 20, py + 60, rw - 40, OnlineUiKit.BORDER_SUBTLE, camUI));
+		tabHubGroup.add(OnlineUiKit.makeDivider(rx + 20, py + 60, rw - 40, 0x22FFFFFF, camUI));
 
 		// dynamic room rows container
 		roomsListGroup = new FlxGroup();
@@ -1328,33 +1530,36 @@ class OnlineMenuState extends MusicBeatState
 		var empH = 164;
 		var empX:Float = Math.floor(rx + (rw - empW) * 0.5);
 		var empY:Float = Math.floor(py + 64 + (ph - 104 - empH) * 0.5);
-		roomsEmptyGroup.add(OnlineUiKit.makeGlassPanel(empX, empY, empW, empH, OnlineUiKit.BG_INSET, 16, 0, 0.0, false, camUI));
-		roomsEmptyTitle = MiuixUI.makeText(empX + 20, empY + 24, empW - 40, tr('online_searching_rooms', 'Searching for Rooms...'), 17, OnlineUiKit.TXT_PRIMARY, true, CENTER, camUI);
+		roomsEmptyGroup.add(makeHubGlassCard(empX, empY, empW, empH, 18, 0x28FFFFFF, 0x2EFFFFFF, 1.0, 0.08));
+		roomsEmptyTitle = makeHubText(empX + 20, empY + 24, empW - 40, tr('online_searching_rooms', 'Searching for Rooms...'), 17, 0xFFF4F7FC, true, CENTER);
 		roomsEmptyGroup.add(roomsEmptyTitle);
-		roomsEmptySub = MiuixUI.makeText(empX + 24, empY + 54, empW - 48, tr('online_empty_no_rooms_sub', 'Create a room or enter a code above.'), 12, OnlineUiKit.TXT_MUTED, false, CENTER, camUI);
+		roomsEmptySub = makeHubText(empX + 24, empY + 54, empW - 48, tr('online_empty_no_rooms_sub', 'Create a room or enter a code above.'), 12, 0xFFAAB6CB, false, CENTER);
 		roomsEmptyGroup.add(roomsEmptySub);
-		var empCreateBtn = OnlineUiKit.styleMiuixSuccess(new MiuixButton(empX + Math.floor((empW - 184) * 0.5), empY + 104, 184, 38, '+ ' + tr('online_hub_create', 'Create Room'), openCreateRoomModal,
-			OnlineUiKit.ACCENT_GREEN, OnlineUiKit.ACCENT_GREEN_HOVER, 0xFFFFFFFF, 14, 13, camUI), 14);
+		var empCreateBtn = styleHubGlassBtn(new MiuixButton(empX + Math.floor((empW - 184) * 0.5), empY + 104, 184, 38, '+ ' + tr('online_hub_create', 'Create Room'), openCreateRoomModal,
+			0xD416A34A, 0xEB22C55E, 0xFFFFFFFF, 14, 13, camUI),
+			0xD416A34A, 0xEB22C55E, 0x8086EFAC, 0xA8BBF7D0, 0xFFFFFFFF, 14);
 		roomsEmptyGroup.add(empCreateBtn);
 
 		// pagination footer inside open rooms card (hidden unless paginated)
 		var footY:Float = py + ph - 36;
-		roomsFooterTxt = MiuixUI.makeText(rx + 22, footY + 6, rw - 200, '', 11, OnlineUiKit.TXT_MUTED, false, LEFT, camUI);
+		roomsFooterTxt = makeHubText(rx + 22, footY + 6, rw - 200, '', 11, 0xFF9AA7BD, false, LEFT);
 		roomsFooterTxt.visible = false;
 		tabHubGroup.add(roomsFooterTxt);
 
-		roomsPrevBtn = OnlineUiKit.styleMiuixSecondary(new MiuixButton(rx + rw - 166, footY - 2, 68, 28, tr('online_prev_btn', '< Prev'), function()
+		roomsPrevBtn = styleHubGlassBtn(new MiuixButton(rx + rw - 166, footY - 2, 68, 28, tr('online_prev_btn', '< Prev'), function()
 		{
 			if (_roomScroll > 0) { _roomScroll--; rebuildUnifiedRoomList(); }
-		}, OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.BTN_SECONDARY_TXT, 8, 11, camUI), 8);
+		}, 0x22FFFFFF, 0x38FFFFFF, 0xFFE6EEFA, 8, 11, camUI),
+			0x22FFFFFF, 0x38FFFFFF, 0x30FFFFFF, 0x56FFFFFF, 0xFFE6EEFA, 8);
 		roomsPrevBtn.visible = false;
 		tabHubGroup.add(roomsPrevBtn);
 
-		roomsNextBtn = OnlineUiKit.styleMiuixSecondary(new MiuixButton(rx + rw - 90, footY - 2, 70, 28, tr('online_next_btn', 'Next >'), function()
+		roomsNextBtn = styleHubGlassBtn(new MiuixButton(rx + rw - 90, footY - 2, 70, 28, tr('online_next_btn', 'Next >'), function()
 		{
 			_roomScroll++;
 			rebuildUnifiedRoomList();
-		}, OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.BTN_SECONDARY_TXT, 8, 11, camUI), 8);
+		}, 0x22FFFFFF, 0x38FFFFFF, 0xFFE6EEFA, 8, 11, camUI),
+			0x22FFFFFF, 0x38FFFFFF, 0x30FFFFFF, 0x56FFFFFF, 0xFFE6EEFA, 8);
 		roomsNextBtn.visible = false;
 		tabHubGroup.add(roomsNextBtn);
 	}
@@ -1431,7 +1636,7 @@ class OnlineMenuState extends MusicBeatState
 		}
 
 		// instant blurred dark silhouette + animated spinner so opening online never freezes
-		var ph = new OnlineCharPlaceholder(_hubCharCenterX, _hubCharFloorY, 320.0, OnlineUiKit.ACCENT_CYAN, camUI, 0.0);
+		var ph = new OnlineCharPlaceholder(_hubCharCenterX, _hubCharFloorY, 288.0, OnlineUiKit.ACCENT_CYAN, camUI, 0.0);
 		hubCharGroup.add(ph);
 
 		#if sys
@@ -1492,9 +1697,9 @@ class OnlineMenuState extends MusicBeatState
 			if (!preTracked.exists(tk) && !_hubOwnedKeys.contains(tk))
 				_hubOwnedKeys.push(tk);
 		}
-		ch.flipX = !ch.flipX; // face toward the action buttons on the right
+		// Boyfriend faces LEFT cleanly matching Concept A mockup
 		try { ch.dance(); } catch (_:Dynamic) {}
-		_hubCharGrounded = OnlineCharPreviewUtil.positionGrounded(ch, _hubCharCenterX, _hubCharFloorY, 340.0, 355.0, false);
+		_hubCharGrounded = OnlineCharPreviewUtil.positionGrounded(ch, _hubCharCenterX, _hubCharFloorY, 306.0, 319.5, false);
 		applyScaledAnimOffset(ch, _hubCharGrounded);
 		ch.scrollFactor.set();
 		ch.cameras = [camUI];
@@ -1626,19 +1831,20 @@ class OnlineMenuState extends MusicBeatState
 		var rx:Float = lx + colW + colGap;
 		_createModalRect = {x: mx, y: my, w: mw, h: mh};
 
-		tabCreateMainGroup.add(OnlineUiKit.makeGlassPanel(mx, my, mw, mh, OnlineUiKit.BG_PANEL_SOLID, 24, OnlineUiKit.isDarkMode ? 0 : OnlineUiKit.BORDER_SUBTLE, OnlineUiKit.isDarkMode ? 0.0 : 1.0, false, camUI));
+		tabCreateMainGroup.add(makeHubGlassCard(mx, my, mw, mh, 24, 0xD2121622, 0x52FFFFFF, 1.2, 0.10));
 
 		// header: create room + close (x)
-		tabCreateMainGroup.add(MiuixUI.makeText(lx, my + 20, innerW - 56, tr('online_tab_create', 'Create Room'), 22, OnlineUiKit.TXT_PRIMARY, true, LEFT, camUI));
-		var closeModalBtn = OnlineUiKit.styleMiuixSecondary(new MiuixButton(mx + mw - padX - 38, my + 16, 38, 38, '×', function()
+		tabCreateMainGroup.add(makeHubText(lx, my + 20, innerW - 56, tr('online_tab_create', 'Create Room'), 22, 0xFFF6F9FF, true, LEFT));
+		var closeModalBtn = styleHubGlassBtn(new MiuixButton(mx + mw - padX - 38, my + 16, 38, 38, '×', function()
 		{
 			if (_tabSwitchLockFrames > 0) return;
 			FlxG.sound.play(Paths.sound('cancelMenu'), 0.55);
 			switchTab(0);
-		}, OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.BTN_SECONDARY_TXT, 12, 18, camUI), 12);
+		}, 0x22FFFFFF, 0x38FFFFFF, 0xFFE8EEF7, 12, 18, camUI),
+			0x22FFFFFF, 0x38FFFFFF, 0x34FFFFFF, 0x62FFFFFF, 0xFFE8EEF7, 12);
 		tabCreateMainGroup.add(closeModalBtn);
 
-		tabCreateMainGroup.add(OnlineUiKit.makeDivider(lx, my + 68, innerW, OnlineUiKit.BORDER_SUBTLE, camUI));
+		tabCreateMainGroup.add(OnlineUiKit.makeDivider(lx, my + 68, innerW, 0x24FFFFFF, camUI));
 
 		// ROW 1: ROOM NAME (left 60%) + MAX PLAYERS 1-row [2 | 4 | 6 | 8] (right 40%)
 		var r1Y:Float = my + 82;
@@ -1655,17 +1861,18 @@ class OnlineMenuState extends MusicBeatState
 		var counts:Array<Int> = [2, 4, 6, 8];
 		var initPIdx:Int = counts.indexOf(_createMaxPlayers);
 		if (initPIdx < 0) initPIdx = 1;
-		createPlayersSeg = OnlineUiKit.themeSegmented(new MiuixSegmented(playersX, r1Y + 18, playersW, 44, ['2', '4', '6', '8'], initPIdx, function(idx:Int)
+		createPlayersSeg = new MiuixSegmented(playersX, r1Y + 18, playersW, 44, ['2', '4', '6', '8'], initPIdx, function(idx:Int)
 		{
 			if (_tabSwitchLockFrames > 0) return;
 			if (idx >= 0 && idx < counts.length) _createMaxPlayers = counts[idx];
-		}, 14, camUI));
+		}, 14, camUI);
+		createPlayersSeg.setTheme(0x36FFFFFF, 0xD4277AF7, 0x2EFFFFFF, 0xFFFFFFFF, 0xFFC6D2E6);
 		tabCreateMainGroup.add(createPlayersSeg);
 
 		// ROW 2: PRIVACY (Public | private) + CONNECTION (Online | local Wi-Fi)
 		var r2Y:Float = my + 162;
-		tabCreateMainGroup.add(MiuixUI.makeText(lx, r2Y, colW, tr('online_privacy_lbl', 'PRIVACY'), 10, OnlineUiKit.TXT_MUTED, true, LEFT, camUI));
-		createPrivacySeg = OnlineUiKit.themeSegmented(new MiuixSegmented(lx, r2Y + 18, colW, 44, [
+		tabCreateMainGroup.add(makeHubText(lx, r2Y, colW, tr('online_privacy_lbl', 'PRIVACY'), 10, 0xFF9AA7BD, true, LEFT));
+		createPrivacySeg = new MiuixSegmented(lx, r2Y + 18, colW, 44, [
 			tr('online_public_btn', 'Public'),
 			tr('online_private_btn', 'Private')
 		], _createIsPrivate ? 1 : 0, function(idx:Int)
@@ -1677,11 +1884,12 @@ class OnlineMenuState extends MusicBeatState
 			else if (roomPassField != null && roomPassField.text.trim().length == 0)
 				roomPassField.text = Std.string(FlxG.random.int(1000, 9999));
 			refreshCreateTabNetworkUI();
-		}, 13, camUI));
+		}, 13, camUI);
+		createPrivacySeg.setTheme(0x36FFFFFF, 0xD4F59E0B, 0x2EFFFFFF, 0xFFFFFFFF, 0xFFC6D2E6);
 		tabCreateMainGroup.add(createPrivacySeg);
 
-		tabCreateMainGroup.add(MiuixUI.makeText(rx, r2Y, colW, tr('online_conn_mode', 'CONNECTION'), 10, OnlineUiKit.TXT_MUTED, true, LEFT, camUI));
-		createConnSeg = OnlineUiKit.themeSegmented(new MiuixSegmented(rx, r2Y + 18, colW, 44, [
+		tabCreateMainGroup.add(makeHubText(rx, r2Y, colW, tr('online_conn_mode', 'CONNECTION'), 10, 0xFF9AA7BD, true, LEFT));
+		createConnSeg = new MiuixSegmented(rx, r2Y + 18, colW, 44, [
 			'Online',
 			tr('online_local_wifi_short', 'Local Wi-Fi')
 		], _createIsLan ? 1 : 0, function(idx:Int)
@@ -1689,7 +1897,8 @@ class OnlineMenuState extends MusicBeatState
 			if (_tabSwitchLockFrames > 0) return;
 			_createIsLan = (idx == 1);
 			refreshCreateTabNetworkUI();
-		}, 13, camUI));
+		}, 13, camUI);
+		createConnSeg.setTheme(0x36FFFFFF, 0xD4277AF7, 0x2EFFFFFF, 0xFFFFFFFF, 0xFFC6D2E6);
 		tabCreateMainGroup.add(createConnSeg);
 
 		// dynamic password strip
@@ -1743,26 +1952,28 @@ class OnlineMenuState extends MusicBeatState
 
 		// ROW 4: compact rules summary bar + [More rules ›]
 		var r4Y:Float = my + 378;
-		tabCreateMainGroup.add(OnlineUiKit.makeGlassPanel(lx, r4Y, innerW, 46, OnlineUiKit.BG_INSET, 14, 0, 0.0, false, camUI));
-		createRulesSummaryTxt = MiuixUI.makeText(lx + 16, r4Y + 14, innerW - 170, '', 12, OnlineUiKit.TXT_MUTED, false, LEFT, camUI);
+		tabCreateMainGroup.add(makeHubGlassCard(lx, r4Y, innerW, 46, 14, 0x20FFFFFF, 0x2CFFFFFF, 1.0, 0.06));
+		createRulesSummaryTxt = makeHubText(lx + 16, r4Y + 14, innerW - 170, '', 12, 0xFFAAB6CB, false, LEFT);
 		tabCreateMainGroup.add(createRulesSummaryTxt);
 
-		createAdvBtn = OnlineUiKit.styleMiuixSecondary(new MiuixButton(lx + innerW - 144, r4Y + 7, 134, 32, tr('online_more_rules_btn', 'More Rules ›'), function()
+		createAdvBtn = styleHubGlassBtn(new MiuixButton(lx + innerW - 144, r4Y + 7, 134, 32, tr('online_more_rules_btn', 'More Rules ›'), function()
 		{
 			if (_tabSwitchLockFrames > 0) return;
 			FlxG.sound.play(Paths.sound('scrollMenu'), 0.5);
 			setCreateAdvOpen(!_createAdvOpen);
-		}, OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.BTN_SECONDARY_TXT, 10, 12, camUI), 10);
+		}, 0x22FFFFFF, 0x38FFFFFF, 0xFFE6EEFA, 10, 12, camUI),
+			0x22FFFFFF, 0x38FFFFFF, 0x34FFFFFF, 0x62FFFFFF, 0xFFE6EEFA, 10);
 		tabCreateMainGroup.add(createAdvBtn);
 
 		// FOOTER: [Cancel] + [+ create room]
 		var footY:Float = my + 450;
-		var cancelBtn = OnlineUiKit.styleMiuixSecondary(new MiuixButton(lx, footY, 160, 52, tr('online_cancel_btn', 'Cancel'), function()
+		var cancelBtn = styleHubGlassBtn(new MiuixButton(lx, footY, 160, 52, tr('online_cancel_btn', 'Cancel'), function()
 		{
 			if (_tabSwitchLockFrames > 0) return;
 			FlxG.sound.play(Paths.sound('cancelMenu'), 0.55);
 			switchTab(0);
-		}, OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.BTN_SECONDARY_TXT, 14, 14, camUI), 14);
+		}, 0x22FFFFFF, 0x38FFFFFF, 0xFFE6EEFA, 14, 14, camUI),
+			0x22FFFFFF, 0x38FFFFFF, 0x34FFFFFF, 0x62FFFFFF, 0xFFE6EEFA, 14);
 		tabCreateMainGroup.add(cancelBtn);
 
 		createRoomBtn = OnlineUiKit.styleMiuixSuccess(new MiuixButton(lx + 174, footY, innerW - 174, 52, '+  ' + tr('online_tab_create', 'Create Room'), function()
@@ -1869,32 +2080,34 @@ class OnlineMenuState extends MusicBeatState
 		var advLx:Float = ax + advPadX;
 		var advRx:Float = advLx + aColW + advColGap;
 
-		createAdvGroup.add(OnlineUiKit.makeGlassPanel(ax, ay, aw, ah, OnlineUiKit.BG_PANEL_SOLID, 24, OnlineUiKit.isDarkMode ? 0 : OnlineUiKit.BORDER_SUBTLE, OnlineUiKit.isDarkMode ? 0.0 : 1.0, false, camUI));
-		createAdvGroup.add(MiuixUI.makeText(advLx, ay + 20, aw - 200, tr('online_more_rules_title', 'More Rules'), 20, OnlineUiKit.TXT_PRIMARY, true, LEFT, camUI));
-		createAdvGroup.add(OnlineUiKit.styleMiuixPrimary(new MiuixButton(ax + aw - advPadX - 130, ay + 16, 130, 36, tr('online_done_btn', 'Done'), function()
+		createAdvGroup.add(makeHubGlassCard(ax, ay, aw, ah, 24, 0xD8121622, 0x52FFFFFF, 1.2, 0.10));
+		createAdvGroup.add(makeHubText(advLx, ay + 20, aw - 200, tr('online_more_rules_title', 'More Rules'), 20, 0xFFF6F9FF, true, LEFT));
+		createAdvGroup.add(styleHubGlassBtn(new MiuixButton(ax + aw - advPadX - 130, ay + 16, 130, 36, tr('online_done_btn', 'Done'), function()
 		{
 			FlxG.sound.play(Paths.sound('confirmMenu'), 0.45);
 			setCreateAdvOpen(false);
-		}, OnlineUiKit.ACCENT_BLUE, OnlineUiKit.ACCENT_BLUE_HOVER, 0xFFFFFFFF, 12, 13, camUI), 12));
-		createAdvGroup.add(OnlineUiKit.makeDivider(advLx, ay + 66, aw - advPadX * 2, OnlineUiKit.BORDER_SUBTLE, camUI));
+		}, 0xD4277AF7, 0xEB3E8BFF, 0xFFFFFFFF, 12, 13, camUI),
+			0xD4277AF7, 0xEB3E8BFF, 0x8093C5FD, 0xA8BFDBFE, 0xFFFFFFFF, 12));
+		createAdvGroup.add(OnlineUiKit.makeDivider(advLx, ay + 66, aw - advPadX * 2, 0x24FFFFFF, camUI));
 
 		// TOP LEFT: visual shaders
 		var topY:Float = ay + 82;
-		createAdvGroup.add(OnlineUiKit.makeGlassPanel(advLx, topY, aColW, 134, OnlineUiKit.BG_INSET, 16, OnlineUiKit.isDarkMode ? 0 : OnlineUiKit.BORDER_SUBTLE, OnlineUiKit.isDarkMode ? 0.0 : 1.0, false, camUI));
-		createAdvGroup.add(MiuixUI.makeText(advLx + 16, topY + 14, aColW - 32, tr('online_shaders_policy_lbl', 'Visual Shaders'), 13, OnlineUiKit.TXT_PRIMARY, true, LEFT, camUI));
-		shadersModeSeg = OnlineUiKit.themeSegmented(new MiuixSegmented(advLx + 16, topY + 42, aColW - 32, 36, [
+		createAdvGroup.add(makeHubGlassCard(advLx, topY, aColW, 134, 16, 0x20FFFFFF, 0x2EFFFFFF, 1.0, 0.06));
+		createAdvGroup.add(makeHubText(advLx + 16, topY + 14, aColW - 32, tr('online_shaders_policy_lbl', 'Visual Shaders'), 13, 0xFFF4F7FC, true, LEFT));
+		shadersModeSeg = new MiuixSegmented(advLx + 16, topY + 42, aColW - 32, 36, [
 			tr('online_shaders_user', 'Player Choice'),
 			tr('online_shaders_on', 'Force ON'),
 			tr('online_shaders_off', 'Force OFF')
-		], 1, function(_) { refreshShadersPolicyDesc(); refreshCreateRulesSummary(); }, 11, camUI));
+		], 1, function(_) { refreshShadersPolicyDesc(); refreshCreateRulesSummary(); }, 11, camUI);
+		shadersModeSeg.setTheme(0x36FFFFFF, 0xD4277AF7, 0x2EFFFFFF, 0xFFFFFFFF, 0xFFC6D2E6);
 		createAdvGroup.add(shadersModeSeg);
-		shadersDescTxt = MiuixUI.makeText(advLx + 16, topY + 88, aColW - 32, tr('online_shaders_on_desc', "Everyone sees the mod's shaders and effects."), 11, OnlineUiKit.ACCENT_BLUE_TXT, false, LEFT, camUI);
+		shadersDescTxt = makeHubText(advLx + 16, topY + 88, aColW - 32, tr('online_shaders_on_desc', "Everyone sees the mod's shaders and effects."), 11, 0xFF7CB8FF, false, LEFT);
 		createAdvGroup.add(shadersDescTxt);
 
 		// TOP RIGHT: song sharing mode
-		createAdvGroup.add(OnlineUiKit.makeGlassPanel(advRx, topY, aColW, 134, OnlineUiKit.BG_INSET, 16, OnlineUiKit.isDarkMode ? 0 : OnlineUiKit.BORDER_SUBTLE, OnlineUiKit.isDarkMode ? 0.0 : 1.0, false, camUI));
-		createAdvGroup.add(MiuixUI.makeText(advRx + 16, topY + 14, aColW - 32, tr('online_sync_policy_lbl', 'Song Sharing Mode'), 13, OnlineUiKit.TXT_PRIMARY, true, LEFT, camUI));
-		syncModeSeg = OnlineUiKit.themeSegmented(new MiuixSegmented(advRx + 16, topY + 42, aColW - 32, 36, [
+		createAdvGroup.add(makeHubGlassCard(advRx, topY, aColW, 134, 16, 0x20FFFFFF, 0x2EFFFFFF, 1.0, 0.06));
+		createAdvGroup.add(makeHubText(advRx + 16, topY + 14, aColW - 32, tr('online_sync_policy_lbl', 'Song Sharing Mode'), 13, 0xFFF4F7FC, true, LEFT));
+		syncModeSeg = new MiuixSegmented(advRx + 16, topY + 42, aColW - 32, 36, [
 			tr('online_sync_fast', 'Quick Stream'),
 			tr('online_sync_full_short', 'Full Mod Pack')
 		], 0, function(idx)
@@ -1919,16 +2132,17 @@ class OnlineMenuState extends MusicBeatState
 			}
 			refreshSyncModeDesc();
 			refreshCreateRulesSummary();
-		}, 11, camUI));
+		}, 11, camUI);
+		syncModeSeg.setTheme(0x36FFFFFF, 0xD4277AF7, 0x2EFFFFFF, 0xFFFFFFFF, 0xFFC6D2E6);
 		createAdvGroup.add(syncModeSeg);
-		syncModeDescTxt = MiuixUI.makeText(advRx + 16, topY + 88, aColW - 32, '', 11, OnlineUiKit.TXT_MUTED, false, LEFT, camUI);
+		syncModeDescTxt = makeHubText(advRx + 16, topY + 88, aColW - 32, '', 11, 0xFF9AA7BD, false, LEFT);
 		createAdvGroup.add(syncModeDescTxt);
 
 		// BOTTOM LEFT: transfer quality
 		var botRowY:Float = topY + 148;
-		createAdvGroup.add(OnlineUiKit.makeGlassPanel(advLx, botRowY, aColW, 134, OnlineUiKit.BG_INSET, 16, OnlineUiKit.isDarkMode ? 0 : OnlineUiKit.BORDER_SUBTLE, OnlineUiKit.isDarkMode ? 0.0 : 1.0, false, camUI));
-		createAdvGroup.add(MiuixUI.makeText(advLx + 16, botRowY + 14, aColW - 32, tr('online_transfer_quality_lbl', 'Transfer Quality'), 13, OnlineUiKit.TXT_PRIMARY, true, LEFT, camUI));
-		streamOptSeg = OnlineUiKit.themeSegmented(new MiuixSegmented(advLx + 16, botRowY + 42, aColW - 32, 36, [
+		createAdvGroup.add(makeHubGlassCard(advLx, botRowY, aColW, 134, 16, 0x20FFFFFF, 0x2EFFFFFF, 1.0, 0.06));
+		createAdvGroup.add(makeHubText(advLx + 16, botRowY + 14, aColW - 32, tr('online_transfer_quality_lbl', 'Transfer Quality'), 13, 0xFFF4F7FC, true, LEFT));
+		streamOptSeg = new MiuixSegmented(advLx + 16, botRowY + 42, aColW - 32, 36, [
 			tr('online_opt_slow', 'Original'),
 			tr('online_opt_fast', 'Balanced'),
 			tr('online_opt_extreme', 'Ultra Light')
@@ -1936,16 +2150,17 @@ class OnlineMenuState extends MusicBeatState
 		{
 			refreshStreamOptDesc();
 			refreshCreateRulesSummary();
-		}, 11, camUI));
+		}, 11, camUI);
+		streamOptSeg.setTheme(0x36FFFFFF, 0xD4277AF7, 0x2EFFFFFF, 0xFFFFFFFF, 0xFFC6D2E6);
 		createAdvGroup.add(streamOptSeg);
-		streamOptDescTxt = MiuixUI.makeText(advLx + 16, botRowY + 88, aColW - 32, '', 11, OnlineUiKit.ACCENT_BLUE_TXT, false, LEFT, camUI);
+		streamOptDescTxt = makeHubText(advLx + 16, botRowY + 88, aColW - 32, '', 11, 0xFF7CB8FF, false, LEFT);
 		createAdvGroup.add(streamOptDescTxt);
 
-		// BOTTOM RIGHT: fair lock toggle
-		createAdvGroup.add(OnlineUiKit.makeGlassPanel(advRx, botRowY, aColW, 134, OnlineUiKit.BG_INSET, 16, OnlineUiKit.isDarkMode ? 0 : OnlineUiKit.BORDER_SUBTLE, OnlineUiKit.isDarkMode ? 0.0 : 1.0, false, camUI));
-		fairLockSwitch = OnlineUiKit.themeSwitch(new MiuixSwitch(advRx + 16, botRowY + 24, aColW - 32, tr('online_fair_lock_sw', 'Fair Lock'), true, function(_) refreshCreateRulesSummary(), 14, camUI));
+		// BOTTOM RIGHT: fair play toggle
+		createAdvGroup.add(makeHubGlassCard(advRx, botRowY, aColW, 134, 16, 0x20FFFFFF, 0x2EFFFFFF, 1.0, 0.06));
+		fairLockSwitch = OnlineUiKit.themeSwitch(new MiuixSwitch(advRx + 16, botRowY + 24, aColW - 32, tr('online_fair_lock_sw', 'Fair play'), true, function(_) refreshCreateRulesSummary(), 14, camUI));
 		createAdvGroup.add(fairLockSwitch);
-		createAdvGroup.add(MiuixUI.makeText(advRx + 16, botRowY + 68, aColW - 32, tr('online_fair_lock_desc', 'Blocks pause and mid-song cheats.'), 11, OnlineUiKit.TXT_MUTED, false, LEFT, camUI));
+		createAdvGroup.add(makeHubText(advRx + 16, botRowY + 68, aColW - 32, tr('online_fair_lock_desc', 'Keeps notes visible & disables pause.'), 11, 0xFF9AA7BD, false, LEFT));
 
 		refreshShadersPolicyDesc();
 		refreshSyncModeDesc();
@@ -1998,7 +2213,7 @@ class OnlineMenuState extends MusicBeatState
 			? tr('online_sync_full_short', 'Full Mod Pack')
 			: tr('online_sync_fast', 'Quick Stream');
 		var fairTxt:String = (fairLockSwitch != null && !fairLockSwitch.checked) ? 'OFF' : 'ON';
-		createRulesSummaryTxt.text = 'Fair Lock: $fairTxt  |  Shaders: $shTxt  |  $syncTxt';
+		createRulesSummaryTxt.text = 'Fair play: $fairTxt  |  Shaders: $shTxt  |  $syncTxt';
 	}
 
 	inline function isCreateLanSelected():Bool
@@ -2085,12 +2300,12 @@ class OnlineMenuState extends MusicBeatState
 		var lInnerW:Int = leftW - 44;
 		var rInnerW:Int = rightW - 44;
 
-		// LEFT CARD: your player card (Miuix card, Light/Dark synced)
-		tabSettingsGroup.add(OnlineUiKit.makeGlassPanel(_ox, y0, leftW, cardH, OnlineUiKit.BG_CARD, 20, OnlineUiKit.isDarkMode ? 0 : OnlineUiKit.BORDER_SUBTLE, OnlineUiKit.isDarkMode ? 0.0 : 1.0, false, camUI));
-		tabSettingsGroup.add(MiuixUI.makeText(_ox + 22, y0 + 18, lInnerW, tr('online_profile_title', 'Your Player Card'), 20, OnlineUiKit.TXT_PRIMARY, true, LEFT, camUI));
-		tabSettingsGroup.add(MiuixUI.makeText(_ox + 22, y0 + 44, lInnerW, tr('online_profile_sub', 'Name and skin shown in rooms'), 11, OnlineUiKit.TXT_MUTED, false, LEFT, camUI));
+		// LEFT CARD: frosted-glass player card
+		tabSettingsGroup.add(makeHubGlassCard(_ox, y0, leftW, cardH, 24, 0xA8121622, 0x42FFFFFF, 1.1, 0.10));
+		tabSettingsGroup.add(makeHubText(_ox + 22, y0 + 18, lInnerW, tr('online_profile_title', 'Your Player Card'), 20, 0xFFF6F9FF, true, LEFT));
+		tabSettingsGroup.add(makeHubText(_ox + 22, y0 + 44, lInnerW, tr('online_profile_sub', 'Name and skin shown in rooms'), 11, 0xFF9AA7BD, false, LEFT));
 
-		tabSettingsGroup.add(MiuixUI.makeText(_ox + 22, y0 + 76, 220, tr('online_nickname_lbl', 'Display Name'), 11, OnlineUiKit.TXT_MUTED, true, LEFT, camUI));
+		tabSettingsGroup.add(makeHubText(_ox + 22, y0 + 76, 220, tr('online_nickname_lbl', 'Display Name'), 11, 0xFF9AA7BD, true, LEFT));
 		nickField = OnlineUiKit.themeInput(new MiuixInputField(_ox + 22, y0 + 94, lInnerW, 42, OnlineManager.getNickname(), tr('online_nickname_ph', 'Your player name'), 15, camUI));
 		nickField.maxLength = 24;
 		nickField.onChange = function(prev, cur)
@@ -2107,7 +2322,7 @@ class OnlineMenuState extends MusicBeatState
 		// equipped Character showcase card
 		var skinCardY:Float = y0 + 150;
 		var skinCardH = 250;
-		tabSettingsGroup.add(OnlineUiKit.makeGlassPanel(_ox + 22, skinCardY, lInnerW, skinCardH, OnlineUiKit.BG_INSET, 16, 0, 0.0, false, camUI));
+		tabSettingsGroup.add(makeHubGlassCard(_ox + 22, skinCardY, lInnerW, skinCardH, 16, 0x20FFFFFF, 0x2CFFFFFF, 1.0, 0.08));
 
 		// framed avatar well
 		var avX:Float = _ox + 38;
@@ -2154,11 +2369,11 @@ class OnlineMenuState extends MusicBeatState
 
 		var rx:Float = _ox + leftW + colGap;
 		var topCardH = 308;
-		tabSettingsGroup.add(OnlineUiKit.makeGlassPanel(rx, y0, rightW, topCardH, OnlineUiKit.BG_CARD, 20, OnlineUiKit.isDarkMode ? 0 : OnlineUiKit.BORDER_SUBTLE, OnlineUiKit.isDarkMode ? 0.0 : 1.0, false, camUI));
-		tabSettingsGroup.add(MiuixUI.makeText(rx + 22, y0 + 16, rInnerW, tr('online_net_wifi_title', 'Connection'), 20, OnlineUiKit.TXT_PRIMARY, true, LEFT, camUI));
-		tabSettingsGroup.add(MiuixUI.makeText(rx + 22, y0 + 42, rInnerW, tr('online_net_wifi_sub', 'Online server and local Wi-Fi'), 11, OnlineUiKit.TXT_MUTED, false, LEFT, camUI));
+		tabSettingsGroup.add(makeHubGlassCard(rx, y0, rightW, topCardH, 24, 0xA8121622, 0x42FFFFFF, 1.1, 0.10));
+		tabSettingsGroup.add(makeHubText(rx + 22, y0 + 16, rInnerW, tr('online_net_wifi_title', 'Connection'), 20, 0xFFF6F9FF, true, LEFT));
+		tabSettingsGroup.add(makeHubText(rx + 22, y0 + 42, rInnerW, tr('online_net_wifi_sub', 'Online server and local Wi-Fi'), 11, 0xFF9AA7BD, false, LEFT));
 
-		tabSettingsGroup.add(OnlineUiKit.makeGlassPanel(rx + 22, y0 + 68, rInnerW, 66, OnlineUiKit.BG_INSET, 14, 0, 0.0, false, camUI));
+		tabSettingsGroup.add(makeHubGlassCard(rx + 22, y0 + 68, rInnerW, 66, 14, 0x20FFFFFF, 0x2CFFFFFF, 1.0, 0.07));
 		cloudInfoTxt = MiuixUI.makeText(rx + 36, y0 + 78, rInnerW - 28, '', 13, OnlineUiKit.TXT_PRIMARY, false, LEFT, camUI);
 		tabSettingsGroup.add(cloudInfoTxt);
 
@@ -2264,12 +2479,12 @@ class OnlineMenuState extends MusicBeatState
 
 		var cacheY:Float = y0 + topCardH + 14;
 		var cacheH:Int = cardH - topCardH - 14;
-		tabSettingsGroup.add(OnlineUiKit.makeGlassPanel(rx, cacheY, rightW, cacheH, OnlineUiKit.BG_CARD, 20, OnlineUiKit.isDarkMode ? 0 : OnlineUiKit.BORDER_SUBTLE, OnlineUiKit.isDarkMode ? 0.0 : 1.0, false, camUI));
-		tabSettingsGroup.add(MiuixUI.makeText(rx + 22, cacheY + 14, rInnerW, tr('online_cache_title', 'Downloaded Online Songs'), 19, OnlineUiKit.TXT_PRIMARY, true, LEFT, camUI));
-		tabSettingsGroup.add(MiuixUI.makeText(rx + 22, cacheY + 38, rInnerW, tr('online_cache_sub', 'Temporary room song cache'), 11, OnlineUiKit.TXT_MUTED, false, LEFT, camUI));
+		tabSettingsGroup.add(makeHubGlassCard(rx, cacheY, rightW, cacheH, 24, 0xA8121622, 0x42FFFFFF, 1.1, 0.10));
+		tabSettingsGroup.add(makeHubText(rx + 22, cacheY + 14, rInnerW, tr('online_cache_title', 'Downloaded Online Songs'), 19, 0xFFF6F9FF, true, LEFT));
+		tabSettingsGroup.add(makeHubText(rx + 22, cacheY + 38, rInnerW, tr('online_cache_sub', 'Temporary room song cache'), 11, 0xFF9AA7BD, false, LEFT));
 
 		var boxH = Std.int(Math.max(82, cacheH - 118));
-		tabSettingsGroup.add(OnlineUiKit.makeGlassPanel(rx + 22, cacheY + 62, rInnerW, boxH, OnlineUiKit.BG_INSET, 14, 0, 0.0, false, camUI));
+		tabSettingsGroup.add(makeHubGlassCard(rx + 22, cacheY + 62, rInnerW, boxH, 14, 0x20FFFFFF, 0x2CFFFFFF, 1.0, 0.07));
 		cacheUsageBigTxt = MiuixUI.makeText(rx + 36, cacheY + 70, rInnerW - 28, '0 B', 22, OnlineUiKit.ACCENT_BLUE, true, LEFT, camUI);
 		tabSettingsGroup.add(cacheUsageBigTxt);
 
@@ -2869,8 +3084,12 @@ class OnlineMenuState extends MusicBeatState
 			var extraShift:Int = showExtraBtn ? (extraBtnW + extraGap) : 0;
 			var rowInfoMaxW = Std.int(Math.max(180, infoMaxW - extraShift));
 
-			// Miuix room row card
-			roomsListGroup.add(OnlineUiKit.makeGlassPanel(rowX, ry, rowW, rowH, OnlineUiKit.BG_INSET, 16, 0, 0.0, false, camUI));
+			// Frosted-glass room row card (real blurred slice behind card)
+			var inGame:Bool = it.isLan ? it.lan.inGame : it.cloud.inGame;
+			var isRowHighlight:Bool = (shown == 0 && !inGame);
+			roomsListGroup.add(makeHubGlassCard(rowX, ry, rowW, rowH, 18,
+				isRowHighlight ? 0x622766D2 : 0x22FFFFFF,
+				isRowHighlight ? 0x9270B2FF : 0x30FFFFFF, 1.0, isRowHighlight ? 0.14 : 0.08, false));
 
 			var roomTitle:String = it.isLan ? it.lan.roomName : it.cloud.name;
 			var hostRaw:String = it.isLan ? it.lan.hostName : it.cloud.hostName;
@@ -2882,7 +3101,6 @@ class OnlineMenuState extends MusicBeatState
 				? songRaw.trim()
 				: tr('online_in_lobby_lbl', 'In Lobby');
 			var hasPass:Bool = it.isLan ? it.lan.hasPassword : it.cloud.hasPassword;
-			var inGame:Bool = it.isLan ? it.lan.inGame : it.cloud.inGame;
 			var pCnt:Int = it.isLan ? it.lan.playerCount : it.cloud.playerCount;
 			var pMax:Int = it.isLan ? it.lan.maxPlayers : it.cloud.maxPlayers;
 
@@ -2904,7 +3122,7 @@ class OnlineMenuState extends MusicBeatState
 			// room title + inline status tags
 			var titleClipped:String = roomTitle != null ? roomTitle.trim() : 'Room';
 			if (titleClipped.length > 28) titleClipped = titleClipped.substr(0, 27) + '…';
-			var titleTxt = MiuixUI.makeText(infoX, ry + 15, rowInfoMaxW, titleClipped, 16, OnlineUiKit.TXT_PRIMARY, true, LEFT, camUI);
+			var titleTxt = makeHubText(infoX, ry + 15, rowInfoMaxW, titleClipped, 16, 0xFFF6F9FF, true, LEFT);
 			roomsListGroup.add(titleTxt);
 
 			var roomVerRaw:String = it.isLan ? (it.lan.version != null ? it.lan.version : '') : (it.cloud.version != null ? it.cloud.version : '');
@@ -2919,39 +3137,59 @@ class OnlineMenuState extends MusicBeatState
 
 			if (it.isFriend)
 			{
-				roomsListGroup.add(MiuixUI.makeRoundedSprite(tagX, ry + 16, 60, 20, OnlineUiKit.ACCENT_VIOLET_BG, 7, 0, 0.0, camUI));
-				roomsListGroup.add(MiuixUI.makeText(tagX, ry + 19, 60, 'FRIEND', 9, OnlineUiKit.ACCENT_VIOLET_TXT, true, CENTER, camUI));
+				var fTag = new FlxSprite(tagX, ry + 16).loadGraphic(makeHubRoomTagGraphic(60, 20, 0x383B82F6, 0x8060A5FA));
+				fTag.scrollFactor.set(); fTag.cameras = [camUI]; roomsListGroup.add(fTag);
+				roomsListGroup.add(makeHubText(tagX, ry + 19, 60, 'FRIEND', 9, 0xFF93C5FD, true, CENTER));
+				tagX += 68;
+			}
+			else if (!hasPass && !it.isLan)
+			{
+				var pTag = new FlxSprite(tagX, ry + 16).loadGraphic(makeHubRoomTagGraphic(60, 20, 0x3422C55E, 0x804ADE80));
+				pTag.scrollFactor.set(); pTag.cameras = [camUI]; roomsListGroup.add(pTag);
+				roomsListGroup.add(makeHubText(tagX, ry + 19, 60, 'PUBLIC', 9, 0xFF6EE7B7, true, CENTER));
 				tagX += 68;
 			}
 			if (verMismatch && verLabel.length > 0)
 			{
 				var verPillW = Std.int(Math.max(52, Math.min(96, verLabel.length * 7 + 16)));
-				roomsListGroup.add(MiuixUI.makeRoundedSprite(tagX, ry + 16, verPillW, 20, OnlineUiKit.ACCENT_RED_BG, 7, OnlineUiKit.ACCENT_RED, 1.0, camUI));
-				roomsListGroup.add(MiuixUI.makeText(tagX, ry + 19, verPillW, verLabel, 9, OnlineUiKit.ACCENT_RED_TXT, true, CENTER, camUI));
+				var vTag = new FlxSprite(tagX, ry + 16).loadGraphic(makeHubRoomTagGraphic(verPillW, 20, 0x44EF4444, 0xAAEF4444));
+				vTag.scrollFactor.set(); vTag.cameras = [camUI]; roomsListGroup.add(vTag);
+				roomsListGroup.add(makeHubText(tagX, ry + 19, verPillW, verLabel, 9, 0xFFFCA5A5, true, CENTER));
 				tagX += verPillW + 8;
 			}
 			if (hasPass)
 			{
-				roomsListGroup.add(MiuixUI.makeRoundedSprite(tagX, ry + 16, 72, 20, OnlineUiKit.ACCENT_AMBER_BG, 7, 0, 0.0, camUI));
+				var lTag = new FlxSprite(tagX, ry + 16).loadGraphic(makeHubRoomTagGraphic(72, 20, 0x38F59E0B, 0x88FBBF24));
+				lTag.scrollFactor.set(); lTag.cameras = [camUI]; roomsListGroup.add(lTag);
 				roomsListGroup.add(OnlineUiKit.makeCartoonIconSprite('lock', tagX + 13, ry + 26, 13, camUI));
-				roomsListGroup.add(MiuixUI.makeText(tagX + 22, ry + 19, 46, tr('online_locked_short', 'Locked'), 9, OnlineUiKit.ACCENT_AMBER_TXT, true, LEFT, camUI));
+				roomsListGroup.add(makeHubText(tagX + 22, ry + 19, 46, tr('online_locked_short', 'Locked'), 9, 0xFFFCD34D, true, LEFT));
 				tagX += 80;
 			}
 			if (it.isLan)
 			{
-				roomsListGroup.add(MiuixUI.makeRoundedSprite(tagX, ry + 16, 54, 20, OnlineUiKit.ACCENT_BLUE_BG, 7, 0, 0.0, camUI));
-				roomsListGroup.add(MiuixUI.makeText(tagX, ry + 19, 54, 'Wi-Fi', 9, OnlineUiKit.ACCENT_BLUE_TXT, true, CENTER, camUI));
+				var wTag = new FlxSprite(tagX, ry + 16).loadGraphic(makeHubRoomTagGraphic(50, 20, 0x388B5CF6, 0x88A78BFA));
+				wTag.scrollFactor.set(); wTag.cameras = [camUI]; roomsListGroup.add(wTag);
+				roomsListGroup.add(makeHubText(tagX, ry + 19, 50, 'LAN', 9, 0xFFC4B5FD, true, CENTER));
 			}
 
 			var subParts:Array<String> = ['@' + hostClean, songDisp];
 			if (!it.isLan && it.cloud.winCondition != null && it.cloud.winCondition != 'score')
 				subParts.push(tr('online_competitive_tag', 'Competitive'));
-			var subLine = subParts.join(' | ');
-			roomsListGroup.add(MiuixUI.makeText(infoX, ry + 45, rowInfoMaxW, subLine, 12, OnlineUiKit.TXT_MUTED, false, LEFT, camUI));
+			var subLine = subParts.join('  •  ');
+			roomsListGroup.add(makeHubText(infoX, ry + 45, rowInfoMaxW, subLine, 12, 0xFFB0BED6, false, LEFT));
+
+			// Clean 4-bar signal meter + latency label left of slots pill
+			var pingPx:Float = rowX + rowW - 268 - extraShift;
+			var pingMsVal:Int = it.isLan ? 4 : OnlineManager.pingMs;
+			var pingCol:Int = (pingMsVal <= 0 || pingMsVal < 80) ? 0xFF4ADE80 : (pingMsVal < 150 ? 0xFFFBBF24 : 0xFFF87171);
+			var barSpr = new FlxSprite(pingPx, ry + 32).loadGraphic(makeHubVectorIconGraphic('bars', 18, pingCol));
+			barSpr.antialiasing = true; barSpr.scrollFactor.set(); barSpr.cameras = [camUI]; roomsListGroup.add(barSpr);
+			var pingLbl:String = pingMsVal > 0 ? '${pingMsVal} ms' : (it.isLan ? 'LAN' : '—');
+			roomsListGroup.add(makeHubText(pingPx + 22, ry + 34, 54, pingLbl, 11, 0xFFD0DAE8, true, LEFT));
 
 			var pPillX:Float = rowX + rowW - 188 - extraShift;
-			roomsListGroup.add(MiuixUI.makeRoundedSprite(pPillX, ry + 25, 64, 32, OnlineUiKit.BG_CARD, 10, OnlineUiKit.isDarkMode ? 0 : OnlineUiKit.BORDER_SUBTLE, OnlineUiKit.isDarkMode ? 0.0 : 1.0, camUI));
-			roomsListGroup.add(MiuixUI.makeText(pPillX, ry + 32, 64, '$pCnt / $pMax', 12, OnlineUiKit.TXT_PRIMARY, true, CENTER, camUI));
+			roomsListGroup.add(makeHubGlassCard(pPillX, ry + 25, 64, 32, 12, 0x22FFFFFF, 0x34FFFFFF, 0.9, 0.05, false));
+			roomsListGroup.add(makeHubText(pPillX, ry + 32, 64, '$pCnt/$pMax', 12, 0xFFF2F6FF, true, CENTER));
 
 			var btnX:Float = rowX + rowW - 112 - extraShift;
 			if (verMismatch)
@@ -3034,9 +3272,10 @@ class OnlineMenuState extends MusicBeatState
 				var roomTitleCopy = roomTitle;
 				var needsPass = hasPass;
 				var btnLabel:String = inGame ? tr('online_in_game_badge', 'IN GAME') : tr('online_join_btn', 'JOIN');
-				var baseCol:Int = inGame ? OnlineUiKit.BTN_SECONDARY : (needsPass ? OnlineUiKit.ACCENT_BLUE : OnlineUiKit.ACCENT_GREEN);
-				var hovCol:Int = inGame ? OnlineUiKit.BTN_SECONDARY_HOVER : (needsPass ? OnlineUiKit.ACCENT_BLUE_HOVER : OnlineUiKit.ACCENT_GREEN_HOVER);
-				var txtCol:Int = inGame ? OnlineUiKit.TXT_MUTED : 0xFFFFFFFF;
+				var baseCol:Int = inGame ? 0x26FFFFFF : (needsPass ? 0xD4277AF7 : 0xD4277AF7);
+				var hovCol:Int = inGame ? 0x38FFFFFF : (needsPass ? 0xEB3E8BFF : 0xEB3E8BFF);
+				var rimCol:Int = inGame ? 0x34FFFFFF : 0x8A93C5FD;
+				var txtCol:Int = inGame ? 0xFF9AA7BD : 0xFFFFFFFF;
 
 				var jBtn = new MiuixButton(btnX, ry + 20, 96, 42, btnLabel, function()
 				{
@@ -3057,7 +3296,12 @@ class OnlineMenuState extends MusicBeatState
 						OnlineManager.joinRoom(codeCopy, '');
 						OnlineManager.setJoinPromptTitle(roomTitleCopy);
 					}
-				}, baseCol, hovCol, txtCol, 12, 13, camUI);
+				}, baseCol, hovCol, txtCol, 13, 13, camUI);
+				jBtn.setGameGraphics(
+					makeHubGlassGraphic(96, 42, 13, baseCol, rimCol, 1.05, 0.14, _hubBlurBackdrop, btnX, ry + 20),
+					makeHubGlassGraphic(96, 42, 13, hovCol, 0xAABFDBFE, 1.15, 0.20, _hubBlurBackdrop, btnX, ry + 20),
+					txtCol, false
+				);
 				jBtn.enabled = !inGame;
 				roomsListGroup.add(jBtn);
 			}
@@ -3134,20 +3378,7 @@ class OnlineMenuState extends MusicBeatState
 		}
 		else
 		{
-			_themePollTimer += elapsed;
-			if (_wasSubStateOpen || _themePollTimer >= 0.45)
-			{
-				_wasSubStateOpen = false;
-				_themePollTimer = 0.0;
-				backend.ui.SystemTheme.sync();
-				if (OnlineUiKit.isDarkMode != _builtThemeDark)
-				{
-					flixel.addons.transition.FlxTransitionableState.skipNextTransIn = true;
-					flixel.addons.transition.FlxTransitionableState.skipNextTransOut = true;
-					MusicBeatState.switchState(new OnlineMenuState('', curTab));
-					return;
-				}
-			}
+			_wasSubStateOpen = false;
 		}
 		if (OnlineManager.pendingServerUpdateVersion != null && OnlineManager.pendingServerUpdateVersion.length > 0 && subState == null)
 		{
@@ -3348,6 +3579,9 @@ class OnlineMenuState extends MusicBeatState
 
 	override function destroy()
 	{
+		if (_hubBlurBackdrop != null) { try { _hubBlurBackdrop.dispose(); } catch (_:Dynamic) {} _hubBlurBackdrop = null; }
+		_hubGlassCards = [];
+		_hubGlassBtns = [];
 		#if sys
 		LanDiscovery.onRoomsChanged = null;
 		LanDiscovery.stopScanning();

@@ -85,7 +85,7 @@ class OnlineSuggestionSubState extends MusicBeatSubstate
 		var py:Float = Math.floor((viewH - ph) * 0.5);
 		var innerX:Float = px + 32;
 
-		add(OnlineUiKit.makeGlassPanel(px, py, pw, ph, OnlineUiKit.BG_PANEL_SOLID, 24, OnlineUiKit.BORDER_SUBTLE, 1.0, false, _camModal));
+		add(OnlineUiKit.makeGlassPanel(px, py, pw, ph, 0xD8121622, 24, 0x4EFFFFFF, 1.15, false, _camModal));
 
 		titleObj.setPosition(innerX, py + 28);
 		add(titleObj);

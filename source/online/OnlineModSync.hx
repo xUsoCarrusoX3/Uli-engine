@@ -5888,6 +5888,12 @@ class OnlineModSync
 					}
 
 					// exact asset references
+					var usesDynamicCharApi:Bool = (
+						scanTxt.indexOf('addCharacterToList') >= 0
+						|| scanTxt.indexOf('objects.Character') >= 0
+						|| scanTxt.indexOf('objects.Boyfriend') >= 0
+						|| scanTxt.indexOf('Change Character') >= 0
+					);
 					for (tok in extractQuotedStrings(scanTxt))
 					{
 						addMediaRef(tok);
@@ -5901,6 +5907,12 @@ class OnlineModSync
 								{
 									scriptQuotedSeen.set(cleanLow, true);
 									scriptQuotedTokens.push(cleanTok);
+								}
+								// Resolve Lua table/variable character names passed to addCharacterToList / createInstance
+								if (usesDynamicCharApi && cleanTok.length >= 1 && cleanTok.length <= 64
+									&& (lowerMap.exists('characters/$cleanLow.json') || lowerMap.exists('data/characters/$cleanLow.json')))
+								{
+									addChar(cleanTok);
 								}
 							}
 						}

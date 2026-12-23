@@ -64,7 +64,7 @@ class OnlineFullModConfirmSubState extends MusicBeatSubstate
 			mx + 24, my + 64, mw - 48,
 			Language.getPhrase(
 				'online_fullmod_warn_body',
-				'This shares the entire mod folder with everyone in the room instead of only the files needed for the selected song.\n\nDownloads will be much larger and slower. Enable it only if a song needs extra unreferenced files.'
+				'This shares the entire mod folder with everyone in the room instead of only the files needed for the selected song.\n\nDownloads will be much larger and slower.'
 			),
 			13, OnlineUiKit.TXT_SECONDARY, false, LEFT, _camModal
 		);

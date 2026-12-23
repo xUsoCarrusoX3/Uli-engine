@@ -331,8 +331,8 @@ class OnlineAvatarManager
 				return '';
 			}
 
-			var maxDims:Array<Int> = [384, 300, 224];
-			var qualities:Array<Int> = [58, 46, 36, 26, 18];
+			var maxDims:Array<Int> = [384, 300, 224, 160];
+			var qualities:Array<Int> = [58, 46, 36, 26, 18, 14];
 			var encoded:Bytes = null;
 
 			for (maxDim in maxDims)

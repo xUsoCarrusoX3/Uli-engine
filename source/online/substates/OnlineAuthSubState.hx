@@ -42,7 +42,12 @@ class OnlineAuthSubState extends MusicBeatSubstate
 	var _showConfirm:Bool = false;
 	var _statusTxt:FlxText;
 	var _submitBtn:MiuixButton;
+	var _forgotBtn:MiuixButton;
 	var _guestBtn:MiuixButton;
+
+	var _emailWarnBadge:FlxSprite;
+	var _emailWarnTxt:FlxText;
+	var _emailBtn:MiuixButton;
 
 	var _loggedUserTxt:FlxText;
 	var _loggedSkinTxt:FlxText;
@@ -109,7 +114,7 @@ class OnlineAuthSubState extends MusicBeatSubstate
 		_mw = mw;
 
 		// Miuix SuperDialog floating window (24px squircle)
-		add(OnlineUiKit.makeGlassPanel(mx, my, mw, mh, OnlineUiKit.BG_PANEL_SOLID, 24, OnlineUiKit.isDarkMode ? 0 : OnlineUiKit.BORDER_SUBTLE, OnlineUiKit.isDarkMode ? 0.0 : 1.0, false, _camModal));
+		add(OnlineUiKit.makeGlassPanel(mx, my, mw, mh, 0xD8121622, 24, 0x4EFFFFFF, 1.15, false, _camModal));
 
 		var closeBtn = OnlineUiKit.styleMiuixSecondary(new MiuixButton(mx + mw - 58, my + 16, 36, 36, 'X', function() finish(),
 			OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.BTN_SECONDARY_TXT, 12, 14, _camModal), 12);
@@ -187,6 +192,16 @@ class OnlineAuthSubState extends MusicBeatSubstate
 			OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.BTN_SECONDARY_TXT, 14, 13, _camModal), 14);
 		_guestGroup.add(_guestBtn);
 
+		_forgotBtn = OnlineUiKit.styleMiuixTertiary(new MiuixButton(mx + 28 + innerW - 148, my + 200, 148, 20, tr('online_forgot_pass', 'Forgot password?'), function()
+		{
+			PsychUIInputText.focusOn = null;
+			FlxG.sound.play(Paths.sound('scrollMenu'), 0.55);
+			persistentUpdate = false;
+			var preUser:String = (_userField != null && _userField.text != null) ? _userField.text.trim() : '';
+			openSubState(new OnlineEmailRecoverySubState('reset', preUser));
+		}, 0x00000000, 0x1AFFFFFF, 0xFF7CB8FF, 8, 10, _camModal), 8);
+		_guestGroup.add(_forgotBtn);
+
 		// logged-in view (Miuix neutral hierarchy, zero dark-blue hero block)
 		_loggedGroup = new FlxGroup();
 		add(_loggedGroup);
@@ -249,7 +264,7 @@ class OnlineAuthSubState extends MusicBeatSubstate
 		for (i in 0...3)
 		{
 			var sx:Float = mx + 28 + i * (stW + stGap);
-			_loggedGroup.add(OnlineUiKit.makeGlassPanel(sx, stY, stW, stH, OnlineUiKit.BG_INSET, 14, 0, 0.0, false, _camModal));
+			_loggedGroup.add(OnlineUiKit.makeGlassPanel(sx, stY, stW, stH, 0x1EFFFFFF, 16, 0x2CFFFFFF, 1.0, false, _camModal));
 		}
 		_statWinsTxt = MiuixUI.makeText(mx + 28, stY + 12, stW, '0', 22, OnlineUiKit.ACCENT_GREEN, true, CENTER, _camModal);
 		_loggedGroup.add(_statWinsTxt);
@@ -279,26 +294,42 @@ class OnlineAuthSubState extends MusicBeatSubstate
 			OnlineUiKit.ACCENT_BLUE, OnlineUiKit.ACCENT_BLUE_HOVER, 0xFFFFFFFF, 14, 13, _camModal), 14);
 		_loggedGroup.add(saveBioBtn);
 
-		// two clean side-by-side action cards (Password + report a bug)
-		var halfW = Std.int((innerW - 12) * 0.5);
-		var actY:Float = my + 330;
-		var passBtn = OnlineUiKit.styleMiuixSecondary(new MiuixButton(mx + 28, actY, halfW, 56, tr('online_change_pass_btn', 'Change Password'), function()
+		// three compact action buttons: Change Password | Recovery Email | Report a Bug
+		var thirdGap = 10;
+		var thirdW = Std.int((innerW - thirdGap * 2) / 3);
+		var actY:Float = my + 332;
+		var passBtn = OnlineUiKit.styleMiuixSecondary(new MiuixButton(mx + 28, actY, thirdW, 54, tr('online_change_pass_short', 'Password'), function()
 		{
 			PsychUIInputText.focusOn = null;
 			FlxG.sound.play(Paths.sound('scrollMenu'), 0.6);
 			persistentUpdate = false;
 			openSubState(new OnlineChangePasswordSubState());
-		}, OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.BTN_SECONDARY_TXT, 14, 13, _camModal), 14);
+		}, OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.BTN_SECONDARY_TXT, 14, 12, _camModal), 14);
 		_loggedGroup.add(passBtn);
 
-		var bugBtn = OnlineUiKit.styleMiuixSecondary(new MiuixButton(mx + 28 + halfW + 12, actY, innerW - halfW - 12, 56, tr('online_report_bug_btn', 'Report a Bug'), function()
+		_emailBtn = OnlineUiKit.styleMiuixSecondary(new MiuixButton(mx + 28 + thirdW + thirdGap, actY, thirdW, 54, tr('online_email_btn_add', '! Add Email'), function()
+		{
+			PsychUIInputText.focusOn = null;
+			FlxG.sound.play(Paths.sound('scrollMenu'), 0.6);
+			persistentUpdate = false;
+			openSubState(new OnlineEmailRecoverySubState('bind'));
+		}, 0x3DF59E0B, 0x5CF59E0B, 0xFFFDE68A, 14, 12, _camModal), 14);
+		_loggedGroup.add(_emailBtn);
+
+		var bugBtn = OnlineUiKit.styleMiuixSecondary(new MiuixButton(mx + 28 + (thirdW + thirdGap) * 2, actY, innerW - (thirdW + thirdGap) * 2, 54, tr('online_report_bug_btn', 'Report a Bug'), function()
 		{
 			PsychUIInputText.focusOn = null;
 			FlxG.sound.play(Paths.sound('scrollMenu'), 0.6);
 			persistentUpdate = false;
 			openSubState(new OnlineReportSubState('bug'));
-		}, OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.BTN_SECONDARY_TXT, 14, 13, _camModal), 14);
+		}, OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.BTN_SECONDARY_TXT, 14, 12, _camModal), 14);
 		_loggedGroup.add(bugBtn);
+
+		// warning badge next to "Your Account" when account has no recovery email linked
+		_emailWarnBadge = makeWarnTriangleBadge(mx + 28 + 162, my + 20, 22);
+		_loggedGroup.add(_emailWarnBadge);
+		_emailWarnTxt = MiuixUI.makeText(mx + 28 + 188, my + 23, 120, 'No email', 11, 0xFFFBBF24, true, LEFT, _camModal);
+		_loggedGroup.add(_emailWarnTxt);
 
 		_loggedGroup.add(OnlineUiKit.makeDivider(mx + 28, my + mh - 74, innerW, OnlineUiKit.BORDER_SUBTLE, _camModal));
 
@@ -374,6 +405,34 @@ class OnlineAuthSubState extends MusicBeatSubstate
 		};
 
 		refreshView();
+	}
+
+	function makeWarnTriangleBadge(x:Float, y:Float, size:Int):FlxSprite
+	{
+		var spr = new FlxSprite(x, y);
+		var sh = new openfl.display.Shape();
+		var g = sh.graphics;
+		g.lineStyle(1.8, 0xFFFDE68A, 0.95);
+		g.beginFill(0xFFF59E0B, 0.92);
+		g.moveTo(size * 0.5, 2);
+		g.lineTo(size - 2, size - 2);
+		g.lineTo(2, size - 2);
+		g.lineTo(size * 0.5, 2);
+		g.endFill();
+		g.lineStyle(2.0, 0xFF1A1200, 1.0);
+		g.moveTo(size * 0.5, size * 0.34);
+		g.lineTo(size * 0.5, size * 0.64);
+		g.lineStyle(0, 0, 0);
+		g.beginFill(0xFF1A1200, 1.0);
+		g.drawCircle(size * 0.5, size * 0.78, 1.35);
+		g.endFill();
+		var bmp = new openfl.display.BitmapData(size, size, true, 0);
+		bmp.draw(sh, null, null, null, null, true);
+		spr.loadGraphic(bmp);
+		spr.antialiasing = true;
+		spr.scrollFactor.set();
+		spr.cameras = [_camModal];
+		return spr;
 	}
 
 	function makeEyeIconSprite(x:Float, y:Float, shown:Bool):FlxSprite
@@ -513,6 +572,18 @@ class OnlineAuthSubState extends MusicBeatSubstate
 			if (_statWinsTxt != null) _statWinsTxt.text = Std.string(wins);
 			if (_statMatchesTxt != null) _statMatchesTxt.text = Std.string(matches);
 			if (_statRateTxt != null) _statRateTxt.text = rateStr;
+			var hasEm:Bool = (OnlineManager.account.hasEmail == true);
+			if (_emailWarnBadge != null) _emailWarnBadge.visible = !hasEm;
+			if (_emailWarnTxt != null) _emailWarnTxt.visible = !hasEm;
+			if (_emailBtn != null)
+			{
+				_emailBtn.setText(hasEm ? tr('online_email_btn_set', 'Email Linked') : tr('online_email_btn_add', '! Add Email'));
+				_emailBtn.setColors(
+					hasEm ? OnlineUiKit.BTN_SECONDARY : 0x3DF59E0B,
+					hasEm ? OnlineUiKit.BTN_SECONDARY_HOVER : 0x5CF59E0B,
+					hasEm ? OnlineUiKit.ACCENT_GREEN_TXT : 0xFFFDE68A
+				);
+			}
 			rebuildEquippedAvatar();
 			if (_bioField != null)
 			{
@@ -574,6 +645,11 @@ class OnlineAuthSubState extends MusicBeatSubstate
 		}
 		if (_confirmEyeIcon != null)
 			_confirmEyeIcon.visible = _isRegister;
+		if (_forgotBtn != null)
+		{
+			_forgotBtn.visible = !_isRegister;
+			_forgotBtn.active = !_isRegister;
+		}
 		if (_submitBtn != null)
 		{
 			if (_busy)

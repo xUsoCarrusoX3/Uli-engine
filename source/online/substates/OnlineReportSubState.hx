@@ -182,7 +182,21 @@ class OnlineReportSubState extends MusicBeatSubstate
 					: tr('online_sending', 'Sending...');
 				_statusTxt.color = OnlineUiKit.ACCENT_BLUE_TXT;
 			}
-			var skinEv:String = (_targetSkin.length > 0) ? online.OnlineAvatarManager.buildExtremeSkinEvidenceBase64(_targetSkin) : '';
+			var skinLow = _targetSkin.toLowerCase();
+			var isCustomSkin:Bool = (_targetSkin.length > 0 && skinLow != 'bf' && skinLow != 'default');
+			var skinEv:String = isCustomSkin ? online.OnlineAvatarManager.buildExtremeSkinEvidenceBase64(_targetSkin) : '';
+			if (isCustomSkin && skinEv.length == 0)
+			{
+				_busy = false;
+				_busyTimer = 0;
+				if (_statusTxt != null)
+				{
+					_statusTxt.text = tr('online_report_skin_img_required', 'Could not capture skin image yet. Wait for the skin to load & try again.');
+					_statusTxt.color = OnlineUiKit.ACCENT_RED_TXT;
+				}
+				FlxG.sound.play(Paths.sound('cancelMenu'), 0.5);
+				return;
+			}
 			OnlineManager.reportUser(target, txt, _targetPeerId, _targetSkin, skinEv);
 		}
 		else

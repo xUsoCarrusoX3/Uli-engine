@@ -174,6 +174,7 @@ typedef PendingModPrompt =
 	var alteredCount:Int;
 	var alteredSummary:String;
 	var requireStrictCache:Bool;
+	@:optional var mirrorUrl:String;
 }
 
 typedef LivePlayerScore =
@@ -198,6 +199,8 @@ typedef OnlineAccountInfo =
 	@:optional var avatarHash:String;
 	@:optional var avatarPendingHash:String;
 	@:optional var avatarRejectReason:String;
+	@:optional var hasEmail:Null<Bool>;
+	@:optional var emailMasked:String;
 	@:optional var voiceConsent:Null<Int>;
 	@:optional var createdAt:Null<Float>;
 	var wins:Int;
@@ -231,6 +234,8 @@ typedef OnlineUserProfile =
 	@:optional var avatarHash:String;
 	@:optional var avatarPendingHash:String;
 	@:optional var avatarRejectReason:String;
+	@:optional var hasEmail:Null<Bool>;
+	@:optional var emailMasked:String;
 	@:optional var voiceConsent:Null<Int>;
 	@:optional var createdAt:Null<Float>;
 	var wins:Int;
@@ -606,6 +611,8 @@ class OnlineManager
 	public static var onAccountUpdated:Void->Void = null;
 	public static var onAvatarResult:Bool->String->String->Void = null;
 	public static var onPasswordChanged:Void->Void = null;
+	public static var onEmailResult:Bool->String->Void = null;
+	public static var onResetResult:Bool->String->String->Void = null;
 	public static var onAuthError:String->Void = null;
 	public static var onFriendsUpdated:Void->Void = null;
 	public static var onFriendNotice:Bool->String->Void = null;
@@ -820,6 +827,57 @@ class OnlineManager
 		var sendReq = function()
 		{
 			sendJson({t: 'authChangePassword', currentPassword: cur, newPassword: nw});
+		};
+		if (connected) sendReq();
+		else connectAuto(sendReq);
+	}
+
+	public static function setRecoveryEmail(email:String, currentPassword:String)
+	{
+		if (isLanMode || !isLoggedIn())
+		{
+			if (onEmailResult != null) onEmailResult(false, 'Sign in first to update your recovery email.');
+			return;
+		}
+		var em = email != null ? email.trim() : '';
+		var cur = currentPassword != null ? currentPassword : '';
+		var sendReq = function()
+		{
+			sendJson({t: 'authSetEmail', email: em, currentPassword: cur});
+		};
+		if (connected) sendReq();
+		else connectAuto(sendReq);
+	}
+
+	public static function requestPasswordResetCode(identifier:String)
+	{
+		if (isLanMode)
+		{
+			if (onResetResult != null) onResetResult(false, 'error', 'Password recovery is only available in Global Online mode.');
+			return;
+		}
+		var id = identifier != null ? identifier.trim() : '';
+		var sendReq = function()
+		{
+			sendJson({t: 'authRequestResetCode', identifier: id});
+		};
+		if (connected) sendReq();
+		else connectAuto(sendReq);
+	}
+
+	public static function resetPasswordWithCode(identifier:String, code:String, newPassword:String)
+	{
+		if (isLanMode)
+		{
+			if (onResetResult != null) onResetResult(false, 'error', 'Password recovery is only available in Global Online mode.');
+			return;
+		}
+		var id = identifier != null ? identifier.trim() : '';
+		var cd = code != null ? code.trim() : '';
+		var nw = newPassword != null ? newPassword : '';
+		var sendReq = function()
+		{
+			sendJson({t: 'authResetPasswordWithCode', identifier: id, code: cd, newPassword: nw});
 		};
 		if (connected) sendReq();
 		else connectAuto(sendReq);
@@ -3317,6 +3375,7 @@ class OnlineManager
 			currentManifest = manifest;
 			matchStrictCache = false;
 			var mc = OnlineModSync.detectSongModchart(modFolder, manifest);
+			var mirrorUrl = online.mods.GameBananaClient.getLocalModUrl(modFolder);
 			sendJson({
 				t: 'selectSong',
 				song: song,
@@ -3337,6 +3396,7 @@ class OnlineManager
 				streamOptExtreme: streamExt,
 				hasModchart: mc.hasModchart,
 				modchartInfo: mc.info,
+				mirrorUrl: mirrorUrl,
 				manifest: manifest
 			});
 			// pre-warm host's optimized mirror in the background immediately so start match is instant
@@ -4686,6 +4746,12 @@ class OnlineManager
 					fn();
 				}
 
+			case 'resetCodeResult':
+				var rcOk:Bool = (msg.ok == true);
+				var rcMsg:String = msg.message != null ? Std.string(msg.message) : (msg.error != null ? Std.string(msg.error) : '');
+				if (onResetResult != null)
+					onResetResult(rcOk, rcOk ? 'codeSent' : 'error', rcMsg);
+
 			case 'authResult':
 				if (msg.ok == true)
 				{
@@ -4718,6 +4784,18 @@ class OnlineManager
 					{
 						if (onPasswordChanged != null) onPasswordChanged();
 					}
+					else if (modeStr == 'setEmail')
+					{
+						if (onEmailResult != null)
+							onEmailResult(true, (account != null && account.hasEmail == true) ? ('Recovery email saved: ' + account.emailMasked) : 'Recovery email removed.');
+						if (onAccountUpdated != null) onAccountUpdated();
+					}
+					else if (modeStr == 'resetPassword')
+					{
+						if (onResetResult != null) onResetResult(true, 'resetOk', 'Password reset! Signing you in...');
+						if (onAccountUpdated != null) onAccountUpdated();
+						if (onFriendsUpdated != null) onFriendsUpdated();
+					}
 					else
 					{
 						if (onAccountUpdated != null) onAccountUpdated();
@@ -4727,7 +4805,18 @@ class OnlineManager
 				}
 				else
 				{
+					var errMode:String = msg.mode != null ? Std.string(msg.mode) : '';
 					var errStr:String = msg.error != null ? Std.string(msg.error) : 'Authentication failed.';
+					if (errMode == 'setEmail')
+					{
+						if (onEmailResult != null) onEmailResult(false, errStr);
+						return;
+					}
+					if (errMode == 'resetPassword')
+					{
+						if (onResetResult != null) onResetResult(false, 'error', errStr);
+						return;
+					}
 					var isBan = (msg.banned == true);
 					var isDeleted = (msg.mode == 'deleted');
 					if (msg.mode == 'token' || isBan || isDeleted)
@@ -6135,6 +6224,7 @@ class OnlineManager
 		var isTempCache = (!isBase) && (syncMode == 'song');
 		var modFolder:String = msg.modFolder != null ? Std.string(msg.modFolder) : '';
 		var modTitle:String = msg.modTitle != null ? Std.string(msg.modTitle) : modFolder;
+		var mirrorUrl:String = msg.mirrorUrl != null ? online.mods.GameBananaClient.sanitizeModPageUrl(Std.string(msg.mirrorUrl)) : '';
 		var song:String = msg.song != null ? Std.string(msg.song) : '';
 		var songPath:String = msg.songPath != null ? Std.string(msg.songPath) : song;
 		var diff:String = msg.diff != null ? Std.string(msg.diff) : 'Hard';
@@ -6323,7 +6413,8 @@ class OnlineManager
 			else
 			{
 				if (!inMatch && altSummary.length > 0) pushLocalSystemChat(altSummary);
-				// auto-stream immediately when song changes (zero manual download confirmation required)
+				// Only show the non-intrusive mirror vs P2P prompt when the mod has a valid GameBanana link.
+				// Otherwise preserve existing zero-friction auto-P2P behavior.
 				var autoPrompt:PendingModPrompt = {
 					modFolder: modFolder,
 					modTitle: modTitle,
@@ -6336,7 +6427,8 @@ class OnlineManager
 					streamOptExtreme: streamExt,
 					alteredCount: diffRes.alteredCount + diffRes.extraScripts,
 					alteredSummary: altSummary,
-					requireStrictCache: diffRes.requireStrictCache
+					requireStrictCache: diffRes.requireStrictCache,
+					mirrorUrl: mirrorUrl
 				};
 				_lastCancelledPrompt = autoPrompt;
 				_lastGuestDiffMeta = {modFolder: modFolder, songPath: songPath, isTemp: effTemp, streamOpt: streamOpt, streamExt: streamExt};
@@ -6349,15 +6441,29 @@ class OnlineManager
 				_lastRequestedBytes = diffRes.missingBytes;
 				_lastRequestedIsTemp = effTemp;
 				_lastRequestedIsOpt = streamOpt;
-				pendingModPrompt = null;
-				sendJson({
-					t: 'modStatus',
-					state: 'downloading',
-					percent: initPct,
-					missingFiles: diffRes.missing.length,
-					missingBytes: diffRes.missingBytes
-				});
-				sendJson({t: 'modRequest', files: diffRes.missing});
+				if (!inMatch && !isBase && mirrorUrl.length > 0 && !diffRes.requireStrictCache)
+				{
+					pendingModPrompt = autoPrompt;
+					sendJson({
+						t: 'modStatus',
+						state: 'pending',
+						percent: initPct,
+						missingFiles: diffRes.missing.length,
+						missingBytes: diffRes.missingBytes
+					});
+				}
+				else
+				{
+					pendingModPrompt = null;
+					sendJson({
+						t: 'modStatus',
+						state: 'downloading',
+						percent: initPct,
+						missingFiles: diffRes.missing.length,
+						missingBytes: diffRes.missingBytes
+					});
+					sendJson({t: 'modRequest', files: diffRes.missing});
+				}
 			}
 			if (onModPromptChanged != null) onModPromptChanged();
 			}
