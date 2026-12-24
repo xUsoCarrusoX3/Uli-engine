@@ -12,3 +12,4 @@
 - [FIX] Null-safe `Character.playAnim()` offsets and mirrored V-Slice Sparrow offsets in Character Studio
 - [FIX] Null-safe `FlxAnim.play()`, `CneText.draw()`, and `ControlsSubState.addKeyText()`
 - [UPD] Improved GLSL ES compatibility for `dropshadow` shaders on Android
+- [UPD] Better loadingstate
