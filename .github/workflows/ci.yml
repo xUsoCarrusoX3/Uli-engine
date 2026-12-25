@@ -204,7 +204,12 @@ jobs:
             haxelib install hxdiscord_rpc 1.2.4 --always --quiet
             haxelib install hxvlc 2.0.1 --skip-dependencies --always --quiet
             haxelib git flxanimate https://github.com/Dot-Stuff/flxanimate 768740a56b26aa0c072720e0d1236b94afe68e3e --always --quiet
-            haxelib git linc_luajit https://github.com/superpowers04/linc_luajit 1906c4a96f6bb6df66562b3f24c62f4c5bba14a7 --always --quiet
+            LJ_DIR="$HOME/haxelib/linc_luajit/git"
+            mkdir -p "$HOME/haxelib/linc_luajit"
+            rm -rf "$LJ_DIR"
+            git clone https://github.com/superpowers04/linc_luajit.git "$LJ_DIR"
+            git -C "$LJ_DIR" checkout 1906c4a96f6bb6df66562b3f24c62f4c5bba14a7
+            haxelib dev linc_luajit "$LJ_DIR"
             haxelib git funkin.vis https://github.com/FunkinCrew/funkVis 22b1ce089dd924f15cdc4632397ef3504d464e90 --always --quiet
             haxelib git grig.audio https://gitlab.com/haxe-grig/grig.audio.git cbf91e2180fd2e374924fe74844086aab7891666 --always --quiet
           fi

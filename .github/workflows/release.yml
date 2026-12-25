@@ -108,12 +108,24 @@ jobs:
             @('tjson','1.4.0')
           )
           foreach ($p in $pins) {
-            haxelib install $p[0] $p[1] --quiet --always
+            if ($p[0] -eq 'hxvlc') {
+              haxelib install $p[0] $p[1] --skip-dependencies --quiet --always
+            } else {
+              haxelib install $p[0] $p[1] --quiet --always
+            }
           }
           haxelib git flxanimate https://github.com/Dot-Stuff/flxanimate 768740a56b26aa0c072720e0d1236b94afe68e3e --quiet --always
           haxelib git funkin.vis https://github.com/FunkinCrew/funkVis 22b1ce089dd924f15cdc4632397ef3504d464e90 --quiet --always
           haxelib git grig.audio https://gitlab.com/haxe-grig/grig.audio.git 57f5d47f2533fd0c3dcd025a86cb86c0dfa0b6d2 --quiet --always
-          haxelib git linc_luajit https://github.com/superpowers04/linc_luajit 1906c4a96f6bb6df66562b3f4c5bba14a7 --quiet --always
+          $ljDir = "$libDir\linc_luajit\git"
+          New-Item -ItemType Directory -Force -Path "$libDir\linc_luajit" | Out-Null
+          if (Test-Path $ljDir) { Remove-Item -Recurse -Force $ljDir }
+          git clone https://github.com/superpowers04/linc_luajit.git $ljDir
+          git -C $ljDir checkout 1906c4a96f6bb6df66562b3f24c62f4c5bba14a7
+          haxelib dev linc_luajit $ljDir
+          haxelib set lime 8.1.2 --always
+          haxelib set openfl 9.3.3 --always
+          haxelib set hxcpp 4.3.2 --always
           haxelib list
       - name: Compile Windows x64 release
         shell: pwsh
@@ -223,12 +235,20 @@ jobs:
           haxelib install flixel-ui 2.6.5 --quiet --always
           haxelib install hscript-iris 1.1.3 --quiet --always
           haxelib install hxdiscord_rpc 1.2.4 --quiet --always
-          haxelib install hxvlc 2.0.1 --quiet --always
+          haxelib install hxvlc 2.0.1 --skip-dependencies --quiet --always
           haxelib install tjson 1.4.0 --quiet --always
           haxelib git flxanimate https://github.com/Dot-Stuff/flxanimate 768740a56b26aa0c072720e0d1236b94afe68e3e --quiet --always
           haxelib git funkin.vis https://github.com/FunkinCrew/funkVis 22b1ce089dd924f15cdc4632397ef3504d464e90 --quiet --always
           haxelib git grig.audio https://gitlab.com/haxe-grig/grig.audio.git 57f5d47f2533fd0c3dcd025a86cb86c0dfa0b6d2 --quiet --always
-          haxelib git linc_luajit https://github.com/superpowers04/linc_luajit 1906c4a96f6bb6df66562b3f4c5bba14a7 --quiet --always
+          LJ_DIR="$HOME/.haxelib_repo/linc_luajit/git"
+          mkdir -p "$HOME/.haxelib_repo/linc_luajit"
+          rm -rf "$LJ_DIR"
+          git clone https://github.com/superpowers04/linc_luajit.git "$LJ_DIR"
+          git -C "$LJ_DIR" checkout 1906c4a96f6bb6df66562b3f24c62f4c5bba14a7
+          haxelib dev linc_luajit "$LJ_DIR"
+          haxelib set lime 8.1.2 --always
+          haxelib set openfl 9.3.3 --always
+          haxelib set hxcpp 4.3.2 --always
           haxelib list
       - name: Compile & optimize Android universal APK
         shell: bash
@@ -275,7 +295,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
             g++ make pkg-config \
-            libgl1-dev libopenal-dev libvlc-dev libvlccore-dev \
+            libgl-dev libopenal-dev libvlc-dev libvlccore-dev \
             libx11-dev libxrandr-dev libxi-dev libxcursor-dev \
             libxinerama-dev libxext-dev libxss-dev \
             libasound2-dev libpulse-dev libudev-dev libdbus-1-dev \
@@ -306,12 +326,20 @@ jobs:
           haxelib install flixel-ui 2.6.5 --quiet --always
           haxelib install hscript-iris 1.1.3 --quiet --always
           haxelib install hxdiscord_rpc 1.2.4 --quiet --always
-          haxelib install hxvlc 2.0.1 --quiet --always
+          haxelib install hxvlc 2.0.1 --skip-dependencies --quiet --always
           haxelib install tjson 1.4.0 --quiet --always
           haxelib git flxanimate https://github.com/Dot-Stuff/flxanimate 768740a56b26aa0c072720e0d1236b94afe68e3e --quiet --always
           haxelib git funkin.vis https://github.com/FunkinCrew/funkVis 22b1ce089dd924f15cdc4632397ef3504d464e90 --quiet --always
           haxelib git grig.audio https://gitlab.com/haxe-grig/grig.audio.git 57f5d47f2533fd0c3dcd025a86cb86c0dfa0b6d2 --quiet --always
-          haxelib git linc_luajit https://github.com/superpowers04/linc_luajit 1906c4a96f6bb6df66562b3f4c5bba14a7 --quiet --always
+          LJ_DIR="$HOME/.haxelib_repo/linc_luajit/git"
+          mkdir -p "$HOME/.haxelib_repo/linc_luajit"
+          rm -rf "$LJ_DIR"
+          git clone https://github.com/superpowers04/linc_luajit.git "$LJ_DIR"
+          git -C "$LJ_DIR" checkout 1906c4a96f6bb6df66562b3f24c62f4c5bba14a7
+          haxelib dev linc_luajit "$LJ_DIR"
+          haxelib set lime 8.1.2 --always
+          haxelib set openfl 9.3.3 --always
+          haxelib set hxcpp 4.3.2 --always
           haxelib list
       - name: Compile & package Linux x64 (Ubuntu)
         shell: bash
