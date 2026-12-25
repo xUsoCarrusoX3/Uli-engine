@@ -1288,7 +1288,9 @@ class TouchHitbox extends FlxSpriteGroup
 		pressedMap.clear();
 		justReleasedMap.clear();
 
-		activeLaneActions = [for (i in 0...kc) 'codename_lane_$i'];
+		activeLaneActions = (kc <= 9)
+			? backend.ManiaUtil.getKeysArray(kc - 1)
+			: [for (i in 0...kc) 'codename_lane_$i'];
 		var totalW:Int = FlxG.width;
 		var totalH:Int = FlxG.height;
 		var extraCount = Std.int(Math.max(0, Math.min(ClientPrefs.MAX_EXTRA_KEYS, ClientPrefs.data.extraKey)));

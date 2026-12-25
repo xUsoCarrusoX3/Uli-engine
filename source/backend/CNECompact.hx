@@ -11301,7 +11301,9 @@ class CneSession {
 	public var graphicCache:Dynamic = {
 		cache: function(path:Dynamic):Dynamic {
 			if (path == null) return null;
-			try { return CneAssets.getBitmapData(Std.string(path)); } catch (_:Dynamic) { return null; }
+			var bmp:Dynamic = null;
+			try { bmp = CneAssets.getBitmapData(Std.string(path)); } catch (_:Dynamic) { bmp = null; }
+			return bmp;
 		}
 	};
 	@:keep function get_curStep():Int return CneConductor.curStep;
@@ -11435,8 +11437,8 @@ class CneSession {
 			for (fk in binds) {
 				if (fk > 0 && FlxG.keys.checkStatus(fk, PRESSED)) { pr = true; break; }
 			}
-			if (!pr && hb != null && keyCount <= 9) {
-				var act = (keyCount == 4) ? ['note_left', 'note_down', 'note_up', 'note_right'][i] : ManiaUtil.getKeysArray(keyCount - 1)[i];
+			if (!pr && hb != null && i < 20) {
+				var act = (keyCount <= 9) ? ManiaUtil.getKeysArray(keyCount - 1)[i] : ('codename_lane_' + i);
 				if (hb.isPressed(act)) pr = true;
 			}
 			nextHold.push(pr);
@@ -11444,7 +11446,7 @@ class CneSession {
 		touchHoldStates = nextHold;
 		touchJustPressedStates = [for (_ in 0...keyCount) false];
 		touchJustReleasedStates = [for (_ in 0...keyCount) false];
-		if (hb != null && keyCount != 4)
+		if (hb != null && (keyCount != 4 || hb.codenameKeyCount > 0) && hb.codenameKeyCount != keyCount)
 			CneMultiKey.syncTouchHitbox(keyCount);
 	}
 
@@ -14022,8 +14024,8 @@ class CneSession {
 				if (FlxG.keys.checkStatus(fk, PRESSED)) pr = true;
 				if (FlxG.keys.checkStatus(fk, JUST_RELEASED)) jr = true;
 			}
-			if (hb != null && keyCount <= 9) {
-				var act = (keyCount == 4) ? ['note_left', 'note_down', 'note_up', 'note_right'][i] : ManiaUtil.getKeysArray(keyCount - 1)[i];
+			if (hb != null && i < 20) {
+				var act = (keyCount <= 9) ? ManiaUtil.getKeysArray(keyCount - 1)[i] : ('codename_lane_' + i);
 				if (hb.isJustPressed(act)) jp = true;
 				if (hb.isPressed(act)) pr = true;
 				if (hb.isJustReleased(act)) jr = true;

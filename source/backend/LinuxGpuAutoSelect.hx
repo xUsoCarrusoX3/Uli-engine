@@ -110,13 +110,15 @@ static void uli_auto_select_linux_gpu(void)
 		setenv("__GLX_VENDOR_LIBRARY_NAME", "nvidia", 0);
 		setenv("__VK_LAYER_NV_optimus", "NVIDIA_only", 0);
 		const char msg[] = "[GPU] Auto-selected NVIDIA PRIME offload\\n";
-		(void)write(STDERR_FILENO, msg, sizeof(msg) - 1);
+		ssize_t _wr = write(STDERR_FILENO, msg, sizeof(msg) - 1);
+		(void)_wr;
 	}
 	else if (hasNonBootAmd)
 	{
 		setenv("DRI_PRIME", "1", 0);
 		const char msg[] = "[GPU] Auto-selected discrete AMD GPU (DRI_PRIME=1)\\n";
-		(void)write(STDERR_FILENO, msg, sizeof(msg) - 1);
+		ssize_t _wr = write(STDERR_FILENO, msg, sizeof(msg) - 1);
+		(void)_wr;
 	}
 }
 ')

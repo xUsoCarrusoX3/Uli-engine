@@ -591,6 +591,28 @@ class ModImporter
 						bestFolder = topName;
 						bestLayout = 'folder';
 					}
+					// also detect standalone engine builds bundling mods inside `<wrapper>/mods/<modName>/`
+					var wrappedMods:Map<String, Array<ArchiveEntryInfo>> = new Map();
+					for (se in subEntries)
+					{
+						var ps:Array<String> = se.normPath.split('/');
+						if (ps.length >= 4 && ps[1].toLowerCase() == 'mods')
+						{
+							if (!wrappedMods.exists(ps[2])) wrappedMods.set(ps[2], []);
+							wrappedMods.get(ps[2]).push(se);
+						}
+					}
+					for (modSub => modFiles in wrappedMods)
+					{
+						var wScore:Int = scoreSubtree(modFiles, 3);
+						if (wScore > bestScore)
+						{
+							bestScore = wScore;
+							bestPrefix = topName + '/mods/' + modSub + '/';
+							bestFolder = modSub;
+							bestLayout = 'nested_mods';
+						}
+					}
 				}
 			}
 

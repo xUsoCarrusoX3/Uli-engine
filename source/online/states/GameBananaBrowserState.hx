@@ -238,9 +238,9 @@ class GameBananaBrowserState extends MusicBeatState
 		{
 			var act = (i == _sortIdx);
 			_sortBtns[i].setColors(
-				act ? MiuixUI.COL_ON_SURFACE : (MiuixUI.isDarkMode ? 0x8A1A202E : 0xB8FFFFFF),
-				act ? MiuixUI.COL_PRIMARY : MiuixUI.COL_CARD_HOVER,
-				act ? MiuixUI.COL_SURFACE : MiuixUI.COL_SUMMARY
+				act ? 0xFF277AF7 : (MiuixUI.isDarkMode ? 0x8A1A202E : 0xB8FFFFFF),
+				act ? MiuixUI.COL_PRIMARY_HOVER : MiuixUI.COL_CARD_HOVER,
+				act ? FlxColor.WHITE : MiuixUI.COL_SUMMARY
 			);
 		}
 	}

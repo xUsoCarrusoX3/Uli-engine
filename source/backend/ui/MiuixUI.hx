@@ -638,6 +638,7 @@ class MiuixButton extends FlxSpriteGroup
 	public var hoverColor:Int;
 	var _lastAppliedBaseCol:Int = -1;
 	var _lastAppliedHoverCol:Int = -1;
+	var _lastAppliedGroupAlpha:Float = -1;
 	public var radius:Float;
 	public var onClick:Void->Void;
 	public var enabled:Bool = true;
@@ -702,7 +703,17 @@ class MiuixButton extends FlxSpriteGroup
 			bg.origin.set(bg.width * 0.5, bg.height * 0.5);
 		}
 		bg.color = 0xFFFFFFFF;
+		bg.alpha = this.alpha;
 		return true;
+	}
+
+	function applyBgTint(col:Int)
+	{
+		if (bg == null) return;
+		var a:Int = (col >>> 24) & 0xFF;
+		var effA:Float = (a == 0 && (col & 0xFFFFFF) != 0) ? 1.0 : (a / 255.0);
+		bg.color = col & 0x00FFFFFF;
+		bg.alpha = effA * this.alpha;
 	}
 
 	public function setGameGraphics(normalGfx:flixel.graphics.FlxGraphic, hoverGfx:flixel.graphics.FlxGraphic, ?txtCol:Null<Int>, outlineTxt:Bool = true)
@@ -757,12 +768,14 @@ class MiuixButton extends FlxSpriteGroup
 		bg = new FlxSprite(0, 0).loadGraphic(MiuixUI.getCachedRoundedGraphic(w, h, 0xFFFFFFFF, radius, 0, 0, false));
 		bg.antialiasing = true;
 		bg.origin.set(w * 0.5, h * 0.5);
-		bg.color = baseColor;
 		bg.scrollFactor.set();
 		add(bg);
 
 		label = MiuixUI.makeText(4, Math.floor((h - fontSize - 4) * 0.5), w - 8, text, fontSize, textColor, true, CENTER);
 		add(label);
+
+		applyBgTint(baseColor);
+		syncAutoLabelContrast(baseColor);
 
 		scrollFactor.set();
 		if (cam != null) cameras = [cam];
@@ -771,9 +784,14 @@ class MiuixButton extends FlxSpriteGroup
 	function syncAutoLabelContrast(curBg:Int)
 	{
 		if (_cartoonMode || _customNormalGfx != null || label == null) return;
-		var br:Int = (curBg >> 16) & 0xFF;
-		var bgG:Int = (curBg >> 8) & 0xFF;
-		var bb:Int = curBg & 0xFF;
+		var a:Int = (curBg >>> 24) & 0xFF;
+		var effA:Float = (a == 0 && (curBg & 0xFFFFFF) != 0) ? 1.0 : (a / 255.0);
+		var baseR:Int = MiuixUI.isDarkMode ? 0x14 : 0xF4;
+		var baseG:Int = MiuixUI.isDarkMode ? 0x18 : 0xF7;
+		var baseB:Int = MiuixUI.isDarkMode ? 0x24 : 0xFB;
+		var br:Float = ((curBg >> 16) & 0xFF) * effA + baseR * (1.0 - effA);
+		var bgG:Float = ((curBg >> 8) & 0xFF) * effA + baseG * (1.0 - effA);
+		var bb:Float = (curBg & 0xFF) * effA + baseB * (1.0 - effA);
 		var bgLum = (0.299 * br + 0.587 * bgG + 0.114 * bb) / 255.0;
 
 		var tr:Int = (_cartoonTxtCol >> 16) & 0xFF;
@@ -809,18 +827,22 @@ class MiuixButton extends FlxSpriteGroup
 			{
 				bg.loadGraphic(MiuixUI.getCachedRoundedGraphic(btnW, btnH, 0xFFFFFFFF, radius, 0, 0, false));
 				bg.origin.set(btnW * 0.5, btnH * 0.5);
-				bg.color = FlxColor.interpolate(baseColor, hoverColor, _hoverT);
-				syncAutoLabelContrast(bg.color);
+				var interpCol:Int = FlxColor.interpolate(baseColor, hoverColor, _hoverT);
+				applyBgTint(interpCol);
+				syncAutoLabelContrast(interpCol);
 			}
 		}
 		else if (_customNormalGfx == null)
 		{
-			bg.color = FlxColor.interpolate(baseColor, hoverColor, _hoverT);
+			applyBgTint(FlxColor.interpolate(baseColor, hoverColor, _hoverT));
 		}
 		else
 		{
 			bg.color = 0xFFFFFFFF;
+			bg.alpha = this.alpha;
 		}
+		_lastAppliedBaseCol = -1;
+		_lastAppliedHoverCol = -1;
 	}
 
 	public function setText(t:String)
@@ -846,7 +868,7 @@ class MiuixButton extends FlxSpriteGroup
 
 		if (!enabled)
 		{
-			alpha = 0.45;
+			if (alpha != 0.45) alpha = 0.45;
 			_hoverT = 0;
 			_pressScale = 1.0;
 			bg.scale.set(1.0, 1.0);
@@ -854,23 +876,25 @@ class MiuixButton extends FlxSpriteGroup
 			if (_customNormalGfx != null)
 			{
 				bg.color = 0xFFFFFFFF;
+				bg.alpha = this.alpha;
 				if (_wasCustomOver)
 				{
 					_wasCustomOver = false;
 					if (!applyCustomGraphic(_customNormalGfx))
-						bg.color = baseColor;
+						applyBgTint(baseColor);
 				}
 			}
 			else
 			{
-				bg.color = baseColor;
-				syncAutoLabelContrast(bg.color);
+				applyBgTint(baseColor);
+				syncAutoLabelContrast(baseColor);
 			}
+			_lastAppliedGroupAlpha = this.alpha;
 			isHovered = false;
 			isPressed = false;
 			return;
 		}
-		alpha = 1.0;
+		if (alpha != 1.0) alpha = 1.0;
 		GamepadUiCursor.registerWidget(x, y, btnW, btnH);
 
 		var over:Bool = hitsPointer();
@@ -905,11 +929,12 @@ class MiuixButton extends FlxSpriteGroup
 			if (!Paths.isGraphicValid(_customNormalGfx))
 			{
 				// never pass a destroyed/disposed FlxGraphic into bg.loadGraphic; fall back to color tinting
-				bg.color = FlxColor.interpolate(baseColor, hoverColor, _hoverT);
+				applyBgTint(FlxColor.interpolate(baseColor, hoverColor, _hoverT));
 			}
 			else
 			{
 				if (bg.color != 0xFFFFFFFF) bg.color = 0xFFFFFFFF;
+				if (bg.alpha != this.alpha) bg.alpha = this.alpha;
 				if (_wasCustomOver != over)
 				{
 					_wasCustomOver = over;
@@ -918,12 +943,14 @@ class MiuixButton extends FlxSpriteGroup
 				}
 			}
 		}
-		else if (_hoverT != prevHoverT || bg.color == 0 || _lastAppliedBaseCol != baseColor || _lastAppliedHoverCol != hoverColor)
+		else if (_hoverT != prevHoverT || bg.color == 0 || _lastAppliedBaseCol != baseColor || _lastAppliedHoverCol != hoverColor || _lastAppliedGroupAlpha != this.alpha)
 		{
 			_lastAppliedBaseCol = baseColor;
 			_lastAppliedHoverCol = hoverColor;
-			bg.color = FlxColor.interpolate(baseColor, hoverColor, _hoverT);
-			syncAutoLabelContrast(bg.color);
+			_lastAppliedGroupAlpha = this.alpha;
+			var interpCol:Int = FlxColor.interpolate(baseColor, hoverColor, _hoverT);
+			applyBgTint(interpCol);
+			syncAutoLabelContrast(interpCol);
 		}
 		if (_pressScale != prevScale)
 		{
