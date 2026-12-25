@@ -111,7 +111,7 @@ class FreeplayCategoryState extends MusicBeatState
 			if (!FileSystem.exists(weeksDir) || !FileSystem.isDirectory(weeksDir))
 				continue;
 
-			for (entry in FileSystem.readDirectory(weeksDir))
+			for (entry in Mods.readSortedDirectory(weeksDir))
 			{
 				var folderPath = haxe.io.Path.join([weeksDir, entry]);
 				if (!WeekData.isExplicitCategorySubfolder(folderPath, entry))
@@ -123,7 +123,7 @@ class FreeplayCategoryState extends MusicBeatState
 				var xmlPath:String = resolveXmlPath(pngPath);
 				var hasWeeks = false;
 
-				for (subFile in FileSystem.readDirectory(folderPath))
+				for (subFile in Mods.readSortedDirectory(folderPath))
 				{
 					var subPath = haxe.io.Path.join([folderPath, subFile]);
 					if (!FileSystem.isDirectory(subPath) && subFile.endsWith('.json'))

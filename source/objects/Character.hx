@@ -187,6 +187,21 @@ class Character extends FlxSprite
 		_inVSliceUpdateHitbox = prev;
 	}
 
+	public function __vsliceSuperPlayAnimation(anim:String, ?restart:Bool = false, ?ignoreOther:Bool = false, ?reversed:Bool = false):Void
+	{
+		if (anim == null || anim.length == 0) return;
+		var prevIn:Bool = _inVSlicePlayAnim;
+		_inVSlicePlayAnim = true;
+		_vsliceSuperCalled = true;
+		playAnim(anim, restart == true, reversed == true, 0);
+		if (ignoreOther == true)
+		{
+			specialAnim = true;
+			vsliceNoAutoDance = true;
+		}
+		_inVSlicePlayAnim = prevIn;
+	}
+
 	public function syncVSliceCustomUpdateHitbox()
 	{
 		if (!isVSliceChar || isAnimateAtlas || vsliceScript == null) return;
@@ -1902,7 +1917,7 @@ class Character extends FlxSprite
 				if (vsliceScript.exists('playAnimation'))
 				{
 					hasScriptAnim = true;
-					vsliceScript.call('playAnimation', ([AnimName, Force, Reversed, Frame] : Array<Dynamic>));
+					vsliceScript.call('playAnimation', ([AnimName, Force, false, Reversed] : Array<Dynamic>));
 				}
 			}
 			catch (e:Dynamic)

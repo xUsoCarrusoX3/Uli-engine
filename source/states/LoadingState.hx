@@ -3927,7 +3927,7 @@ class LoadingState extends MusicBeatState
 			{
 				var probeDir:String = (folder.length > 1 && (folder.endsWith('/') || folder.endsWith('\\'))) ? folder.substr(0, folder.length - 1) : folder;
 				if (!FileSystem.exists(probeDir) || !FileSystem.isDirectory(probeDir)) continue;
-				for (file in FileSystem.readDirectory(probeDir))
+				for (file in Mods.readSortedDirectory(probeDir))
 				{
 					var low = file.toLowerCase();
 					if (low == 'shop.lua' && curSongSlug != 'shop')

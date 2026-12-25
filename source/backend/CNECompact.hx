@@ -1186,7 +1186,7 @@ class CneAssets {
 					} catch (_:Dynamic) {}
 				}
 				try {
-					for (entry in FileSystem.readDirectory(contentDir)) {
+					for (entry in Mods.readSortedDirectory(contentDir)) {
 						if (entry == null || entry.startsWith('.')) continue;
 						var low = entry.toLowerCase();
 						if (seen.exists(low)) continue;
@@ -1978,7 +1978,7 @@ class CnePaths {
 			var target:String = (clean.length > 0) ? (root + '/' + clean) : root;
 			if (!FileSystem.exists(target) || !FileSystem.isDirectory(target)) return;
 			try {
-				for (entry in FileSystem.readDirectory(target)) {
+				for (entry in Mods.readSortedDirectory(target)) {
 					if (entry == null || entry.startsWith('.')) continue;
 					if (!FileSystem.isDirectory(target + '/' + entry)) continue;
 					var val:String = (addPath && clean.length > 0) ? (clean + '/' + entry) : entry;
@@ -2019,7 +2019,7 @@ class CnePaths {
 			var target:String = (clean.length > 0) ? (root + '/' + clean) : root;
 			if (!FileSystem.exists(target) || !FileSystem.isDirectory(target)) return;
 			try {
-				for (entry in FileSystem.readDirectory(target)) {
+				for (entry in Mods.readSortedDirectory(target)) {
 					if (entry == null || entry.startsWith('.')) continue;
 					var itemName:String = noExtension ? haxe.io.Path.withoutExtension(entry) : entry;
 					var val:String = (addPath && clean.length > 0) ? (clean + '/' + itemName) : itemName;
@@ -15220,7 +15220,7 @@ class CNECompact {
 			var songsDir = subRoot + '/songs';
 			if (!FileSystem.exists(songsDir) || !FileSystem.isDirectory(songsDir)) continue;
 			try {
-				for (dirName in FileSystem.readDirectory(songsDir)) {
+				for (dirName in Mods.readSortedDirectory(songsDir)) {
 					var full = songsDir + '/' + dirName;
 					if (!FileSystem.isDirectory(full)) continue;
 					var hasCharts = FileSystem.exists(full + '/charts') && FileSystem.isDirectory(full + '/charts');
@@ -15310,7 +15310,7 @@ class CNECompact {
 				var weekDirs = [subRoot + '/data/weeks/weeks', subRoot + '/data/weeks', subRoot + '/data/week data'];
 				for (weeksDir in weekDirs) {
 					if (!FileSystem.exists(weeksDir) || !FileSystem.isDirectory(weeksDir)) continue;
-					for (wf in FileSystem.readDirectory(weeksDir)) {
+					for (wf in Mods.readSortedDirectory(weeksDir)) {
 						var wfPath = weeksDir + '/' + wf;
 						if (FileSystem.isDirectory(wfPath)) continue;
 						var wfLow = wf.toLowerCase();

@@ -3054,7 +3054,7 @@ class VSliceModCompat
 			if (depth > 4 || !FileSystem.exists(dir) || !FileSystem.isDirectory(dir)) return;
 			try
 			{
-				for (entry in FileSystem.readDirectory(dir))
+				for (entry in Mods.readSortedDirectory(dir))
 				{
 					var full = dir + '/' + entry;
 					if (FileSystem.isDirectory(full))
@@ -5352,7 +5352,7 @@ class VSliceModCompat
 					continue;
 				try
 				{
-					for (entry in FileSystem.readDirectory(songsScriptDir))
+					for (entry in Mods.readSortedDirectory(songsScriptDir))
 					{
 						var lowE:String = entry.toLowerCase();
 						if (!lowE.endsWith('.hxc') && !lowE.endsWith('.hx')) continue;
@@ -5502,7 +5502,7 @@ class VSliceModCompat
 				if (depth > 5 || !FileSystem.exists(dir) || !FileSystem.isDirectory(dir)) return;
 				try
 				{
-					for (entry in FileSystem.readDirectory(dir))
+					for (entry in Mods.readSortedDirectory(dir))
 					{
 						var full = dir + '/' + entry;
 						var low:String = entry.toLowerCase();
@@ -5534,7 +5534,7 @@ class VSliceModCompat
 				{
 					try
 					{
-						for (entry in FileSystem.readDirectory(root))
+						for (entry in Mods.readSortedDirectory(root))
 						{
 							var full = root + entry;
 							var low:String = entry.toLowerCase();
@@ -5759,7 +5759,7 @@ class VSliceModCompat
 					{
 						var gDir:String = root + sp + sub;
 						if (!FileSystem.exists(gDir) || !FileSystem.isDirectory(gDir)) continue;
-						for (entry in FileSystem.readDirectory(gDir))
+						for (entry in Mods.readSortedDirectory(gDir))
 						{
 							if (entry.endsWith('.hx') || entry.endsWith('.hxc'))
 								collectModuleRefsFromFile(gDir + '/' + entry);
@@ -5769,7 +5769,7 @@ class VSliceModCompat
 				var rootModExtRe = ~/\bclass\s+[A-Za-z_][A-Za-z0-9_]*\s+extends\s+(?:[A-Za-z0-9_]+\.)*Module\b/;
 				if (FileSystem.exists(root) && FileSystem.isDirectory(root))
 				{
-					for (entry in FileSystem.readDirectory(root))
+					for (entry in Mods.readSortedDirectory(root))
 					{
 						if (!entry.endsWith('.hx') && !entry.endsWith('.hxc')) continue;
 						var fp:String = root + entry;
@@ -5837,7 +5837,7 @@ class VSliceModCompat
 	{
 		#if sys
 		try {
-			var entries = FileSystem.readDirectory(dir);
+			var entries = Mods.readSortedDirectory(dir);
 			for (e in entries) {
 				var full = dir + '/' + e;
 				if (FileSystem.isDirectory(full)) {
@@ -5861,7 +5861,7 @@ class VSliceModCompat
 	{
 		#if sys
 		try {
-			var entries = FileSystem.readDirectory(dir);
+			var entries = Mods.readSortedDirectory(dir);
 			for (e in entries) {
 				var full = dir + '/' + e;
 				if (FileSystem.isDirectory(full)) {
@@ -6713,9 +6713,11 @@ class VSliceModCompat
 		var isSongClass = false;
 		var isShaderPrimary = false;
 		var isSpritePrimary = false;
+		var isCharacterPrimary = false;
 		var inShaderClass = false;
 		var songExtendsReg = ~/extends\s+(?:[A-Za-z0-9_]+\.)*(?:Song|DpzKapiSong|DpzKapiKapiSong|DpzKapiSwitchableSong)\b/;
 		var spriteExtendsReg = ~/extends\s+(?:[A-Za-z0-9_]+\.)*(?:FlxSprite|FlxSpriteGroup|FlxTypedSpriteGroup|FunkinSprite|Bopper|FlxAtlasSprite|ScriptedFlxSprite|ScriptedFlxSpriteGroup)\b/;
+		var charExtendsReg = ~/extends\s+(?:[A-Za-z0-9_]+\.)*(?:BaseCharacter|SparrowCharacter|MultiSparrowCharacter|PackerCharacter|AnimateAtlasCharacter|MultiAnimateAtlasCharacter|ScriptedCharacter|ScriptedSparrowCharacter|ScriptedMultiSparrowCharacter|ScriptedPackerCharacter|ScriptedAnimateAtlasCharacter|ScriptedMultiAnimateAtlasCharacter|[A-Za-z0-9_]*Character)\b/;
 		var classCount = 0;
 		var inCtorSkip = false;
 		var inSuperSkip = false;
@@ -6858,6 +6860,7 @@ class VSliceModCompat
 					isSongClass = songExtendsReg.match(trimmed);
 					isShaderPrimary = isShaderClass;
 					isSpritePrimary = (!isSongClass && !isShaderPrimary && spriteExtendsReg.match(trimmed));
+					isCharacterPrimary = (!isSongClass && !isShaderPrimary && !isSpritePrimary && charExtendsReg.match(trimmed));
 					classBraceDepth = lineBraces.open - lineBraces.close;
 				}
 				continue;
@@ -6906,6 +6909,7 @@ class VSliceModCompat
 					isSongClass = false;
 					isShaderPrimary = false;
 					isSpritePrimary = false;
+					isCharacterPrimary = false;
 					classBraceDepth = 0;
 					continue;
 				}
@@ -6979,6 +6983,11 @@ class VSliceModCompat
 						out.push(line.replace('super.updateHitbox(', 'this.__vsliceSuperUpdateHitbox('));
 						continue;
 					}
+					if (isCharacterPrimary && trimmed.startsWith('super.playAnimation('))
+					{
+						out.push(line.replace('super.playAnimation(', 'this.__vsliceSuperPlayAnimation('));
+						continue;
+					}
 					out.push('{}; // [vslice-compat] ' + line);
 					var pDelta:Int = countOccurrences(trimmed, '(') - countOccurrences(trimmed, ')');
 					if (pDelta > 0)
@@ -7001,6 +7010,11 @@ class VSliceModCompat
 					out.push(line.replace('super.updateHitbox(', 'this.__vsliceSuperUpdateHitbox('));
 					continue;
 				}
+				if (isCharacterPrimary && trimmed.startsWith('super.playAnimation('))
+				{
+					out.push(line.replace('super.playAnimation(', 'this.__vsliceSuperPlayAnimation('));
+					continue;
+				}
 				out.push('{}; // [vslice-compat] ' + line);
 				var pDelta:Int = countOccurrences(trimmed, '(') - countOccurrences(trimmed, ')');
 				if (pDelta > 0)
@@ -7019,6 +7033,8 @@ class VSliceModCompat
 			{
 				proc = proc.replace('super.playSingAnimation(', 'this.playSingAnimation(');
 				proc = proc.replace('super.updateHitbox(', 'this.__vsliceSuperUpdateHitbox(');
+				if (isCharacterPrimary)
+					proc = proc.replace('super.playAnimation(', 'this.__vsliceSuperPlayAnimation(');
 				proc = (~/\breturn\s+super\.[A-Za-z_][A-Za-z0-9_]*\s*\([^;{}]*\)\s*;/g).replace(proc, 'return null;');
 				proc = (~/\bsuper\.[A-Za-z_][A-Za-z0-9_]*\s*\([^;{}]*\)\s*;/g).replace(proc, '{};');
 				proc = (~/\bsuper\s*\([^;{}]*\)\s*;/g).replace(proc, '{};');

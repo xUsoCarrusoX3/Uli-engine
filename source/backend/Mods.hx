@@ -87,13 +87,28 @@ class Mods
 		return globalMods;
 	}
 
+	#if sys
+	public static function readSortedDirectory(folder:String):Array<String>
+	{
+		var entries:Array<String> = FileSystem.readDirectory(folder);
+		entries.sort(function(a:String, b:String):Int {
+			var al = a.toLowerCase();
+			var bl = b.toLowerCase();
+			if (al < bl) return -1;
+			if (al > bl) return 1;
+			return (a < b) ? -1 : ((a > b) ? 1 : 0);
+		});
+		return entries;
+	}
+	#end
+
 	inline public static function getModDirectories():Array<String>
 	{
 		var list:Array<String> = [];
 		#if MODS_ALLOWED
 		var modsFolder:String = Paths.mods();
 		if(FileSystem.exists(modsFolder)) {
-			for (folder in FileSystem.readDirectory(modsFolder))
+			for (folder in readSortedDirectory(modsFolder))
 			{
 				var path = haxe.io.Path.join([modsFolder, folder]);
 				if (!folder.startsWith('.') && FileSystem.isDirectory(path) && !ignoreModFolders.contains(folder.toLowerCase()) && !list.contains(folder))

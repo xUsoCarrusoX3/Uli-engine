@@ -468,7 +468,7 @@ class WeekData {
 					}
 				}
 
-				for (file in FileSystem.readDirectory(directory))
+				for (file in Mods.readSortedDirectory(directory))
 				{
 					var path = haxe.io.Path.join([directory, file]);
 					if (!FileSystem.isDirectory(path) && file.endsWith('.json'))
@@ -477,7 +477,7 @@ class WeekData {
 					}
 					else if (isExplicitCategorySubfolder(path, file))
 					{
-						for (subFile in FileSystem.readDirectory(path))
+						for (subFile in Mods.readSortedDirectory(path))
 						{
 							var subPath = haxe.io.Path.join([path, subFile]);
 							if (!FileSystem.isDirectory(subPath) && subFile.endsWith('.json'))

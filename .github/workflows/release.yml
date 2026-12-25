@@ -225,6 +225,43 @@ jobs:
           restore-keys: |
             hxcpp-android-${{ hashFiles('Project.xml') }}-
             hxcpp-android-
+      - name: Cache Gradle dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-android-${{ hashFiles('Project.xml') }}-v1
+          restore-keys: |
+            gradle-android-
+      - name: Configure Gradle Maven Central mirror
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cat > "$HOME/.gradle/init.d/maven-mirror.gradle" <<'EOF'
+          def rewriteRepo = { repo ->
+              if (repo instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository) {
+                  def url = repo.url.toString()
+                  if (url.startsWith('https://repo.maven.apache.org/maven2') || url.startsWith('https://repo1.maven.org/maven2')) {
+                      repo.setUrl('https://maven-central.storage-download.googleapis.com/maven2/')
+                  }
+              }
+          }
+          allprojects {
+              buildscript {
+                  repositories.all rewriteRepo
+              }
+              repositories.all rewriteRepo
+          }
+          gradle.settingsEvaluated { settings ->
+              try {
+                  settings.pluginManagement.repositories.all rewriteRepo
+              } catch (Throwable ignored) {}
+              try {
+                  settings.dependencyResolutionManagement.repositories.all rewriteRepo
+              } catch (Throwable ignored) {}
+          }
+          EOF
       - name: Install pinned haxelibs
         shell: bash
         run: |

@@ -245,7 +245,7 @@ class ExtraFunctions
 			}
 			#if sys
 			if(FileSystem.exists(folder)) {
-				for (folder in FileSystem.readDirectory(folder)) {
+				for (folder in Mods.readSortedDirectory(folder)) {
 					if (!list.contains(folder)) {
 						list.push(folder);
 					}

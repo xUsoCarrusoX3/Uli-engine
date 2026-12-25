@@ -2507,7 +2507,7 @@ class PlayState extends MusicBeatState
 			while (fNorm.endsWith('/')) fNorm = fNorm.substr(0, fNorm.length - 1);
 			if (isOnlineMatch() && online.OnlineManager.matchFairPlayLock && fNorm == rootScriptsNorm) continue;
 			if (globalScriptRoots.contains(fNorm)) continue;
-			for (file in FileSystem.readDirectory(folder))
+			for (file in Mods.readSortedDirectory(folder))
 			{
 				var lowFile = file.toLowerCase();
 				if (!Mods.isOnlineFileAllowed('scripts/' + file))
@@ -3027,7 +3027,7 @@ class PlayState extends MusicBeatState
 		var loadedSongLua:Map<String, Bool> = new Map();
 		var loadedSongHx:Map<String, Bool> = new Map();
 		for (folder in Mods.directoriesWithFile(Paths.getSharedPath(), 'data/$songName/'))
-			for (file in FileSystem.readDirectory(folder))
+			for (file in Mods.readSortedDirectory(folder))
 			{
 				var lfile = file.toLowerCase();
 				if (!Mods.isOnlineFileAllowed('data/' + songName + '/' + file))
@@ -5876,7 +5876,7 @@ class PlayState extends MusicBeatState
 			var fNormR = folder.replace('\\', '/').toLowerCase();
 			while (fNormR.endsWith('/')) fNormR = fNormR.substr(0, fNormR.length - 1);
 			if (globalReloadSkip.contains(fNormR)) continue;
-			for (file in FileSystem.readDirectory(folder))
+			for (file in Mods.readSortedDirectory(folder))
 			{
 				var lowFile = file.toLowerCase();
 				if (!Mods.isOnlineFileAllowed('scripts/' + file))
@@ -5914,7 +5914,7 @@ class PlayState extends MusicBeatState
 		// song-specific Lua scripts (data/$songName/)
 		var loadedSongLua:Map<String, Bool> = new Map();
 		for (folder in Mods.directoriesWithFile(Paths.getSharedPath(), 'data/$songName/'))
-			for (file in FileSystem.readDirectory(folder))
+			for (file in Mods.readSortedDirectory(folder))
 			{
 				var lfile = file.toLowerCase();
 				if (lfile.endsWith('.lua') && !loadedSongLua.exists(lfile))
@@ -15398,7 +15398,7 @@ public var transitioning = false;
 		{
 			var targetName = (baseName + '.' + ext).toLowerCase();
 			var subDirs:Array<String> = [];
-			for (f in FileSystem.readDirectory(normFolder))
+			for (f in Mods.readSortedDirectory(normFolder))
 			{
 				if (f.toLowerCase() == targetName)
 					return normFolder + f;
@@ -15409,14 +15409,14 @@ public var transitioning = false;
 			// search nested shader subdirectories (e.g. shaders/scroll shaders/majin/scroll-majin.frag)
 			for (sub in subDirs)
 			{
-				for (sf in FileSystem.readDirectory(sub))
+				for (sf in Mods.readSortedDirectory(sub))
 				{
 					if (sf.toLowerCase() == targetName)
 						return sub + sf;
 					var fullSub2:String = sub + sf;
 					if (!sf.startsWith('.') && FileSystem.isDirectory(fullSub2))
 					{
-						for (sf2 in FileSystem.readDirectory(fullSub2))
+						for (sf2 in Mods.readSortedDirectory(fullSub2))
 						{
 							if (sf2.toLowerCase() == targetName)
 								return fullSub2 + '/' + sf2;
