@@ -1172,10 +1172,11 @@ class ModImporter
 		#if android
 		return mobile.StorageUtil.getModsDirectory() + '.preview_tmp';
 		#else
-		var tmp:String = Sys.getEnv('TEMP');
+		var tmp:String = Sys.getEnv('TMPDIR');
+		if (tmp == null || tmp.length == 0) tmp = Sys.getEnv('TEMP');
 		if (tmp == null || tmp.length == 0) tmp = Sys.getEnv('TMP');
-		if (tmp == null || tmp.length == 0) tmp = '.';
-		return Path.addTrailingSlash(tmp) + 'UlisegasModPreview';
+		if (tmp == null || tmp.length == 0) tmp = #if windows '.' #else '/tmp' #end;
+		return Path.addTrailingSlash(tmp) + 'UliModPreview';
 		#end
 	}
 

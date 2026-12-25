@@ -46,7 +46,7 @@ jobs:
     outputs:
       tag: ${{ steps.ver.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: ver
         name: Resolve release tag
         shell: bash
@@ -65,24 +65,24 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.11'
-      - uses: krdlab/setup-haxe@v1
+      - uses: krdlab/setup-haxe@v2
         with:
           haxe-version: ${{ env.HAXE_VERSION }}
       - name: Cache haxelib
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/haxelib
             C:\haxelib
           key: haxelib-win-${{ env.HAXE_VERSION }}-v1
       - name: Cache hxcpp objects
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: export/release/windows/obj
           key: hxcpp-win-${{ hashFiles('Project.xml') }}-${{ github.sha }}
@@ -149,7 +149,7 @@ jobs:
           if (-not (Get-ChildItem dist/windows -File)) {
             throw "No Windows release artifacts found in export/release/windows"
           }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-windows
           path: dist/windows/*
@@ -162,17 +162,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.11'
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
           java-version: '17'
-      - uses: krdlab/setup-haxe@v1
+      - uses: krdlab/setup-haxe@v2
         with:
           haxe-version: ${{ env.HAXE_VERSION }}
       - name: Install ffmpeg
@@ -211,12 +211,12 @@ jobs:
           </config>
           EOF
       - name: Cache haxelib
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.haxelib_repo
           key: haxelib-linux-${{ env.HAXE_VERSION }}-v1
       - name: Cache Android hxcpp objects & asset transcode cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             export/release/android/obj
@@ -226,7 +226,7 @@ jobs:
             hxcpp-android-${{ hashFiles('Project.xml') }}-
             hxcpp-android-
       - name: Cache Gradle dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.gradle/caches
@@ -311,7 +311,7 @@ jobs:
           cp -f "$RAW_APK" dist/android/UliEngine.apk
           python3 tools/optimize_apk.py dist/android/UliEngine.apk
           ls -lh dist/android/UliEngine.apk
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-android
           path: dist/android/*
@@ -324,10 +324,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: krdlab/setup-haxe@v1
+      - uses: krdlab/setup-haxe@v2
         with:
           haxe-version: ${{ env.HAXE_VERSION }}
       - name: Install Linux desktop build dependencies
@@ -341,12 +341,12 @@ jobs:
             libasound2-dev libpulse-dev libudev-dev libdbus-1-dev \
             xz-utils
       - name: Cache haxelib
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.haxelib_repo
           key: haxelib-linux-${{ env.HAXE_VERSION }}-v1
       - name: Cache Linux hxcpp objects
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: export/release/linux/obj
           key: hxcpp-linux-${{ hashFiles('Project.xml') }}-${{ github.sha }}
@@ -392,7 +392,7 @@ jobs:
           chmod +x staging/UliEngine/UliEngine
           XZ_OPT="-T0 -6" tar -C staging -cJf dist/linux/UliEngine-linux-x64.tar.xz UliEngine
           ls -lh dist/linux/UliEngine-linux-x64.tar.xz
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-linux
           path: dist/linux/*
@@ -404,7 +404,7 @@ jobs:
     needs: [meta, build-windows, build-android, build-linux]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: release-files
           merge-multiple: true
