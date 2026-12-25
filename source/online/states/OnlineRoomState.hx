@@ -5218,8 +5218,8 @@ class OnlineRoomState extends MusicBeatState
 			setRosterDrawerOpen(false);
 			FlxG.sound.play(Paths.sound('scrollMenu'), 0.6);
 			openSubState(new OnlineFriendsSubState(true));
-		}, 0x5E277AF7, 0x823B82F6, 0xFF93C5FD, 14, 12, camUI),
-			0x5E277AF7, 0x823B82F6, 0x6260A5FA, 0x9993C5FD, 0xFF93C5FD, 14);
+		}, roomBarBg, roomBarHov, 0xFFFFFFFF, 14, 12, camUI),
+			roomBarBg, roomBarHov, roomBarBorder, roomBarBorderHov, 0xFFFFFFFF, 14);
 		inviteFriendsBtn.visible = (!OnlineManager.isLanMode && OnlineManager.isLoggedIn());
 		add(inviteFriendsBtn);
 
@@ -5384,7 +5384,9 @@ class OnlineRoomState extends MusicBeatState
 
 		var trackTextX:Float = cInX + 74;
 		var hideStageW = 122;
-		var trackTextW:Int = cInW - 74 - hideStageW - 12;
+		var roomModsW = 78;
+		var roomModsGap = 8;
+		var trackTextW:Int = cInW - 74 - hideStageW - roomModsGap - roomModsW - 12;
 
 		songTitleTxt = MiuixUI.makeText(trackTextX, dockY + 12, trackTextW, 'No Song Selected', 21, OnlineUiKit.TXT_PRIMARY, true, LEFT, camUI);
 		idleControlsGroup.add(songTitleTxt);
@@ -5392,12 +5394,22 @@ class OnlineRoomState extends MusicBeatState
 		songModTxt = MiuixUI.makeText(trackTextX, dockY + 37, trackTextW, '', 11, 0xFF7AC2FF, true, LEFT, camUI);
 		idleControlsGroup.add(songModTxt);
 
-		songMetaTxt = MiuixUI.makeText(trackTextX, dockY + 57, trackTextW + hideStageW, '', 10, OnlineUiKit.TXT_MUTED, true, LEFT, camUI);
+		songMetaTxt = MiuixUI.makeText(trackTextX, dockY + 57, cInW - 74, '', 10, OnlineUiKit.TXT_MUTED, true, LEFT, camUI);
 		songMetaTxt.visible = false;
 		idleControlsGroup.add(songMetaTxt);
 
 		songMetaChipsGroup = new FlxGroup();
 		idleControlsGroup.add(songMetaChipsGroup);
+
+		var roomModsBtn = OnlineUiKit.styleMiuixSecondary(new MiuixButton(cInX + cInW - hideStageW - roomModsGap - roomModsW, dockY + 16, roomModsW, 30, tr('online_mods_btn', 'Mods'), function()
+		{
+			PsychUIInputText.focusOn = null;
+			setSettingsDrawerOpen(false);
+			setRosterDrawerOpen(false);
+			FlxG.sound.play(Paths.sound('scrollMenu'), 0.55);
+			MusicBeatState.switchState(new online.states.GameBananaBrowserState(true));
+		}, OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.BTN_SECONDARY_TXT, 15, 11, camUI), 15);
+		idleControlsGroup.add(roomModsBtn);
 
 		hideStageBtn = OnlineUiKit.styleMiuixSecondary(new MiuixButton(cInX + cInW - hideStageW, dockY + 16, hideStageW, 30, '     Hide Stage', function()
 		{
@@ -11197,7 +11209,7 @@ function spawnIsolatedLobbyChar(
 			}
 			songTitleTxt.text = tr('online_no_song_selected', 'No Song Selected');
 			songModTxt.text = canPick
-				? tr('online_click_select_song', 'Click "Select Song / Mod" below to pick any track.')
+				? tr('online_click_select_song', 'Click "Pick Song" below to pick any track.')
 				: (djName.length > 0
 					? tr('online_waiting_dj_song', 'Waiting for {1} (Song Picker) to pick a song...', [djName])
 					: tr('online_waiting_host_song', 'Waiting for Host to pick a song...'));

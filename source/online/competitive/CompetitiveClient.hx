@@ -318,10 +318,11 @@ class CompetitiveClient
 			var mirrorRaw:String = res.chart.mirrorUrl != null ? Std.string(res.chart.mirrorUrl).trim() : '';
 			var isVerified:Bool = (res.chart.verified == true);
 			var isVerifiedGb:Bool = online.mods.GameBananaClient.extractModIdFromUrl(mirrorRaw) > 0;
+			var isDrive:Bool = online.mods.GameBananaClient.isGoogleDriveUrl(mirrorRaw);
 			var cleanUrl:String = '';
 			if (isVerifiedGb)
 				cleanUrl = online.mods.GameBananaClient.sanitizeModPageUrl(mirrorRaw);
-			else if (isVerified && mirrorRaw.length > 0)
+			else if ((isVerified || isDrive) && mirrorRaw.length > 0)
 				cleanUrl = online.mods.GameBananaClient.sanitizeMirrorUrl(mirrorRaw);
 			if (cleanUrl.length == 0)
 			{

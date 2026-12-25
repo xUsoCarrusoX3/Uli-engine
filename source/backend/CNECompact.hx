@@ -11281,6 +11281,8 @@ class CneSession {
 	public var startedCountdown:Bool = false;
 	public var startingSong:Bool = true;
 	public var endingSong:Bool = false;
+	var _prePortCompCanon:String = null;
+	var _prePortCompHash:String = null;
 	public var paused:Bool = false;
 	public var canPause:Bool = true;
 	public var generatedMusic:Bool = false;
@@ -11510,6 +11512,14 @@ class CneSession {
 
 		// build characters & StrumLine shells (notes/strums generate after scripts load)
 		keyCount = CneMultiKey.resolveSongKeyCount(SONG);
+		try {
+			var preCanonObj = CNECompact.toCanonicalSwagSong(SONG);
+			if (preCanonObj != null) {
+				var preH = online.competitive.ChartHasher.hashChart(preCanonObj, keyCount, 0, true);
+				_prePortCompCanon = preH.canonical;
+				_prePortCompHash = preH.hash;
+			}
+		} catch (_:Dynamic) {}
 		portedKeyCount = 0;
 		var wantPortKeys:Int = online.OnlineManager.isInMatch()
 			? online.OnlineManager.matchPortKeys
@@ -12663,6 +12673,24 @@ class CneSession {
 		}
 		updateHealthBarUI(0.0);
 		initOnlineIfActive();
+		online.competitive.CompetitiveReplay.activeRecorder = null;
+		try {
+			var cOnline = online.OnlineManager.isInMatch();
+			var cRoomOver = cOnline && (online.OnlineManager.room != null && online.OnlineManager.room.overchart != null && online.OnlineManager.room.overchart > 0);
+			if (!isBotplay() && !practiceMode && (!cOnline || (!isNotesOnlyMode() && !cRoomOver)) && _prePortCompCanon != null && _prePortCompHash != null && _prePortCompHash.length == 64) {
+				var cMod = (CNECompact.activeMod != null) ? CNECompact.activeMod : '';
+				var cDiff = (difficulty != null && difficulty.length > 0) ? difficulty : 'normal';
+				var cSong = (SONG != null && SONG.meta != null && SONG.meta.name != null) ? SONG.meta.name : 'Unknown';
+				var cLenMs = (inst != null && inst.length > 0) ? Std.int(inst.length) : Std.int(songLength);
+				var cOpp = cOnline ? ((host != null) ? !host.onlinePlaysAsBF() : opponentMode) : opponentMode;
+				var cMirror = cOnline ? online.OnlineManager.currentMatchMirrorUrl : '';
+				var cKeys = (portedKeyCount > 0) ? portedKeyCount : keyCount;
+				var cObj = CNECompact.toCanonicalSwagSong(SONG);
+				online.competitive.CompetitiveReplay.activeRecorder = new online.competitive.CompetitiveReplay.CompetitiveRecorder(
+					cObj, cSong, cDiff, cMod, cKeys, cOpp, '', cLenMs, _prePortCompCanon, _prePortCompHash, cOnline, cMirror
+				);
+			}
+		} catch (_:Dynamic) {}
 		if (!onlineWaitingStart) startCountdown();
 		try {
 			for (i in 0...strumLines.members.length) {
@@ -14032,6 +14060,8 @@ class CneSession {
 					}
 				}
 				if (laneJP || gracePrevJP) {
+					if (online.competitive.CompetitiveReplay.activeRecorder != null)
+						online.competitive.CompetitiveReplay.activeRecorder.recordLaneEvent(lane, true, CneConductor.songPosition);
 					// notes are sorted DESCENDING by strumTime (earliest active notes at length - 1)
 					var bestNote:CneNote = null;
 					var bestTime:Float = Math.POSITIVE_INFINITY;
@@ -14065,6 +14095,8 @@ class CneSession {
 						if (!CneOptions.ghostTapping) registerNoteMiss(sl, null, true, lane);
 					}
 				} else if (laneJR) {
+					if (online.competitive.CompetitiveReplay.activeRecorder != null)
+						online.competitive.CompetitiveReplay.activeRecorder.recordLaneEvent(lane, false, CneConductor.songPosition);
 					s.playAnim('static', true);
 					if (online.OnlineManager.isInMatch())
 						online.OnlineManager.sendStrumPlay('static', lane, 0);
@@ -14636,6 +14668,17 @@ class CneSession {
 		if (inst != null) inst.stop();
 		if (vocals != null) vocals.stop();
 		for (sl in strumLines.members) if (sl != null && sl.vocals != null) sl.vocals.stop();
+
+		if (online.competitive.CompetitiveReplay.activeRecorder != null) {
+			try {
+				var cWeighted:Float = sicks + goods * 0.67 + bads * 0.34;
+				online.competitive.CompetitiveReplay.activeRecorder.finalizeAndSubmit(
+					songScore, accuracy, sicks, goods, bads, shits, misses, maxCombo, cWeighted,
+					online.OnlineManager.isInMatch() ? 1.0 : getActivePlaybackRate(), false
+				);
+			} catch (_:Dynamic) {}
+			online.competitive.CompetitiveReplay.activeRecorder = null;
+		}
 
 		if (online.OnlineManager.isInMatch()) {
 			_onlineEndedSent = true;
@@ -15499,6 +15542,33 @@ class CNECompact {
 			gfVersion: gfv,
 			stage: (c != null && c.stage != null) ? c.stage : 'stage',
 			format: 'cne_compact'
+		};
+	}
+
+	/** Converts a CNE chart into a deterministic psych_v1 object for ChartHasher & competitive.js. */
+	public static function toCanonicalSwagSong(c:CneChartData):Dynamic {
+		if (c == null || c.strumLines == null) return null;
+		var sName = (c.meta != null && c.meta.name != null) ? c.meta.name : 'unknown';
+		var bpmVal = (c.meta != null && c.meta.bpm != null && c.meta.bpm > 0) ? c.meta.bpm : 100.0;
+		var speedVal = (c.scrollSpeed > 0) ? c.scrollSpeed : 2.0;
+		var kc:Int = CneMultiKey.resolveSongKeyCount(c);
+		if (kc <= 0) kc = 4;
+		var secNotes:Array<Array<Dynamic>> = [];
+		for (sl in c.strumLines) {
+			if (sl == null || sl.notes == null || (sl.type != 0 && sl.type != 1)) continue;
+			var isPlr = (sl.type == 1);
+			for (rn in sl.notes) {
+				if (rn == null) continue;
+				var rawLane:Int = ((rn.id % kc) + kc) % kc;
+				var laneVal:Int = isPlr ? rawLane : (rawLane + kc);
+				var ntStr:String = (rn.type > 0 && c.noteTypes != null && rn.type <= c.noteTypes.length && c.noteTypes[rn.type - 1] != null)
+					? c.noteTypes[rn.type - 1] : '';
+				secNotes.push([rn.time, laneVal, rn.sLen > 0 ? rn.sLen : 0, ntStr]);
+			}
+		}
+		return {
+			song: sName, bpm: bpmVal, speed: speedVal, maniaKeys: kc, format: 'psych_v1',
+			notes: [{ mustHitSection: true, sectionBeats: 4, sectionNotes: secNotes }]
 		};
 	}
 

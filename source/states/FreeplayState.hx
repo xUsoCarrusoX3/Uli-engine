@@ -4158,6 +4158,27 @@ updateTexts(elapsed);
 					}
 					#end
 				}
+				if (hOut.length == 0 && modFolder.length > 0)
+				{
+					// Check Codename Engine (CNE) charts (songs/<slug>/charts/<diff>.json)
+					#if sys
+					if (backend.CNECompact.isCodenameModFolder(modFolder))
+					{
+						try
+						{
+							var cDiffStr = Difficulty.getString(diffIdx, false);
+							var cChart = backend.CNECompact.loadChartForPlay(modFolder, songName, cDiffStr);
+							if (cChart != null)
+							{
+								var cCanon = backend.CNECompact.toCanonicalSwagSong(cChart);
+								if (cCanon != null)
+									hOut = online.competitive.ChartHasher.hashChart(cCanon, 0, 0, true).hash;
+							}
+						}
+						catch (_:Dynamic) {}
+					}
+					#end
+				}
 				if (hOut.length == 0 && !needsAutoLink)
 				{
 					// OpenFL Assets lookup stays on main thread only when disk scan missed (packed/base charts)

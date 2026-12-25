@@ -862,7 +862,11 @@ function resimulateReplay(canonicalObj, replay) {
   const targetSide = replay.opponent_mode ? 0 : 1;
   const noteOffset = Number.isFinite(Number(replay.note_offset)) ? Number(replay.note_offset) : 0;
   const ratingOffset = Number.isFinite(Number(replay.rating_offset)) ? Math.max(-200, Math.min(200, Number(replay.rating_offset))) : 0;
-  const safeFrames = Number.isFinite(Number(replay.safe_frames)) ? Math.max(2, Math.min(20, Number(replay.safe_frames))) : 10;
+  const rawSafeFrames = Number(replay.safe_frames);
+  if (Number.isFinite(rawSafeFrames) && rawSafeFrames > 10.1) {
+    flags.push('safe_frames_clamped');
+  }
+  const safeFrames = Number.isFinite(rawSafeFrames) ? Math.max(2, Math.min(10, rawSafeFrames)) : 10;
   const ghostTapping = replay.ghost_tapping !== false;
   const safeZoneMs = (safeFrames / 60) * 1000 * playbackRate;
 

@@ -50,7 +50,36 @@ const userCommentCooldown = new Map();
 const userChartCooldown = new Map();
 const userReportCooldown = new Map();
 const chartCache = new Map();
+const MAX_CHART_CACHE = 48;
+const COOLDOWN_PRUNE_THRESHOLD = 500;
 let _rankBoardCache = null; // { at: ms, board: Array, byLower: Map }
+
+function setChartCache(hash, canonicalJson) {
+  if (!hash || !canonicalJson) return;
+  if (chartCache.has(hash)) chartCache.delete(hash);
+  chartCache.set(hash, canonicalJson);
+  while (chartCache.size > MAX_CHART_CACHE) {
+    const oldest = chartCache.keys().next().value;
+    if (oldest === undefined) break;
+    chartCache.delete(oldest);
+  }
+}
+
+function getChartCache(hash) {
+  if (!chartCache.has(hash)) return null;
+  const val = chartCache.get(hash);
+  // Refresh LRU recency
+  chartCache.delete(hash);
+  chartCache.set(hash, val);
+  return val;
+}
+
+function pruneCooldownMap(map, maxAgeMs, now) {
+  if (map.size <= COOLDOWN_PRUNE_THRESHOLD) return;
+  for (const [k, ts] of map.entries()) {
+    if (!Number.isFinite(ts) || (now - ts) > maxAgeMs) map.delete(k);
+  }
+}
 
 function invalidateRankCache() {
   _rankBoardCache = null;
@@ -201,7 +230,7 @@ async function init() {
 
 async function saveCanonicalChart(chartHash, canonicalJson) {
   ensureDirs();
-  chartCache.set(chartHash, canonicalJson);
+  setChartCache(chartHash, canonicalJson);
   try { fs.writeFileSync(path.join(CHARTS_DIR, `${chartHash}.json`), canonicalJson, 'utf8'); } catch (_) {}
   if (pgReady && pool) {
     try {
@@ -216,12 +245,13 @@ async function saveCanonicalChart(chartHash, canonicalJson) {
 async function getCanonicalChart(chartHash) {
   const h = normalizeSha256(chartHash);
   if (!h) return null;
-  if (chartCache.has(h)) return JSON.parse(chartCache.get(h));
+  const cachedChart = getChartCache(h);
+  if (cachedChart !== null) return JSON.parse(cachedChart);
   const localPath = path.join(CHARTS_DIR, `${h}.json`);
   if (fs.existsSync(localPath)) {
     try {
       const txt = fs.readFileSync(localPath, 'utf8');
-      chartCache.set(h, txt);
+      setChartCache(h, txt);
       return JSON.parse(txt);
     } catch (_) {}
   }
@@ -230,14 +260,14 @@ async function getCanonicalChart(chartHash) {
       const r = await pool.query(`SELECT canonical FROM uli_competitive_charts WHERE chart_hash = $1`, [h]);
       if (r.rows.length > 0) {
         const txt = r.rows[0].canonical;
-        chartCache.set(h, txt);
+        setChartCache(h, txt);
         return JSON.parse(txt);
       }
     } catch (_) {}
   }
   const ghTxt = '';
   if (ghTxt) {
-    chartCache.set(h, ghTxt);
+    setChartCache(h, ghTxt);
     try { fs.writeFileSync(localPath, ghTxt, 'utf8'); } catch (_) {}
     return JSON.parse(ghTxt);
   }
@@ -381,6 +411,7 @@ async function submitScore(account, body) {
     };
   }
 
+  pruneCooldownMap(userChartCooldown, CHART_UPLOAD_COOLDOWN_MS * 4, now);
   userChartCooldown.set(userLower, now);
 
   const cleanMirror = sanitizeMirrorUrl(body.mod_url || body.modUrl || '');
@@ -608,6 +639,7 @@ function addComment(account, targetType, targetId, text, atMs = 0) {
   if (now - prev < COMMENT_COOLDOWN_MS) {
     return { status: 429, payload: { ok: false, error: 'Please wait a few seconds before commenting again.' } };
   }
+  pruneCooldownMap(userCommentCooldown, COMMENT_COOLDOWN_MS * 4, now);
   userCommentCooldown.set(account.usernameLower, now);
   const item = {
     id: crypto.randomUUID(),
@@ -653,6 +685,7 @@ function addReport(account, targetType, targetId, reason) {
   if (openCount >= MAX_OPEN_REPORTS_PER_USER) {
     return { status: 429, payload: { ok: false, error: 'Too many open reports pending review.' } };
   }
+  pruneCooldownMap(userReportCooldown, REPORT_COOLDOWN_MS * 4, now);
   userReportCooldown.set(account.usernameLower, now);
   const rep = {
     id: crypto.randomUUID(),

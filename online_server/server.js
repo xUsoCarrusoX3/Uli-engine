@@ -50,6 +50,7 @@ const MAX_ROOM_PLAYERS = 8;
 
 // Production hardening & anti-DoS caps (tuned for 500+ concurrent players on cloud relay)
 const MAX_CONNS_PER_IP = 6;
+const MAX_ROOM_PLAYERS_PER_IP = 2;
 const MAX_NEW_CONNS_PER_IP_60S = 18;
 const MAX_IDLE_GUESTS_PER_IP = 2;
 const SOFT_GLOBAL_GUEST_SHED = 400;
@@ -317,6 +318,26 @@ function attachClientAccount(client, acc, rawToken = '') {
   }
   let set = onlineUsers.get(acc.usernameLower);
   if (!set) { set = new Set(); onlineUsers.set(acc.usernameLower, set); }
+  // Enforce a single active socket per account so extra windows cannot stack online counts or duplicate sessions
+  for (const oldCid of Array.from(set)) {
+    if (oldCid === client.id) continue;
+    const oldClient = clients.get(oldCid);
+    set.delete(oldCid);
+    if (oldClient && oldClient.ws && oldClient.ws.readyState === 1) {
+      try {
+        sendJson(oldClient.ws, {
+          t: 'error',
+          code: 'SESSION_REPLACED',
+          message: 'Your account signed in from another window or device.'
+        });
+      } catch (_) {}
+      try { leaveRoom(oldClient, true); } catch (_) {}
+      oldClient.accountLower = null;
+      oldClient.accountUsername = null;
+      oldClient.authToken = '';
+      try { oldClient.ws.close(4002, 'Session replaced'); } catch (_) {}
+    }
+  }
   set.add(client.id);
   if (client.roomId && rooms.has(client.roomId)) {
     const room = rooms.get(client.roomId);
@@ -1574,6 +1595,32 @@ function countVisibleRooms() {
   return cnt;
 }
 
+function getUniqueOnlineCount() {
+  // Count unique players: dedupe duplicate sockets per account and cap same-IP alt inflation to 2 (siblings/Wi-Fi safe)
+  const ipCounts = new Map();
+  const seenAccounts = new Set();
+  const seenGuestIps = new Set();
+  let total = 0;
+  for (const c of clients.values()) {
+    if (!c || !c.verified || !c.ws || c.ws.readyState !== 1) continue;
+    const ipKey = c.ip || c.id;
+    if (c.accountLower) {
+      if (seenAccounts.has(c.accountLower)) continue;
+      seenAccounts.add(c.accountLower);
+      const cnt = (ipCounts.get(ipKey) || 0) + 1;
+      ipCounts.set(ipKey, cnt);
+      if (cnt <= 2) total++;
+    } else {
+      if (seenGuestIps.has(ipKey)) continue;
+      seenGuestIps.add(ipKey);
+      const cnt = (ipCounts.get(ipKey) || 0) + 1;
+      ipCounts.set(ipKey, cnt);
+      if (cnt <= 2) total++;
+    }
+  }
+  return total;
+}
+
 let statsBroadcastTimer = null;
 function scheduleServerStatsBroadcast() {
   if (statsBroadcastTimer) return;
@@ -1582,7 +1629,7 @@ function scheduleServerStatsBroadcast() {
     statsBroadcastTimer = null;
     const payload = JSON.stringify({
       t: 'serverStats',
-      onlineCount: clients.size,
+      onlineCount: getUniqueOnlineCount(),
       roomCount: countVisibleRooms()
     });
     for (const c of clients.values()) {
@@ -1777,7 +1824,7 @@ function handleJsonMessage(client, msg) {
           name: client.name,
           protocol: PROTOCOL_VERSION,
           serverTime: Date.now(),
-          onlineCount: clients.size,
+          onlineCount: getUniqueOnlineCount(),
           roomCount: countVisibleRooms(),
           account: curAcc ? accountStore.publicProfile(curAcc) : null,
           authExpired,
@@ -2452,7 +2499,7 @@ function handleJsonMessage(client, msg) {
         ts: msg.ts || serverTs,
         clientTs: typeof msg.clientTs === 'number' ? msg.clientTs : (typeof msg.ts === 'number' ? msg.ts : serverTs),
         serverTs,
-        onlineCount: clients.size,
+        onlineCount: getUniqueOnlineCount(),
         roomCount: rooms.size
       });
       return;
@@ -2460,7 +2507,7 @@ function handleJsonMessage(client, msg) {
 
     case 'listRooms': {
       if (!checkRateLimit(client, 'listRooms', 10, 10000)) return;
-      sendJson(client.ws, { t: 'roomList', rooms: serializePublicRooms(), onlineCount: clients.size, roomCount: countVisibleRooms() });
+      sendJson(client.ws, { t: 'roomList', rooms: serializePublicRooms(), onlineCount: getUniqueOnlineCount(), roomCount: countVisibleRooms() });
       return;
     }
 
@@ -2639,19 +2686,20 @@ function handleJsonMessage(client, msg) {
           return;
         }
       }
-      const myUser = (client.username || '').trim().toLowerCase();
-      if (myUser.length > 0) {
-        let alreadyInRoom = false;
-        for (const m of room.members.values()) {
-          if (m.id !== client.id && (m.username || '').trim().toLowerCase() === myUser) {
-            alreadyInRoom = true;
-            break;
-          }
-        }
-        if (alreadyInRoom) {
+      const myAcc = (client.accountLower || '').trim().toLowerCase();
+      let sameIpCount = 0;
+      for (const m of room.members.values()) {
+        if (m.id === client.id) continue;
+        const mClient = clients.get(m.id);
+        if (myAcc.length > 0 && mClient && (mClient.accountLower || '').trim().toLowerCase() === myAcc) {
           sendJson(client.ws, { t: 'error', code: 'ALREADY_IN_ROOM', message: 'You are already in this room on another device.' });
           return;
         }
+        if (client.ip && mClient && mClient.ip === client.ip) sameIpCount++;
+      }
+      if (client.ip && sameIpCount >= MAX_ROOM_PLAYERS_PER_IP) {
+        sendJson(client.ws, { t: 'error', code: 'IP_ROOM_LIMIT', message: `Too many players from the same network in this room (max ${MAX_ROOM_PLAYERS_PER_IP}).` });
+        return;
       }
 
       const activeBeforeJoin = getActivePlayers(room);
