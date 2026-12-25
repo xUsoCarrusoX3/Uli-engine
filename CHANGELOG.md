@@ -7,3 +7,4 @@
 - [NEW] Ranked system (beta)
 - [NOTE] Still no password recovery system lol
 - [UPD] Better online transfer
+- [UPD] Better V-Slice compat
