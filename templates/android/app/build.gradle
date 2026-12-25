@@ -19,9 +19,17 @@ android {
 
 	defaultConfig {
 		applicationId "::META_PACKAGE_NAME::"
-		minSdkVersion Integer.parseInt(project.ANDROID_BUILD_MIN_SDK_VERSION)
+		minSdkVersion Math.max(24, Integer.parseInt(project.ANDROID_BUILD_MIN_SDK_VERSION))
 		targetSdkVersion Integer.parseInt(project.ANDROID_BUILD_TARGET_SDK_VERSION)
-		versionCode Integer.parseInt(project.VERSION_CODE) + 116
+		def rawVerStr = "::APP_VERSION::".trim().replaceFirst('(?i)^v', '')
+		def verParts = rawVerStr.tokenize('.')
+		def vMaj = (verParts.size() > 0 && verParts[0].isInteger()) ? Integer.parseInt(verParts[0]) : 5
+		def vMin = (verParts.size() > 1 && verParts[1].isInteger()) ? Integer.parseInt(verParts[1]) : 5
+		def vPat = (verParts.size() > 2 && verParts[2].isInteger()) ? Integer.parseInt(verParts[2]) : 0
+		def gitCount = (project.hasProperty('VERSION_CODE') && project.VERSION_CODE.toString().isInteger()) ? Integer.parseInt(project.VERSION_CODE.toString()) : 0
+		// Repo-independent monotonic versionCode (always >> legacy v5.4 versionCode 5635)
+		def computedBaseCode = (vMaj * 100000) + (vMin * 10000) + (vPat * 1000) + Math.min(999, Math.max(0, gitCount))
+		versionCode Math.max(600, computedBaseCode)
 		versionName "::APP_VERSION::"
 		ndk {
 			if (System.getenv("ULI_ANDROID_ARM64_ONLY") == "1") {

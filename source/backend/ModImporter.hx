@@ -15,6 +15,11 @@ import lime.ui.FileDialog;
 import lime.ui.FileDialogType;
 #end
 
+typedef ModExtraEntry = {
+	stripPrefix:String,
+	folderName:String
+};
+
 typedef ModImportInfo = {
 	valid:Bool,
 	error:String,
@@ -34,7 +39,8 @@ typedef ModImportInfo = {
 	hasPackJson:Bool,
 	previewIconPath:String,
 	previewDir:String,
-	existsAlready:Bool
+	existsAlready:Bool,
+	extraMods:Array<ModExtraEntry>
 };
 
 private typedef ArchiveEntryInfo = {
@@ -353,8 +359,26 @@ class ModImporter
 			hasPackJson: false,
 			previewIconPath: null,
 			previewDir: null,
-			existsAlready: false
+			existsAlready: false,
+			extraMods: []
 		};
+	}
+
+	public static function getInstalledFolders(info:ModImportInfo):Array<String>
+	{
+		var out:Array<String> = [];
+		if (info == null) return out;
+		if (info.folderName != null && info.folderName.trim().length > 0)
+			out.push(info.folderName.trim());
+		if (info.extraMods != null)
+		{
+			for (em in info.extraMods)
+			{
+				if (em != null && em.folderName != null && em.folderName.trim().length > 0 && !out.contains(em.folderName.trim()))
+					out.push(em.folderName.trim());
+			}
+		}
+		return out;
 	}
 
 	static function inspectArchive(archivePath:String):ModImportInfo
@@ -541,6 +565,8 @@ class ModImporter
 		var layout = '';
 		var stripPrefix = '';
 		var candidateFolder = '';
+		var detectedNestedMods:Array<{parentPrefix:String, stripPrefix:String, folderName:String, score:Int}> = [];
+		var bestParentPrefix = '';
 
 		if (rootHasPack || rootMarkerCount > 0)
 		{
@@ -572,12 +598,18 @@ class ModImporter
 					for (modSub => modFiles in nestedDirs)
 					{
 						var score:Int = scoreSubtree(modFiles, 2);
-						if (score > bestScore)
+						if (score >= 3)
 						{
-							bestScore = score;
-							bestPrefix = topName + '/' + modSub + '/';
-							bestFolder = modSub;
-							bestLayout = 'nested_mods';
+							var pref = topName + '/' + modSub + '/';
+							detectedNestedMods.push({parentPrefix: topName + '/', stripPrefix: pref, folderName: modSub, score: score});
+							if (score > bestScore)
+							{
+								bestScore = score;
+								bestPrefix = pref;
+								bestFolder = modSub;
+								bestLayout = 'nested_mods';
+								bestParentPrefix = topName + '/';
+							}
 						}
 					}
 				}
@@ -590,6 +622,7 @@ class ModImporter
 						bestPrefix = topName + '/';
 						bestFolder = topName;
 						bestLayout = 'folder';
+						bestParentPrefix = '';
 					}
 					// also detect standalone engine builds bundling mods inside `<wrapper>/mods/<modName>/`
 					var wrappedMods:Map<String, Array<ArchiveEntryInfo>> = new Map();
@@ -605,12 +638,18 @@ class ModImporter
 					for (modSub => modFiles in wrappedMods)
 					{
 						var wScore:Int = scoreSubtree(modFiles, 3);
-						if (wScore > bestScore)
+						if (wScore >= 3)
 						{
-							bestScore = wScore;
-							bestPrefix = topName + '/mods/' + modSub + '/';
-							bestFolder = modSub;
-							bestLayout = 'nested_mods';
+							var wPref = topName + '/mods/' + modSub + '/';
+							detectedNestedMods.push({parentPrefix: topName + '/mods/', stripPrefix: wPref, folderName: modSub, score: wScore});
+							if (wScore > bestScore)
+							{
+								bestScore = wScore;
+								bestPrefix = wPref;
+								bestFolder = modSub;
+								bestLayout = 'nested_mods';
+								bestParentPrefix = topName + '/mods/';
+							}
 						}
 					}
 				}
@@ -891,6 +930,32 @@ class ModImporter
 		if (sanitizedFolder.length == 0 || Mods.ignoreModFolders.contains(sanitizedFolder.toLowerCase()))
 			sanitizedFolder = 'ImportedMod';
 
+		var extraMods:Array<ModExtraEntry> = [];
+		if (layout == 'nested_mods' && bestParentPrefix.length > 0)
+		{
+			var seenFolders:Map<String, Bool> = new Map();
+			seenFolders.set(sanitizedFolder.toLowerCase(), true);
+			detectedNestedMods.sort(function(a, b):Int {
+				var al = a.folderName.toLowerCase();
+				var bl = b.folderName.toLowerCase();
+				return (al < bl) ? -1 : ((al > bl) ? 1 : 0);
+			});
+			for (cand in detectedNestedMods)
+			{
+				if (cand.parentPrefix != bestParentPrefix || cand.stripPrefix == stripPrefix) continue;
+				var cleanExtra = sanitizeFolderName(cand.folderName);
+				if (cleanExtra.length == 0 || Mods.ignoreModFolders.contains(cleanExtra.toLowerCase())) continue;
+				var lowExtra = cleanExtra.toLowerCase();
+				if (seenFolders.exists(lowExtra)) continue;
+				seenFolders.set(lowExtra, true);
+				extraMods.push({stripPrefix: cand.stripPrefix, folderName: cleanExtra});
+			}
+		}
+
+		var finalDesc = modDesc.length > 0 ? modDesc : 'No description provided in pack.json.';
+		if (extraMods.length > 0)
+			finalDesc += ' [Pack: ${extraMods.length + 1} mods]';
+
 		var destModPath:String = Paths.mods(sanitizedFolder);
 		var existsAlready = FileSystem.exists(destModPath);
 
@@ -903,7 +968,7 @@ class ModImporter
 			stripPrefix: stripPrefix,
 			folderName: sanitizedFolder,
 			modName: modName,
-			description: modDesc.length > 0 ? modDesc : 'No description provided in pack.json.',
+			description: finalDesc,
 			color: modColor,
 			restart: modRestart,
 			weeksCount: Lambda.count(weeksSet),
@@ -913,7 +978,8 @@ class ModImporter
 			hasPackJson: hasPackJson,
 			previewIconPath: packPngFile,
 			previewDir: previewDir,
-			existsAlready: existsAlready
+			existsAlready: existsAlready,
+			extraMods: extraMods
 		};
 	}
 
@@ -1159,6 +1225,48 @@ class ModImporter
 		}
 		if (!moved)
 			copyDirRecursive(sourceRoot, finalDest);
+
+		if (info.extraMods != null && info.extraMods.length > 0)
+		{
+			for (em in info.extraMods)
+			{
+				if (em == null || em.stripPrefix == null || em.stripPrefix.length == 0 || em.folderName == null || em.folderName.length == 0)
+					continue;
+				var emDest:String = modsRoot + em.folderName;
+				#if android
+				var emStage = modsRoot + '.import_stage_' + Std.string(Math.round(haxe.Timer.stamp() * 1000)) + '_' + em.folderName;
+				if (FileSystem.exists(emStage)) deleteDirRecursive(emStage);
+				ensureDirRecursive(emStage);
+				var emRes:String = extFn(info.archivePath, em.stripPrefix, emStage, '');
+				if (emRes == 'OK')
+				{
+					if (FileSystem.exists(emDest)) deleteDirRecursive(emDest);
+					var emMoved = false;
+					try
+					{
+						FileSystem.rename(emStage, emDest);
+						emMoved = FileSystem.exists(emDest);
+					}
+					catch (_:Dynamic) {}
+					if (!emMoved) copyDirRecursive(emStage, emDest);
+				}
+				if (FileSystem.exists(emStage)) deleteDirRecursive(emStage);
+				#elseif desktop
+				var emTrim = em.stripPrefix.endsWith('/') ? em.stripPrefix.substr(0, em.stripPrefix.length - 1) : em.stripPrefix;
+				var emSrc = stageDir + '/' + emTrim;
+				if (!FileSystem.exists(emSrc) || !FileSystem.isDirectory(emSrc)) continue;
+				if (FileSystem.exists(emDest)) deleteDirRecursive(emDest);
+				var emMoved = false;
+				try
+				{
+					FileSystem.rename(emSrc, emDest);
+					emMoved = FileSystem.exists(emDest);
+				}
+				catch (_:Dynamic) {}
+				if (!emMoved) copyDirRecursive(emSrc, emDest);
+				#end
+			}
+		}
 
 		if (FileSystem.exists(stageDir))
 			deleteDirRecursive(stageDir);

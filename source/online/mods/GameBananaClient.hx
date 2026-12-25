@@ -860,32 +860,56 @@ class GameBananaClient
 				deleteTempArchive(destPath);
 				if (ok)
 				{
+					var installedFolders = backend.ModImporter.getInstalledFolders(info);
+					if (installedFolders.length == 0) installedFolders = [targetFolder];
 					var cleanPage = sanitizeMirrorUrl(task.modUrl);
-					if (cleanPage.length > 0)
-					{
-						saveLocalModUrl(targetFolder, cleanPage);
-						if (online.competitive.CompetitiveClient.getAuthToken().length > 0)
-						{
-							var idxFolder = targetFolder;
-							var idxUrl = cleanPage;
-							sys.thread.Thread.create(function() {
-								try
-								{
-									var hashes = online.competitive.ChartHasher.collectModChartHashes(idxFolder, 120);
-									if (hashes.length > 0)
-										online.competitive.CompetitiveClient.indexModAsync(idxUrl, hashes);
-								}
-								catch (_:Dynamic) {}
-							});
-						}
-					}
 					var cleanDl = sanitizeDlUrl(task.url);
-					if (cleanDl.length > 0)
-						saveLocalModDlUrl(targetFolder, cleanDl);
+					for (instFolder in installedFolders)
+					{
+						if (cleanPage.length > 0)
+							saveLocalModUrl(instFolder, cleanPage);
+						if (cleanDl.length > 0)
+							saveLocalModDlUrl(instFolder, cleanDl);
+					}
+					if (cleanPage.length > 0 && online.competitive.CompetitiveClient.getAuthToken().length > 0)
+					{
+						var idxFolders = installedFolders.copy();
+						var idxUrl = cleanPage;
+						sys.thread.Thread.create(function() {
+							try
+							{
+								var merged:Array<String> = [];
+								var seen:Map<String, Bool> = new Map();
+								var groups:Array<Array<String>> = [];
+								for (fld in idxFolders)
+								{
+									var fHashes = online.competitive.ChartHasher.collectModChartHashes(fld, 120);
+									if (fHashes.length > 0)
+									{
+										groups.push(fHashes);
+										for (h in fHashes)
+										{
+											if (merged.length >= 300) break;
+											if (!seen.exists(h))
+											{
+												seen.set(h, true);
+												merged.push(h);
+											}
+										}
+									}
+								}
+								if (merged.length > 0)
+									online.competitive.CompetitiveClient.indexModAsync(idxUrl, merged, null, groups.length > 1 ? groups : null);
+							}
+							catch (_:Dynamic) {}
+						});
+					}
 					task.done = true;
 					task.ok = true;
 					task.folderName = targetFolder;
-					task.phase = 'Installed: $targetFolder';
+					task.phase = (installedFolders.length > 1)
+						? ('Installed ${installedFolders.length} mods: ' + installedFolders.join(', '))
+						: ('Installed: $targetFolder');
 					task.finishStamp = haxe.Timer.stamp();
 					try { flixel.FlxG.sound.play(backend.Paths.sound('confirmMenu'), 0.6); } catch (_:Dynamic) {}
 					var cb = task.onInstalled;

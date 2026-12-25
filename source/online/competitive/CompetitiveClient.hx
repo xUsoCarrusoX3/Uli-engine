@@ -302,7 +302,7 @@ class CompetitiveClient
 		#end
 	}
 
-	public static function indexModAsync(mirrorUrl:String, chartHashes:Array<String>, ?onDone:Bool->String->Void)
+	public static function indexModAsync(mirrorUrl:String, chartHashes:Array<String>, ?onDone:Bool->String->Void, ?modGroups:Array<Array<String>>)
 	{
 		#if sys
 		var tok = getAuthToken();
@@ -312,7 +312,10 @@ class CompetitiveClient
 			return;
 		}
 		var url = getBaseUrl() + '/api/competitive/mod-index';
-		var body = Json.stringify({modUrl: mirrorUrl.trim(), chartHashes: chartHashes});
+		var payload:Dynamic = {modUrl: mirrorUrl.trim(), chartHashes: chartHashes};
+		if (modGroups != null && modGroups.length > 0)
+			Reflect.setField(payload, 'modGroups', modGroups);
+		var body = Json.stringify(payload);
 		Thread.create(function() {
 			var res = httpRequest('POST', url, body, 10.0);
 			queueMain(function() {
