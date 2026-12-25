@@ -8,3 +8,4 @@
 - [NOTE] Still no password recovery system lol
 - [UPD] Better online transfer
 - [UPD] Better V-Slice compat
+- [NEW] Added Linux build and Linux patch
