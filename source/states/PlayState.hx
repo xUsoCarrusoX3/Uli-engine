@@ -7702,6 +7702,27 @@ class PlayState extends MusicBeatState
 					if (onlineRemoteCombo > 9999) onlineRemoteCombo = 9999;
 					popUpRemoteScore(nRating, onlineRemoteCombo);
 				}
+				if (nData >= 0 && !matchedNoAnim)
+				{
+					var isRemoteBfFallback = (isOnlineMatch() && !onlinePlaysAsBF() && onlineForcedSingleSide == 0);
+					if (isRemoteBfFallback)
+					{
+						var savedScore:Int = songScore;
+						var savedCombo:Int = combo;
+						var savedMisses:Int = songMisses;
+						var savedHits:Int = songHits;
+						var hudExcl:Array<String> = getHudOnlyGlobalScriptNames();
+						callLuaNoteCallback('goodNoteHit', -1, nData, '', isSus, true, hudExcl);
+						songScore = savedScore;
+						combo = savedCombo;
+						songMisses = savedMisses;
+						songHits = savedHits;
+					}
+					else
+					{
+						callLuaNoteCallback('opponentNoteHit', -1, nData, '', isSus, false);
+					}
+				}
 				_onlineOppMissedTimer = 0;
 				setRemoteVocalsVolume(1);
 			}
