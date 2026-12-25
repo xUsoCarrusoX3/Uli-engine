@@ -131,6 +131,31 @@ class Mods
 		return mergedList;
 	}
 
+	#if MODS_ALLOWED
+	public static function addExistingDirInRoot(foldersToCheck:Array<String>, rootDir:String, fileToFind:String)
+	{
+		if (rootDir == null || rootDir.length == 0) return;
+		var exact:String = rootDir + fileToFind;
+		if (FileSystem.exists(exact))
+		{
+			if (!foldersToCheck.contains(exact)) foldersToCheck.push(exact);
+			return;
+		}
+		#if (sys && !windows)
+		var ciHit:String = Paths.resolveCaseInsensitiveInRoot(rootDir, fileToFind);
+		if (ciHit != null)
+		{
+			if (fileToFind.endsWith('/'))
+			{
+				if (!FileSystem.isDirectory(ciHit)) return;
+				if (!ciHit.endsWith('/')) ciHit += '/';
+			}
+			if (!foldersToCheck.contains(ciHit)) foldersToCheck.push(ciHit);
+		}
+		#end
+	}
+	#end
+
 	inline public static function directoriesWithFile(path:String, fileToFind:String, mods:Bool = true)
 	{
 		var foldersToCheck:Array<String> = [];
@@ -153,22 +178,7 @@ class Mods
 			var strictOnly = false;
 			if(Mods.onlineModCacheRoot != null && Mods.onlineModCacheRoot.length > 0)
 			{
-				var cacheHit:String = Mods.onlineModCacheRoot + fileToFind;
-				if(FileSystem.exists(cacheHit))
-				{
-					if(!foldersToCheck.contains(cacheHit)) foldersToCheck.push(cacheHit);
-				}
-				#if (sys && !windows)
-				else
-				{
-					var ciHit:String = Paths.resolveCaseInsensitiveInRoot(Mods.onlineModCacheRoot, fileToFind);
-					if (ciHit != null)
-					{
-						if (fileToFind.endsWith('/') && !ciHit.endsWith('/')) ciHit += '/';
-						if (!foldersToCheck.contains(ciHit)) foldersToCheck.push(ciHit);
-					}
-				}
-				#end
+				addExistingDirInRoot(foldersToCheck, Mods.onlineModCacheRoot, fileToFind);
 				if(Mods.onlineStrictCacheOnly)
 					strictOnly = true;
 			}
@@ -179,33 +189,24 @@ class Mods
 				if(Mods.currentModDirectory != null && Mods.currentModDirectory.length > 0)
 				{
 					// active mod always takes priority first (never overridden by global mods)
-					var folder:String = Paths.mods(Mods.currentModDirectory + '/' + fileToFind);
-					if(FileSystem.exists(folder) && !foldersToCheck.contains(folder)) foldersToCheck.push(folder);
+					addExistingDirInRoot(foldersToCheck, Paths.mods(Mods.currentModDirectory + '/'), fileToFind);
 
 					if(allowGlobals)
 					{
 						for(mod in Mods.getGlobalMods())
-						{
-							var gFolder:String = Paths.mods(mod + '/' + fileToFind);
-							if(FileSystem.exists(gFolder) && !foldersToCheck.contains(gFolder)) foldersToCheck.push(gFolder);
-						}
+							addExistingDirInRoot(foldersToCheck, Paths.mods(mod + '/'), fileToFind);
 
-						var rootFolder:String = Paths.mods(fileToFind);
-						if(FileSystem.exists(rootFolder) && !foldersToCheck.contains(rootFolder)) foldersToCheck.push(rootFolder);
+						addExistingDirInRoot(foldersToCheck, Paths.mods(''), fileToFind);
 					}
 				}
 				else if (allowGlobals)
 				{
 					// global mods first (disabled only when online fair play lock is ON)
 					for(mod in Mods.getGlobalMods())
-					{
-						var folder:String = Paths.mods(mod + '/' + fileToFind);
-						if(FileSystem.exists(folder) && !foldersToCheck.contains(folder)) foldersToCheck.push(folder);
-					}
+						addExistingDirInRoot(foldersToCheck, Paths.mods(mod + '/'), fileToFind);
 
 					// Then "PsychEngine/mods/" main folder
-					var folder:String = Paths.mods(fileToFind);
-					if(FileSystem.exists(folder) && !foldersToCheck.contains(folder)) foldersToCheck.push(Paths.mods(fileToFind));
+					addExistingDirInRoot(foldersToCheck, Paths.mods(''), fileToFind);
 				}
 			}
 		}

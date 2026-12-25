@@ -28,6 +28,9 @@ import backend.ALSoftConfig; // Just to make sure DCE doesn't remove this, since
 #if windows
 import backend.WindowsAudioHotSwap; // keep for early __init__ COM hook before AudioManager.init
 #end
+#if (linux && cpp)
+import backend.LinuxGpuAutoSelect; // keep for early ELF constructor GPU offload before libGL/SDL2 load
+#end
 #end
 
 //crash handler stuff

@@ -4112,12 +4112,20 @@ updateTexts(elapsed);
 					if (gen != _replayLookupGen) return;
 					if (chartHash.length == 0)
 					{
-						var cands = [
-							root + 'data/' + songSlug + '/' + diffFile + '.json',
-							root + 'data/' + songSlug + '/' + songSlug + '.json'
+						var rels = [
+							'data/' + songSlug + '/' + diffFile + '.json',
+							'data/' + songSlug + '/' + songSlug + '.json'
 						];
-						for (cp in cands)
+						for (rel in rels)
 						{
+							var cp = root + rel;
+							if (!sys.FileSystem.exists(cp))
+							{
+								#if (sys && !windows)
+								var ciChart = Paths.resolveCaseInsensitiveInRoot(root, rel);
+								if (ciChart != null) cp = ciChart;
+								#end
+							}
 							if (sys.FileSystem.exists(cp))
 							{
 								chartHash = online.competitive.ChartHasher.computeChartFileHash(cp, 0);
@@ -4127,7 +4135,15 @@ updateTexts(elapsed);
 					}
 					if (audioHash.length == 0)
 					{
-						var instPath = root + 'songs/' + songSlug + '/Inst.ogg';
+						var instRel = 'songs/' + songSlug + '/Inst.ogg';
+						var instPath = root + instRel;
+						if (!sys.FileSystem.exists(instPath))
+						{
+							#if (sys && !windows)
+							var ciInst = Paths.resolveCaseInsensitiveInRoot(root, instRel);
+							if (ciInst != null) instPath = ciInst;
+							#end
+						}
 						if (sys.FileSystem.exists(instPath))
 							audioHash = online.competitive.ChartHasher.computeAudioHash(instPath);
 					}
@@ -4143,7 +4159,14 @@ updateTexts(elapsed);
 				{
 					// Check V-Slice mod charts (data/songs/<slug>/<slug>-chart.json) on main thread before OpenFL fallback
 					#if sys
-					if (modFolder.length > 0 && sys.FileSystem.exists(mobile.StorageUtil.getModsDirectory() + modFolder + '/data/songs/' + songSlug + '/'))
+					var vsModRoot = (modFolder.length > 0) ? (mobile.StorageUtil.getModsDirectory() + modFolder + '/') : '';
+					var vsRel = 'data/songs/' + songSlug + '/';
+					var vsExists = (vsModRoot.length > 0 && sys.FileSystem.exists(vsModRoot + vsRel));
+					#if (sys && !windows)
+					if (!vsExists && vsModRoot.length > 0)
+						vsExists = (Paths.resolveCaseInsensitiveInRoot(vsModRoot, vsRel) != null);
+					#end
+					if (vsExists)
 					{
 						var prevModDir = Mods.currentModDirectory;
 						try

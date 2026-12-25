@@ -200,20 +200,25 @@ class LuaUtils
 
 		var settings:Map<String, Dynamic> = FlxG.save.data.modSettings.get(modName);
 		var path:String = null;
-		if (Mods.onlineModCacheRoot != null && Mods.onlineModCacheRoot.length > 0)
+		function findSettingFile(rootDir:String):String
 		{
-			var cData = Mods.onlineModCacheRoot + 'data/settings.json';
-			var cRoot = Mods.onlineModCacheRoot + 'settings.json';
-			if (FileSystem.exists(cData)) path = cData;
-			else if (FileSystem.exists(cRoot)) path = cRoot;
+			for (rel in ['data/settings.json', 'settings.json'])
+			{
+				var exact = rootDir + rel;
+				if (FileSystem.exists(exact)) return exact;
+				#if (sys && !windows)
+				var ciHit = Paths.resolveCaseInsensitiveInRoot(rootDir, rel);
+				if (ciHit != null) return ciHit;
+				#end
+			}
+			return null;
 		}
+		if (Mods.onlineModCacheRoot != null && Mods.onlineModCacheRoot.length > 0)
+			path = findSettingFile(Mods.onlineModCacheRoot);
 		if (path == null)
 		{
-			var mData:String = Paths.mods('$modName/data/settings.json');
-			var mRoot:String = Paths.mods('$modName/settings.json');
-			if (FileSystem.exists(mData)) path = mData;
-			else if (FileSystem.exists(mRoot)) path = mRoot;
-			else path = mData;
+			var modHit = findSettingFile(Paths.mods('$modName/'));
+			path = (modHit != null) ? modHit : Paths.mods('$modName/data/settings.json');
 		}
 		if(FileSystem.exists(path))
 		{

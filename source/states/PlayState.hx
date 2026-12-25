@@ -1911,16 +1911,25 @@ class PlayState extends MusicBeatState
 			}
 			else
 			{
-				var stageDirs:Array<String> = [];
+				var stageRoots:Array<String> = [];
 				if (Mods.onlineModCacheRoot != null && Mods.onlineModCacheRoot.length > 0)
-					stageDirs.push(Mods.onlineModCacheRoot + 'stages/');
+					stageRoots.push(Mods.onlineModCacheRoot);
 				if (!Mods.onlineStrictCacheOnly)
-					stageDirs.push(Paths.mods(Mods.currentModDirectory + '/stages/'));
-				for (modStageDir in stageDirs)
+					stageRoots.push(Paths.mods(Mods.currentModDirectory + '/'));
+				function stageFileExists(rootDir:String, rel:String):Bool
 				{
-					var hasModJson = Mods.isOnlineFileAllowed('stages/' + curStage + '.json') && FileSystem.exists(modStageDir + curStage + '.json');
-					var hasModScript = (Mods.isOnlineFileAllowed('stages/' + curStage + '.lua') && FileSystem.exists(modStageDir + curStage + '.lua'))
-						|| (Mods.isOnlineFileAllowed('stages/' + curStage + '.hx') && FileSystem.exists(modStageDir + curStage + '.hx'));
+					if (FileSystem.exists(rootDir + rel)) return true;
+					#if (sys && !windows)
+					return Paths.resolveCaseInsensitiveInRoot(rootDir, rel) != null;
+					#else
+					return false;
+					#end
+				}
+				for (stageRoot in stageRoots)
+				{
+					var hasModJson = Mods.isOnlineFileAllowed('stages/' + curStage + '.json') && stageFileExists(stageRoot, 'stages/' + curStage + '.json');
+					var hasModScript = (Mods.isOnlineFileAllowed('stages/' + curStage + '.lua') && stageFileExists(stageRoot, 'stages/' + curStage + '.lua'))
+						|| (Mods.isOnlineFileAllowed('stages/' + curStage + '.hx') && stageFileExists(stageRoot, 'stages/' + curStage + '.hx'));
 					if (hasModJson && (hasModScript || (stageData.objects != null && stageData.objects.length > 0)))
 					{
 						_modOverridesBuiltInStage = true;

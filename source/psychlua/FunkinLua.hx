@@ -2755,18 +2755,28 @@ class FunkinLua {
 
 		var foldersToCheck:Array<String> = [Paths.getSharedPath('shaders/')];
 		#if MODS_ALLOWED
+		function resolveShadersDir(rootDir:String):String
+		{
+			var exact = rootDir + 'shaders/';
+			if (FileSystem.exists(exact)) return exact;
+			#if (sys && !windows)
+			var ciHit = Paths.resolveCaseInsensitiveInRoot(rootDir, 'shaders/');
+			if (ciHit != null) return ciHit.endsWith('/') ? ciHit : (ciHit + '/');
+			#end
+			return exact;
+		}
 		if(!Mods.onlineStrictCacheOnly)
 		{
-			foldersToCheck.push(Paths.mods('shaders/'));
+			foldersToCheck.push(resolveShadersDir(Paths.mods('')));
 			if(Mods.currentModDirectory != null && Mods.currentModDirectory.length > 0)
-				foldersToCheck.insert(0, Paths.mods(Mods.currentModDirectory + '/shaders/'));
+				foldersToCheck.insert(0, resolveShadersDir(Paths.mods(Mods.currentModDirectory + '/')));
 
 			for(mod in Mods.getGlobalMods())
-				foldersToCheck.insert(0, Paths.mods(mod + '/shaders/'));
+				foldersToCheck.insert(0, resolveShadersDir(Paths.mods(mod + '/')));
 		}
 
 		if(Mods.onlineModCacheRoot != null && Mods.onlineModCacheRoot.length > 0)
-			foldersToCheck.insert(0, Mods.onlineModCacheRoot + 'shaders/');
+			foldersToCheck.insert(0, resolveShadersDir(Mods.onlineModCacheRoot));
 		#end
 
 		for (folder in foldersToCheck)

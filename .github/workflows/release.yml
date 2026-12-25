@@ -142,10 +142,13 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist/windows | Out-Null
-          Get-ChildItem export/release -File | Where-Object {
+          Get-ChildItem export/release/windows -File | Where-Object {
             $_.Name -like '*.tar.xz' -or $_.Name -like '*patch*.zip'
           } | Copy-Item -Destination dist/windows/ -Force
           Get-ChildItem dist/windows | Format-Table Name, Length
+          if (-not (Get-ChildItem dist/windows -File)) {
+            throw "No Windows release artifacts found in export/release/windows"
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: release-windows
