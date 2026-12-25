@@ -862,7 +862,23 @@ class GameBananaClient
 				{
 					var cleanPage = sanitizeMirrorUrl(task.modUrl);
 					if (cleanPage.length > 0)
+					{
 						saveLocalModUrl(targetFolder, cleanPage);
+						if (online.competitive.CompetitiveClient.getAuthToken().length > 0)
+						{
+							var idxFolder = targetFolder;
+							var idxUrl = cleanPage;
+							sys.thread.Thread.create(function() {
+								try
+								{
+									var hashes = online.competitive.ChartHasher.collectModChartHashes(idxFolder, 120);
+									if (hashes.length > 0)
+										online.competitive.CompetitiveClient.indexModAsync(idxUrl, hashes);
+								}
+								catch (_:Dynamic) {}
+							});
+						}
+					}
 					var cleanDl = sanitizeDlUrl(task.url);
 					if (cleanDl.length > 0)
 						saveLocalModDlUrl(targetFolder, cleanDl);

@@ -302,6 +302,64 @@ class CompetitiveClient
 		#end
 	}
 
+	public static function indexModAsync(mirrorUrl:String, chartHashes:Array<String>, ?onDone:Bool->String->Void)
+	{
+		#if sys
+		var tok = getAuthToken();
+		if (tok.length == 0 || mirrorUrl == null || mirrorUrl.trim().length == 0 || chartHashes == null || chartHashes.length == 0)
+		{
+			if (onDone != null) onDone(false, 'skipped');
+			return;
+		}
+		var url = getBaseUrl() + '/api/competitive/mod-index';
+		var body = Json.stringify({modUrl: mirrorUrl.trim(), chartHashes: chartHashes});
+		Thread.create(function() {
+			var res = httpRequest('POST', url, body, 10.0);
+			queueMain(function() {
+				if (res.error.length > 0) { if (onDone != null) onDone(false, res.error); return; }
+				var parsed:Dynamic = try Json.parse(res.body) catch (_:Dynamic) null;
+				if (res.status == 200 && parsed != null && parsed.ok == true)
+					{ if (onDone != null) onDone(true, ''); }
+				else
+					{ if (onDone != null) onDone(false, (parsed != null && parsed.error != null) ? Std.string(parsed.error) : 'HTTP ${res.status}'); }
+			});
+		});
+		#else
+		if (onDone != null) onDone(false, 'Unsupported platform');
+		#end
+	}
+
+	public static function matchModByHashesAsync(chartHashes:Array<String>, onDone:String->String->Void)
+	{
+		#if sys
+		if (chartHashes == null || chartHashes.length == 0)
+		{
+			if (onDone != null) onDone('', '');
+			return;
+		}
+		var url = getBaseUrl() + '/api/competitive/mod-match';
+		var body = Json.stringify({chartHashes: chartHashes});
+		Thread.create(function() {
+			var res = httpRequest('POST', url, body, 10.0);
+			queueMain(function() {
+				if (res.error.length > 0) { if (onDone != null) onDone('', res.error); return; }
+				var parsed:Dynamic = try Json.parse(res.body) catch (_:Dynamic) null;
+				if (res.status == 200 && parsed != null && parsed.ok == true && parsed.matched == true && parsed.mirrorUrl != null)
+				{
+					var clean = online.mods.GameBananaClient.sanitizeMirrorUrl(Std.string(parsed.mirrorUrl));
+					if (onDone != null) onDone(clean, '');
+				}
+				else
+				{
+					if (onDone != null) onDone('', '');
+				}
+			});
+		});
+		#else
+		if (onDone != null) onDone('', 'Unsupported platform');
+		#end
+	}
+
 	public static function resolveVerifiedModUrlAsync(chartHash:String, onDone:String->String->Void)
 	{
 		if (chartHash == null || chartHash.trim().length == 0)

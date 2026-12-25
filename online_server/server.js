@@ -4587,6 +4587,25 @@ const httpServer = http.createServer((req, res) => {
       return;
     }
 
+    if (req.method === 'POST' && pathname === '/api/competitive/mod-index') {
+      if (!rl('modIndex', 12, 60000)) return;
+      const acc = getAuthAccount();
+      if (!acc) { send(401, { ok: false, error: 'Authentication required' }); return; }
+      readJson(64 * 1024).then((body) => {
+        const result = competitiveStore.indexModCharts(acc, body);
+        send(result.status, result.payload);
+      }).catch(() => send(400, { ok: false, error: 'Invalid JSON' }));
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/competitive/mod-match') {
+      if (!rl('modMatch', 30, 60000)) return;
+      readJson(64 * 1024).then((body) => {
+        send(200, competitiveStore.matchModByHashes(body));
+      }).catch(() => send(400, { ok: false, error: 'Invalid JSON' }));
+      return;
+    }
+
     if (req.method === 'POST' && pathname === '/api/competitive/score/submit') {
       if (!rl('compSubmit', 10, 60000)) return;
       const acc = getAuthAccount();

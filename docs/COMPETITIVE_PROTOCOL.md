@@ -33,6 +33,8 @@ Auth uses header `x-uli-token: <token>` (never query params).
 | `GET` | `/api/competitive/top-players?page=1&category=all|week` | Global FP leaderboard (25/page) |
 | `GET` | `/api/competitive/replay/:scoreId` | Saved replay JSON |
 | `POST` | `/api/competitive/score/submit` | Submit replay + canonical chart for server-side validation |
+| `POST` | `/api/competitive/mod-index` | Register chart hashes associated with an installed GameBanana or Google Drive mod URL |
+| `POST` | `/api/competitive/mod-match` | Match a local mod's chart hash set (`>= 80%` overlap for multi-song mods, `1:1` for single-song) to a registered `mirrorUrl` |
 | `POST` | `/api/competitive/report` | Submit a score/comment report |
 
 ## 3. Server-Side Replay Validation

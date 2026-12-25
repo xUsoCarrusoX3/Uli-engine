@@ -4208,13 +4208,50 @@ updateTexts(elapsed);
 					var checkKey = modFolder + '|' + hOut;
 					if (_verifiedModChecks.exists(checkKey)) return;
 					_verifiedModChecks.set(checkKey, true);
-					online.competitive.CompetitiveClient.resolveVerifiedModUrlAsync(hOut, function(verifiedUrl, _) {
-						if (verifiedUrl.length == 0) return;
-						if (!online.mods.GameBananaClient.saveLocalModUrl(modFolder, verifiedUrl)) return;
-						if (!_stateAlive || gen != _replayLookupGen || _replayPreviewCard == null) return;
-						_activeChartHash = hOut;
-						_replayPreviewCard.notifySongChanged(hOut, aOut, true, songName);
-					});
+					var modCheckKey = 'mod|' + modFolder;
+					var runSingleFallback = function() {
+						online.competitive.CompetitiveClient.resolveVerifiedModUrlAsync(hOut, function(verifiedUrl, _) {
+							if (verifiedUrl.length == 0) return;
+							if (!online.mods.GameBananaClient.saveLocalModUrl(modFolder, verifiedUrl)) return;
+							if (!_stateAlive || gen != _replayLookupGen || _replayPreviewCard == null) return;
+							_activeChartHash = hOut;
+							_replayPreviewCard.notifySongChanged(hOut, aOut, true, songName);
+						});
+					};
+					#if sys
+					if (!_verifiedModChecks.exists(modCheckKey))
+					{
+						_verifiedModChecks.set(modCheckKey, true);
+						sys.thread.Thread.create(function() {
+							var modHashes = online.competitive.ChartHasher.collectModChartHashes(modFolder, 120);
+							online.competitive.CompetitiveClient.queueMain(function() {
+								if (!_stateAlive) return;
+								if (modHashes.length > 0)
+								{
+									online.competitive.CompetitiveClient.matchModByHashesAsync(modHashes, function(matchedUrl, _) {
+										if (matchedUrl.length > 0)
+										{
+											if (!online.mods.GameBananaClient.saveLocalModUrl(modFolder, matchedUrl)) return;
+											if (!_stateAlive || gen != _replayLookupGen || _replayPreviewCard == null) return;
+											_activeChartHash = hOut;
+											_replayPreviewCard.notifySongChanged(hOut, aOut, true, songName);
+										}
+										else
+										{
+											runSingleFallback();
+										}
+									});
+								}
+								else
+								{
+									runSingleFallback();
+								}
+							});
+						});
+						return;
+					}
+					#end
+					runSingleFallback();
 					return;
 				}
 				_activeChartHash = hOut;

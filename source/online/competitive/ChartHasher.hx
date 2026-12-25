@@ -263,6 +263,81 @@ class ChartHasher
 		#end
 	}
 
+	public static function collectModChartHashes(modFolder:String, maxCharts:Int = 120):Array<String>
+	{
+		var out:Array<String> = [];
+		#if sys
+		if (modFolder == null || modFolder.trim().length == 0 || maxCharts <= 0) return out;
+		var seen:Map<String, Bool> = new Map();
+		var modRoot = mobile.StorageUtil.getModsDirectory() + modFolder + '/';
+		var dataDir = modRoot + 'data';
+		if (FileSystem.exists(dataDir) && FileSystem.isDirectory(dataDir))
+		{
+			try
+			{
+				for (songDir in FileSystem.readDirectory(dataDir))
+				{
+					if (out.length >= maxCharts) break;
+					var fullSongDir = dataDir + '/' + songDir;
+					if (!FileSystem.exists(fullSongDir) || !FileSystem.isDirectory(fullSongDir)) continue;
+					for (entry in FileSystem.readDirectory(fullSongDir))
+					{
+						if (out.length >= maxCharts) break;
+						var low = entry.toLowerCase();
+						if (!low.endsWith('.json') || low == 'events.json' || low == 'preload.json' || low == 'meta.json') continue;
+						var jp = fullSongDir + '/' + entry;
+						var st = try FileSystem.stat(jp) catch (_:Dynamic) null;
+						if (st == null || st.size <= 0 || st.size > 4 * 1024 * 1024) continue;
+						var h = computeChartFileHash(jp, 0);
+						if (h.length == 64 && !seen.exists(h))
+						{
+							seen.set(h, true);
+							out.push(h);
+						}
+					}
+				}
+			}
+			catch (_:Dynamic) {}
+		}
+		// Fallback for CNE mods that store charts under songs/<slug>/charts/<diff>.json
+		if (out.length == 0 && backend.CNECompact.isCodenameModFolder(modFolder))
+		{
+			var songsDir = modRoot + 'songs';
+			if (FileSystem.exists(songsDir) && FileSystem.isDirectory(songsDir))
+			{
+				try
+				{
+					for (songSlug in FileSystem.readDirectory(songsDir))
+					{
+						if (out.length >= maxCharts) break;
+						var chartsDir = songsDir + '/' + songSlug + '/charts';
+						if (!FileSystem.exists(chartsDir) || !FileSystem.isDirectory(chartsDir)) continue;
+						for (cf in FileSystem.readDirectory(chartsDir))
+						{
+							if (out.length >= maxCharts) break;
+							var low = cf.toLowerCase();
+							if (!low.endsWith('.json') || low == 'meta.json' || low == 'events.json') continue;
+							var diffName = cf.substr(0, cf.length - 5);
+							var cChart = backend.CNECompact.loadChartForPlay(modFolder, songSlug, diffName);
+							if (cChart == null) continue;
+							var cCanon = backend.CNECompact.toCanonicalSwagSong(cChart);
+							if (cCanon == null) continue;
+							var h = hashChart(cCanon, 0, 0, true).hash;
+							if (h.length == 64 && !seen.exists(h))
+							{
+								seen.set(h, true);
+								out.push(h);
+							}
+						}
+					}
+				}
+				catch (_:Dynamic) {}
+			}
+		}
+		#end
+		return out;
+	}
+
 	public static function rebuildLocalChartIndex()
 	{
 		#if sys

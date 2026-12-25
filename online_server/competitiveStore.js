@@ -30,6 +30,8 @@ const CHART_UPLOAD_COOLDOWN_MS = 5000;
 const REPORT_COOLDOWN_MS = 30000;
 const MAX_OPEN_REPORTS_PER_USER = 5;
 const MAX_STORED_CHARTS = 5000;
+const MAX_INDEXED_MODS = 1000;
+const MAX_HASHES_PER_MOD = 300;
 
 let PgPool = null;
 try { PgPool = require('pg').Pool; } catch (_) {}
@@ -41,6 +43,7 @@ let saveTimer = null;
 // In-memory index (synced to Postgres or local JSON fallback)
 const state = {
   charts: {},   // chartHash -> { chartHash, song, difficulty, keys, lengthMs, mirrorUrl, audioHash, uploadedBy, createdAt }
+  mods: {},     // mirrorUrl -> { mirrorUrl, hashes: string[], updatedAt }
   scores: [],   // [{ id, chartHash, player, playerLower, score, accuracy, misses, sicks, goods, bads, shits, maxCombo, points, ranked, playbackRate, keys, portkeys, opponentMode, modUrl, audioHash, verdict, flags, hasReplay, submittedAt }]
   comments: [], // [{ id, targetType, targetId, author, authorLower, text, createdAt }]
   reports: []   // [{ id, targetType, targetId, reporter, reporterLower, reason, status, createdAt, resolvedBy, resolvedAt }]
@@ -175,6 +178,7 @@ async function init() {
       const parsed = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
       if (parsed && typeof parsed === 'object') {
         if (parsed.charts && typeof parsed.charts === 'object') state.charts = parsed.charts;
+        if (parsed.mods && typeof parsed.mods === 'object') state.mods = parsed.mods;
         if (Array.isArray(parsed.scores)) state.scores = parsed.scores;
         if (Array.isArray(parsed.comments)) state.comments = parsed.comments;
         if (Array.isArray(parsed.reports)) state.reports = parsed.reports;
@@ -216,6 +220,7 @@ async function init() {
         const parsed = JSON.parse(kv.rows[0].v);
         if (parsed && typeof parsed === 'object') {
           if (parsed.charts && typeof parsed.charts === 'object') state.charts = parsed.charts;
+          if (parsed.mods && typeof parsed.mods === 'object') state.mods = parsed.mods;
           if (Array.isArray(parsed.scores)) state.scores = parsed.scores;
           if (Array.isArray(parsed.comments)) state.comments = parsed.comments;
           if (Array.isArray(parsed.reports)) state.reports = parsed.reports;
@@ -714,10 +719,112 @@ function addReport(account, targetType, targetId, reason) {
 
 
 
+function normalizeModHashList(rawList) {
+  if (!Array.isArray(rawList)) return [];
+  const seen = new Set();
+  for (const item of rawList) {
+    if (seen.size >= MAX_HASHES_PER_MOD) break;
+    const h = normalizeSha256(item);
+    if (!h || BASE_CHART_HASHES.has(h)) continue;
+    seen.add(h);
+  }
+  return Array.from(seen).sort();
+}
+
+function indexModCharts(account, body) {
+  if (!account || !account.username) {
+    return { status: 401, payload: { ok: false, error: 'Authentication required' } };
+  }
+  const cleanUrl = sanitizeMirrorUrl(body && (body.modUrl || body.mod_url || ''));
+  if (!isValidMirrorUrl(cleanUrl)) {
+    return { status: 400, payload: { ok: false, error: 'Valid GameBanana or Google Drive URL required.' } };
+  }
+  const hashes = normalizeModHashList(body && (body.chartHashes || body.hashes));
+  if (hashes.length === 0) {
+    return { status: 400, payload: { ok: false, error: 'No valid chart hashes provided.' } };
+  }
+  if (!state.mods || typeof state.mods !== 'object') state.mods = {};
+  const existing = state.mods[cleanUrl];
+  if (!existing && Object.keys(state.mods).length >= MAX_INDEXED_MODS) {
+    return { status: 429, payload: { ok: false, error: 'Mod index limit reached.' } };
+  }
+  if (!existing) {
+    state.mods[cleanUrl] = { mirrorUrl: cleanUrl, hashes, updatedAt: Date.now() };
+  } else {
+    const merged = new Set(Array.isArray(existing.hashes) ? existing.hashes : []);
+    for (const h of hashes) {
+      if (merged.size >= MAX_HASHES_PER_MOD) break;
+      merged.add(h);
+    }
+    existing.hashes = Array.from(merged).sort();
+    existing.updatedAt = Date.now();
+  }
+  scheduleSave();
+  return { status: 200, payload: { ok: true, mirrorUrl: cleanUrl, count: state.mods[cleanUrl].hashes.length } };
+}
+
+function matchModByHashes(body) {
+  const localHashes = normalizeModHashList(body && (body.chartHashes || body.hashes));
+  if (localHashes.length === 0) {
+    return { ok: true, matched: false, mirrorUrl: '', overlap: 0, localTotal: 0, modTotal: 0 };
+  }
+  const localSet = new Set(localHashes);
+  const candidates = new Map(); // mirrorUrl -> Set<hash>
+
+  if (state.mods && typeof state.mods === 'object') {
+    for (const [url, rec] of Object.entries(state.mods)) {
+      if (!rec || !Array.isArray(rec.hashes) || !isValidMirrorUrl(url)) continue;
+      const s = new Set();
+      for (const h of rec.hashes) if (h && !BASE_CHART_HASHES.has(h)) s.add(h);
+      if (s.size > 0) candidates.set(url, s);
+    }
+  }
+  // Fallback: merge existing per-chart mirror registrations so older indexed mods also match
+  for (const c of Object.values(state.charts)) {
+    if (!c || !isValidMirrorUrl(c.mirrorUrl)) continue;
+    const h = normalizeSha256(c.chartHash);
+    if (!h || BASE_CHART_HASHES.has(h)) continue;
+    let s = candidates.get(c.mirrorUrl);
+    if (!s) { s = new Set(); candidates.set(c.mirrorUrl, s); }
+    s.add(h);
+  }
+
+  let best = null;
+  for (const [url, modSet] of candidates.entries()) {
+    let overlap = 0;
+    for (const h of localSet) {
+      if (modSet.has(h)) overlap++;
+    }
+    if (overlap === 0) continue;
+    const localRatio = overlap / localSet.size;
+    const modRatio = overlap / modSet.size;
+    const exactSingle = (localSet.size === 1 && modSet.size === 1 && overlap === 1);
+    const strongSetMatch = (overlap >= 2 && localRatio >= 0.80 && modRatio >= 0.80);
+    if (!exactSingle && !strongSetMatch) continue;
+    const score = overlap * 10 + localRatio + modRatio;
+    if (!best || score > best.score) {
+      best = { mirrorUrl: url, overlap, localTotal: localSet.size, modTotal: modSet.size, score };
+    }
+  }
+  if (!best) {
+    return { ok: true, matched: false, mirrorUrl: '', overlap: 0, localTotal: localSet.size, modTotal: 0 };
+  }
+  return {
+    ok: true,
+    matched: true,
+    mirrorUrl: best.mirrorUrl,
+    overlap: best.overlap,
+    localTotal: best.localTotal,
+    modTotal: best.modTotal
+  };
+}
+
 module.exports = {
   init,
   state,
   submitScore,
+  indexModCharts,
+  matchModByHashes,
   getLeaderboard,
   getTopPlayers,
   getPlayerPublicRank,
