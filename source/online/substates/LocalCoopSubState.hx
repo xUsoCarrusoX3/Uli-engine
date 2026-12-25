@@ -124,7 +124,7 @@ class LocalCoopSubState extends MusicBeatSubstate
 		var arrows:Array<String> = ['<', 'v', '^', '>'];
 
 		// p1 card
-		add(makeCamPanel(p1X, cardY, cardW, cardH, OnlineUiKit.BG_INSET, 16, OnlineUiKit.BORDER_SUBTLE, 1.0));
+		add(makeCamPanel(p1X, cardY, cardW, cardH, 0x1EFFFFFF, 18, 0x2CFFFFFF, 1.0));
 		add(makeCamPanel(p1X + 18, cardY + 18, 48, 28, 0xFF1D4ED8, 9, 0, 0));
 		add(MiuixUI.makeText(p1X + 18, cardY + 22, 48, 'P1', 15, 0xFFFFFFFF, true, CENTER, overlayCam));
 		add(MiuixUI.makeText(p1X + 76, cardY + 22, cardW - 96,
@@ -180,7 +180,7 @@ class LocalCoopSubState extends MusicBeatSubstate
 		add(_p1HintTxt);
 
 		// p2 card
-		add(makeCamPanel(p2X, cardY, cardW, cardH, OnlineUiKit.BG_INSET, 16, OnlineUiKit.BORDER_SUBTLE, 1.0));
+		add(makeCamPanel(p2X, cardY, cardW, cardH, 0x1EFFFFFF, 18, 0x2CFFFFFF, 1.0));
 		add(makeCamPanel(p2X + 18, cardY + 18, 48, 28, 0xFFDC2626, 9, 0, 0));
 		add(MiuixUI.makeText(p2X + 18, cardY + 22, 48, 'P2', 15, 0xFFFFFFFF, true, CENTER, overlayCam));
 		add(MiuixUI.makeText(p2X + 76, cardY + 22, cardW - 210,

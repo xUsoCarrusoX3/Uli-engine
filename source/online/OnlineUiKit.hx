@@ -27,44 +27,44 @@ class OnlineUiKit
 	// dark: 0xFF000000 = full-screen root background
 	public static var isDarkMode:Bool = true;
 	public static var BG_CANVAS:Int = 0xFF000000;
-	public static var BG_PANEL:Int = 0xF7121216;
-	public static var BG_PANEL_SOLID:Int = 0xFF121216;
-	public static var BG_CARD:Int = 0xFF121216;
-	public static var BG_CARD_HOVER:Int = 0xFF22222A;
-	public static var BG_INSET:Int = 0xFF1A1A20;
-	public static var BG_GLASS_DOCK:Int = 0xF20D0D11;
+	public static var BG_PANEL:Int = 0xD8121622;
+	public static var BG_PANEL_SOLID:Int = 0xD8121622;
+	public static var BG_CARD:Int = 0xC4161B29;
+	public static var BG_CARD_HOVER:Int = 0xD4232A3E;
+	public static var BG_INSET:Int = 0x22FFFFFF;
+	public static var BG_GLASS_DOCK:Int = 0xCC101420;
 
-	public static var BTN_SECONDARY:Int = 0xFF24242D;
-	public static var BTN_SECONDARY_HOVER:Int = 0xFF30303C;
-	public static var BTN_SECONDARY_TXT:Int = 0xFFEAEAF0;
+	public static var BTN_SECONDARY:Int = 0x28FFFFFF;
+	public static var BTN_SECONDARY_HOVER:Int = 0x3EFFFFFF;
+	public static var BTN_SECONDARY_TXT:Int = 0xFFFFFFFF;
 
-	public static var BORDER_SUBTLE:Int = 0xFF262630;
-	public static var BORDER_STRONG:Int = 0xFF383846;
-	public static var WINDOW_DIM:Int = 0x99000000;
+	public static var BORDER_SUBTLE:Int = 0x2CFFFFFF;
+	public static var BORDER_STRONG:Int = 0x4EFFFFFF;
+	public static var WINDOW_DIM:Int = 0x9E000000;
 
 	public static var ACCENT_BLUE:Int = 0xFF277AF7;
 	public static var ACCENT_BLUE_HOVER:Int = 0xFF3E8BFF;
-	public static var ACCENT_BLUE_BG:Int = 0xFF2B3B54;
-	public static var ACCENT_BLUE_TXT:Int = 0xFF4788FF;
+	public static var ACCENT_BLUE_BG:Int = 0x2E3B82F6;
+	public static var ACCENT_BLUE_TXT:Int = 0xFF60A5FA;
 
 	public static var ACCENT_CYAN:Int = 0xFF3482FF;
-	public static var ACCENT_CYAN_BG:Int = 0xFF2B3B54;
+	public static var ACCENT_CYAN_BG:Int = 0x2E3B82F6;
 
 	public static var ACCENT_VIOLET:Int = 0xFF8B5CF6;
-	public static var ACCENT_VIOLET_BG:Int = 0xFF2E2240;
+	public static var ACCENT_VIOLET_BG:Int = 0x308B5CF6;
 	public static var ACCENT_VIOLET_TXT:Int = 0xFFC4B5FD;
 
 	public static var ACCENT_GREEN:Int = 0xFF22C55E;
 	public static var ACCENT_GREEN_HOVER:Int = 0xFF34D36E;
-	public static var ACCENT_GREEN_BG:Int = 0xFF133322;
+	public static var ACCENT_GREEN_BG:Int = 0x2A1F9D55;
 	public static var ACCENT_GREEN_TXT:Int = 0xFF6EE7B7;
 
 	public static var ACCENT_AMBER:Int = 0xFFF59E0B;
-	public static var ACCENT_AMBER_BG:Int = 0xFF3A2D12;
+	public static var ACCENT_AMBER_BG:Int = 0x30F59E0B;
 	public static var ACCENT_AMBER_TXT:Int = 0xFFFCD34D;
 
 	public static var ACCENT_RED:Int = 0xFFF12522;
-	public static var ACCENT_RED_BG:Int = 0xFF2E0603;
+	public static var ACCENT_RED_BG:Int = 0x34DC2626;
 	public static var ACCENT_RED_TXT:Int = 0xFFFFDAD6;
 
 	public static var TXT_PRIMARY:Int = 0xFFF2F2F2;
@@ -77,36 +77,36 @@ class OnlineUiKit
 		if (dark)
 		{
 			BG_CANVAS = 0xFF000000;
-			BG_PANEL = 0xF7121216;
-			BG_PANEL_SOLID = 0xFF121216;
-			BG_CARD = 0xFF121216;
-			BG_CARD_HOVER = 0xFF22222A;
-			BG_INSET = 0xFF1A1A20;
-			BG_GLASS_DOCK = 0xF20D0D11;
-			BTN_SECONDARY = 0xFF24242D;
-			BTN_SECONDARY_HOVER = 0xFF30303C;
-			BTN_SECONDARY_TXT = 0xFFEAEAF0;
-			BORDER_SUBTLE = 0xFF262630;
-			BORDER_STRONG = 0xFF383846;
-			WINDOW_DIM = 0x99000000;
+			BG_PANEL = 0xD8121622;
+			BG_PANEL_SOLID = 0xD8121622;
+			BG_CARD = 0xC4161B29;
+			BG_CARD_HOVER = 0xD4232A3E;
+			BG_INSET = 0x22FFFFFF;
+			BG_GLASS_DOCK = 0xCC101420;
+			BTN_SECONDARY = 0x28FFFFFF;
+			BTN_SECONDARY_HOVER = 0x3EFFFFFF;
+			BTN_SECONDARY_TXT = 0xFFFFFFFF;
+			BORDER_SUBTLE = 0x2CFFFFFF;
+			BORDER_STRONG = 0x4EFFFFFF;
+			WINDOW_DIM = 0x9E000000;
 			ACCENT_BLUE = 0xFF277AF7;
 			ACCENT_BLUE_HOVER = 0xFF3E8BFF;
-			ACCENT_BLUE_BG = 0xFF2B3B54;
-			ACCENT_BLUE_TXT = 0xFF4788FF;
+			ACCENT_BLUE_BG = 0x2E3B82F6;
+			ACCENT_BLUE_TXT = 0xFF60A5FA;
 			ACCENT_CYAN = 0xFF4788FF;
-			ACCENT_CYAN_BG = 0xFF2B3B54;
+			ACCENT_CYAN_BG = 0x2E3B82F6;
 			ACCENT_VIOLET = 0xFF8B5CF6;
-			ACCENT_VIOLET_BG = 0xFF2E2240;
+			ACCENT_VIOLET_BG = 0x308B5CF6;
 			ACCENT_VIOLET_TXT = 0xFFC4B5FD;
 			ACCENT_GREEN = 0xFF22C55E;
 			ACCENT_GREEN_HOVER = 0xFF34D36E;
-			ACCENT_GREEN_BG = 0xFF133322;
+			ACCENT_GREEN_BG = 0x2A1F9D55;
 			ACCENT_GREEN_TXT = 0xFF6EE7B7;
 			ACCENT_AMBER = 0xFFF59E0B;
-			ACCENT_AMBER_BG = 0xFF3A2D12;
+			ACCENT_AMBER_BG = 0x30F59E0B;
 			ACCENT_AMBER_TXT = 0xFFFCD34D;
 			ACCENT_RED = 0xFFF12522;
-			ACCENT_RED_BG = 0xFF2E0603;
+			ACCENT_RED_BG = 0x34DC2626;
 			ACCENT_RED_TXT = 0xFFFFDAD6;
 			TXT_PRIMARY = 0xFFF2F2F2;
 			TXT_SECONDARY = 0xCCFFFFFF;
@@ -1734,22 +1734,22 @@ class OnlineUiKit
 		return styleModernButton(btn, ACCENT_BLUE, ACCENT_BLUE_HOVER, 0, 0xFFFFFFFF, radius);
 
 	public static inline function styleMiuixSecondary(btn:backend.ui.MiuixUI.MiuixButton, radius:Float = 14):backend.ui.MiuixUI.MiuixButton
-		return styleModernButton(btn, BTN_SECONDARY, BTN_SECONDARY_HOVER, 0, BTN_SECONDARY_TXT, radius);
+		return styleModernButton(btn, BTN_SECONDARY, BTN_SECONDARY_HOVER, isDarkMode ? 0x38FFFFFF : BORDER_SUBTLE, BTN_SECONDARY_TXT, radius);
 
 	public static inline function styleMiuixTertiary(btn:backend.ui.MiuixUI.MiuixButton, radius:Float = 14):backend.ui.MiuixUI.MiuixButton
-		return styleModernButton(btn, ACCENT_BLUE_BG, isDarkMode ? 0xFF334766 : 0xFFD9E8FF, 0, ACCENT_BLUE_TXT, radius);
+		return styleModernButton(btn, ACCENT_BLUE_BG, isDarkMode ? 0x4C3B82F6 : 0xFFD9E8FF, isDarkMode ? 0x6060A5FA : 0, ACCENT_BLUE_TXT, radius);
 
 	public static inline function styleMiuixDanger(btn:backend.ui.MiuixUI.MiuixButton, radius:Float = 14):backend.ui.MiuixUI.MiuixButton
 		return styleModernButton(btn, ACCENT_RED, isDarkMode ? 0xFFFF3B30 : 0xFFDC2626, 0, 0xFFFFFFFF, radius);
 
 	public static inline function styleMiuixDangerSoft(btn:backend.ui.MiuixUI.MiuixButton, radius:Float = 14):backend.ui.MiuixUI.MiuixButton
-		return styleModernButton(btn, ACCENT_RED_BG, isDarkMode ? 0xFF45100C : 0xFFF8D7D2, 0, ACCENT_RED_TXT, radius);
+		return styleModernButton(btn, ACCENT_RED_BG, isDarkMode ? 0x52DC2626 : 0xFFF8D7D2, isDarkMode ? 0x6CF87171 : 0, ACCENT_RED_TXT, radius);
 
 	public static inline function styleMiuixSuccess(btn:backend.ui.MiuixUI.MiuixButton, radius:Float = 14):backend.ui.MiuixUI.MiuixButton
 		return styleModernButton(btn, ACCENT_GREEN, ACCENT_GREEN_HOVER, 0, 0xFFFFFFFF, radius);
 
 	public static inline function styleMiuixSurface(btn:backend.ui.MiuixUI.MiuixButton, radius:Float = 14):backend.ui.MiuixUI.MiuixButton
-		return styleModernButton(btn, BG_CARD, BG_CARD_HOVER, isDarkMode ? 0 : BORDER_SUBTLE, TXT_PRIMARY, radius);
+		return styleModernButton(btn, BG_CARD, BG_CARD_HOVER, BORDER_SUBTLE, TXT_PRIMARY, radius);
 
 	public static function makeCenteredCharIcon(charKey:String, targetSize:Int, ?cam:FlxCamera, flipX:Bool = false):FlxSprite
 	{

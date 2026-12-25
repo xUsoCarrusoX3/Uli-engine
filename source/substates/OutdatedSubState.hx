@@ -147,7 +147,15 @@ class OutdatedSubState extends MusicBeatSubstate
 		updateVersion = info.latestTag;
 		releaseUrl = (info.releaseUrl != null && info.releaseUrl.length > 0) ? info.releaseUrl : UpdateChecker.RELEASES_URL;
 
-		bg = new FlxSprite(-4, -4).makeGraphic(FlxG.width + 8, FlxG.height + 8, 0xC4000000);
+		#if mobile
+		if (touchPad != null)
+		{
+			touchPad.visible = false;
+			touchPad.active = false;
+		}
+		#end
+
+		bg = new FlxSprite(-4, -4).makeGraphic(FlxG.width + 8, FlxG.height + 8, 0x9E000000);
 		bg.scrollFactor.set();
 		bg.alpha = 0.0;
 		bg.cameras = [overlayCam];
@@ -164,7 +172,8 @@ class OutdatedSubState extends MusicBeatSubstate
 		idleInfoGroup = new FlxGroup();
 		add(idleInfoGroup);
 
-		idleInfoGroup.add(OnlineUiKit.makeGlassPanel(cx, cy, cardW, cardH, OnlineUiKit.BG_PANEL_SOLID, 22, OnlineUiKit.BORDER_SUBTLE, 1.0, false, overlayCam));
+		idleInfoGroup.add(OnlineUiKit.makeGlassPanel(cx, cy, cardW, cardH, 0xD8121622, 24, 0x4EFFFFFF, 1.15, false, overlayCam));
+		idleInfoGroup.add(OnlineUiKit.makeDivider(cx + 28, cy + 106, cardW - 56, 0x26FFFFFF, overlayCam));
 
 		// Edition / Update subtitle
 		var badgeTxt:String = info.isAssetRepair
@@ -201,7 +210,7 @@ class OutdatedSubState extends MusicBeatSubstate
 		var hasLocalHash = (localHashShort.length > 0);
 		var hasRemoteHash = (remoteHashShort.length > 0);
 
-		idleInfoGroup.add(OnlineUiKit.makeGlassPanel(innerX, vy, vw, vh, OnlineUiKit.BG_INSET, 14, OnlineUiKit.BORDER_SUBTLE, 1.0, false, overlayCam));
+		idleInfoGroup.add(OnlineUiKit.makeGlassPanel(innerX, vy, vw, vh, 0x1EFFFFFF, 16, 0x2CFFFFFF, 1.0, false, overlayCam));
 		idleInfoGroup.add(MiuixUI.makeText(innerX, vy + 9, vw, tr('updater_your_ver', 'YOUR VERSION'), 11, OnlineUiKit.TXT_MUTED, true, CENTER, overlayCam));
 		idleInfoGroup.add(MiuixUI.makeText(innerX, vy + (hasLocalHash ? 26 : 36), vw, MainMenuState.ulisegasVersion, 22, OnlineUiKit.TXT_PRIMARY, true, CENTER, overlayCam));
 		if (hasLocalHash)
@@ -210,7 +219,7 @@ class OutdatedSubState extends MusicBeatSubstate
 		idleInfoGroup.add(MiuixUI.makeText(innerX + vw, vy + 28, 64, '>', 24, OnlineUiKit.TXT_MUTED, true, CENTER, overlayCam));
 
 		var rx2:Float = innerX + vw + 64;
-		idleInfoGroup.add(OnlineUiKit.makeGlassPanel(rx2, vy, vw, vh, OnlineUiKit.ACCENT_GREEN_BG, 14, OnlineUiKit.ACCENT_GREEN, 1.0, false, overlayCam));
+		idleInfoGroup.add(OnlineUiKit.makeGlassPanel(rx2, vy, vw, vh, 0x281F9D55, 16, 0x6E34D399, 1.1, false, overlayCam));
 		idleInfoGroup.add(MiuixUI.makeText(rx2, vy + 9, vw, tr('updater_new_ver', 'NEW'), 11, OnlineUiKit.ACCENT_GREEN_TXT, true, CENTER, overlayCam));
 		idleInfoGroup.add(MiuixUI.makeText(rx2, vy + (hasRemoteHash ? 26 : 36), vw, info.latestTag, 22, OnlineUiKit.TXT_PRIMARY, true, CENTER, overlayCam));
 		if (hasRemoteHash)
@@ -218,7 +227,7 @@ class OutdatedSubState extends MusicBeatSubstate
 
 		// Friendly Info Box
 		var boxY:Float = cy + 228;
-		idleInfoGroup.add(OnlineUiKit.makeGlassPanel(innerX, boxY, innerW, 84, OnlineUiKit.BG_INSET, 14, OnlineUiKit.BORDER_SUBTLE, 1.0, false, overlayCam));
+		idleInfoGroup.add(OnlineUiKit.makeGlassPanel(innerX, boxY, innerW, 84, 0x1EFFFFFF, 16, 0x2CFFFFFF, 1.0, false, overlayCam));
 		var descLine1:String = info.isAssetRepair
 			? tr('updater_desc_repair', 'Detected {1} missing or outdated base game files. Sync now to repair automatically.', [info.missingAssetCount])
 			: ((info.missingAssetCount > 0 && !info.canUseDeltaPatch)
@@ -230,7 +239,7 @@ class OutdatedSubState extends MusicBeatSubstate
 			tr('updater_desc_line2', 'Your mods, saves, and settings will be preserved.'), 14, OnlineUiKit.ACCENT_GREEN_TXT, true, LEFT, overlayCam));
 
 		// Error toast (hidden unless download fails)
-		errorBg = OnlineUiKit.makeGlassPanel(innerX, boxY, innerW, 88, OnlineUiKit.ACCENT_RED_BG, 14, OnlineUiKit.ACCENT_RED, 1.0, false, overlayCam);
+		errorBg = OnlineUiKit.makeGlassPanel(innerX, boxY, innerW, 88, 0x38DC2626, 16, 0x72F87171, 1.1, false, overlayCam);
 		errorBg.visible = false;
 		add(errorBg);
 		errorTxt = MiuixUI.makeText(innerX + 20, boxY + 18, innerW - 40, '', 14, OnlineUiKit.ACCENT_RED_TXT, true, LEFT, overlayCam);
@@ -257,7 +266,7 @@ class OutdatedSubState extends MusicBeatSubstate
 			add(githubBtn);
 
 			skipBtn = OnlineUiKit.styleMiuixSecondary(new MiuixButton(innerX + mainW + subW + 28, btnY, innerW - mainW - subW - 28, 48, tr('updater_btn_later', 'Later'), dismissModal,
-				OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.BTN_SECONDARY_TXT, 14, 15, overlayCam), 14);
+				0x28FFFFFF, 0x3EFFFFFF, FlxColor.WHITE, 14, 15, overlayCam), 14);
 			add(skipBtn);
 		}
 		else
@@ -268,7 +277,7 @@ class OutdatedSubState extends MusicBeatSubstate
 			add(githubBtn);
 
 			skipBtn = OnlineUiKit.styleMiuixSecondary(new MiuixButton(innerX + btnW + 16, btnY, innerW - btnW - 16, 48, tr('updater_btn_later', 'Later'), dismissModal,
-				OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.BTN_SECONDARY_TXT, 14, 15, overlayCam), 14);
+				0x28FFFFFF, 0x3EFFFFFF, FlxColor.WHITE, 14, 15, overlayCam), 14);
 			add(skipBtn);
 		}
 
@@ -276,7 +285,7 @@ class OutdatedSubState extends MusicBeatSubstate
 		if (info.isAssetRepair)
 		{
 			snoozeBtn = OnlineUiKit.styleMiuixSecondary(new MiuixButton(innerX, btnY + 62, innerW, 42, tr('updater_btn_snooze_30d', "Don't remind for 30 days"), snoozeAssetRepairAndClose,
-				OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.TXT_SECONDARY, 12, 13, overlayCam), 12);
+				0x28FFFFFF, 0x3EFFFFFF, OnlineUiKit.TXT_SECONDARY, 12, 13, overlayCam), 12);
 			add(snoozeBtn);
 		}
 
@@ -291,9 +300,9 @@ class OutdatedSubState extends MusicBeatSubstate
 		downloadHudGroup = new FlxGroup();
 		add(downloadHudGroup);
 
-		downloadHudGroup.add(OnlineUiKit.makeGlassPanel(dx, dy, dW, dH, OnlineUiKit.BG_PANEL_SOLID, 22, OnlineUiKit.BORDER_SUBTLE, 1.0, false, overlayCam));
+		downloadHudGroup.add(OnlineUiKit.makeGlassPanel(dx, dy, dW, dH, 0xD8121622, 24, 0x4EFFFFFF, 1.15, false, overlayCam));
 
-		phasePillBg = OnlineUiKit.makeGlassPanel(dInX, dy + 28, 168, 34, OnlineUiKit.ACCENT_BLUE_BG, 10, OnlineUiKit.ACCENT_BLUE, 1.0, false, overlayCam);
+		phasePillBg = OnlineUiKit.makeGlassPanel(dInX, dy + 28, 168, 34, 0x2E3B82F6, 17, 0x7260A5FA, 1.0, false, overlayCam);
 		downloadHudGroup.add(phasePillBg);
 
 		phasePillTxt = MiuixUI.makeText(dInX, dy + 35, 168, tr('online_phase_downloading', 'DOWNLOADING'), 12, OnlineUiKit.ACCENT_BLUE_TXT, true, CENTER, overlayCam);
@@ -319,7 +328,7 @@ class OutdatedSubState extends MusicBeatSubstate
 		downloadHudGroup.add(dlHintTxt);
 
 		cancelBtn = OnlineUiKit.styleMiuixDangerSoft(new MiuixButton(dx + dW - 196, dy + dH - 72, 164, 44, tr('online_cancel_btn', 'Cancel'), cancelInAppUpdate,
-			OnlineUiKit.ACCENT_RED_BG, OnlineUiKit.ACCENT_RED, OnlineUiKit.ACCENT_RED_TXT, 12, 14, overlayCam), 12);
+			0x34DC2626, 0x52DC2626, OnlineUiKit.ACCENT_RED_TXT, 14, 14, overlayCam), 14);
 		cancelBtn.visible = false;
 		add(cancelBtn);
 
@@ -463,6 +472,13 @@ class OutdatedSubState extends MusicBeatSubstate
 
 	override function update(elapsed:Float)
 	{
+		#if mobile
+		if (touchPad != null && touchPad.visible)
+		{
+			touchPad.visible = false;
+			touchPad.active = false;
+		}
+		#end
 		super.update(elapsed);
 
 		if (_isUpdating)

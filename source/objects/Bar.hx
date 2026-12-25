@@ -175,6 +175,7 @@ class Bar extends FlxSpriteGroup
 	}
 
 	public var customColorsApplied:Bool = false;
+	var _lastBarDiagKey:String = '';
 
 	public function createFilledBar(left:FlxColor = null, right:FlxColor = null)
 	{
@@ -182,12 +183,34 @@ class Bar extends FlxSpriteGroup
 		setColors(left, right);
 	}
 
+	public function updateFilledBar()
+	{
+		regenerateClips();
+	}
+
 	public function updateBar()
 	{
 		if(leftBar == null || rightBar == null) return;
 
+		var bgW:Int = (bg != null) ? Std.int(bg.width) : 0;
+		var bgH:Int = (bg != null) ? Std.int(bg.height) : 0;
+		var effW:Int = (barWidth > bgW) ? barWidth : bgW;
+		var effH:Int = (barHeight > bgH) ? barHeight : bgH;
+		var offX:Float = (bgW > 0 && barWidth + barOffset.x * 2 <= bgW) ? barOffset.x : Math.max(0.0, Math.floor((effW - barWidth) * 0.5));
+		var offY:Float = (bgH > 0 && barHeight + barOffset.y * 2 <= bgH) ? barOffset.y : Math.max(0.0, Math.floor((effH - barHeight) * 0.5));
+
 		leftBar.setPosition(bg.x, bg.y);
 		rightBar.setPosition(bg.x, bg.y);
+
+		if (barHeight != 13 || (bg != null && bg.height != 19))
+		{
+			var dKey = '${Math.round(y)}_${Math.round(bg.y)}_${bgW}x${bgH}_${barWidth}x${barHeight}_${offX}_${offY}_${leftBar.frameWidth}x${leftBar.frameHeight}_${Math.round(leftBar.offset.y)}';
+			if (dKey != _lastBarDiagKey)
+			{
+				_lastBarDiagKey = dKey;
+				backend.DebugTrace.code('BAR:DIAG', 'y=' + y + ' bgY=' + bg.y + ' bg=' + bgW + 'x' + bgH + ' bgScaleY=' + bg.scale.y + ' bar=' + barWidth + 'x' + barHeight + ' eff=' + effW + 'x' + effH + ' off=' + offX + ',' + offY + ' lb=' + leftBar.y + ' lbOffY=' + leftBar.offset.y + ' lbF=' + leftBar.frameWidth + 'x' + leftBar.frameHeight + ' lbScY=' + leftBar.scale.y);
+			}
+		}
 
 		var effScaleX:Float = (_isOpaqueLegacyBg && _hasBaseBgPos && scale.x > 0.001 && scale.x < 0.999 && Math.abs(scale.y - 1.0) < 0.01) ? scale.x : 1.0;
 		if (effScaleX < 0.999)
@@ -202,15 +225,15 @@ class Bar extends FlxSpriteGroup
 
 		leftBar.clipRect.width = leftSize;
 		leftBar.clipRect.height = barHeight;
-		leftBar.clipRect.x = barOffset.x;
-		leftBar.clipRect.y = barOffset.y;
+		leftBar.clipRect.x = offX;
+		leftBar.clipRect.y = offY;
 
 		rightBar.clipRect.width = barWidth - leftSize;
 		rightBar.clipRect.height = barHeight;
-		rightBar.clipRect.x = barOffset.x + leftSize;
-		rightBar.clipRect.y = barOffset.y;
+		rightBar.clipRect.x = offX + leftSize;
+		rightBar.clipRect.y = offY;
 
-		barCenter = leftBar.x + (leftSize + barOffset.x) * effScaleX;
+		barCenter = leftBar.x + (leftSize + offX) * effScaleX;
 
 		// flixel is retarded
 		leftBar.clipRect = leftBar.clipRect;
@@ -219,17 +242,37 @@ class Bar extends FlxSpriteGroup
 
 	public function regenerateClips()
 	{
-		if(leftBar != null)
+		var bgW:Int = (bg != null) ? Std.int(bg.width) : 0;
+		var bgH:Int = (bg != null) ? Std.int(bg.height) : 0;
+		var targetW:Int = (barWidth > bgW) ? barWidth : bgW;
+		var targetH:Int = (barHeight > bgH) ? barHeight : bgH;
+		if(leftBar != null && targetW > 0 && targetH > 0)
 		{
-			leftBar.setGraphicSize(Std.int(bg.width), Std.int(bg.height));
-			leftBar.updateHitbox();
-			leftBar.clipRect = new FlxRect(0, 0, Std.int(bg.width), Std.int(bg.height));
+			if (leftBar.frameWidth != targetW || leftBar.frameHeight != targetH)
+			{
+				var sx:Float = (scale != null) ? scale.x : 1.0;
+				var sy:Float = (scale != null) ? scale.y : 1.0;
+				leftBar.makeGraphic(targetW, targetH, FlxColor.WHITE);
+				leftBar.scale.set(sx, sy);
+				leftBar.updateHitbox();
+				leftBar.offset.set(0, 0);
+				leftBar.origin.set(0, 0);
+			}
+			leftBar.clipRect = new FlxRect(0, 0, targetW, targetH);
 		}
-		if(rightBar != null)
+		if(rightBar != null && targetW > 0 && targetH > 0)
 		{
-			rightBar.setGraphicSize(Std.int(bg.width), Std.int(bg.height));
-			rightBar.updateHitbox();
-			rightBar.clipRect = new FlxRect(0, 0, Std.int(bg.width), Std.int(bg.height));
+			if (rightBar.frameWidth != targetW || rightBar.frameHeight != targetH)
+			{
+				var sx:Float = (scale != null) ? scale.x : 1.0;
+				var sy:Float = (scale != null) ? scale.y : 1.0;
+				rightBar.makeGraphic(targetW, targetH, FlxColor.WHITE);
+				rightBar.scale.set(sx, sy);
+				rightBar.updateHitbox();
+				rightBar.offset.set(0, 0);
+				rightBar.origin.set(0, 0);
+			}
+			rightBar.clipRect = new FlxRect(0, 0, targetW, targetH);
 		}
 		updateBar();
 	}

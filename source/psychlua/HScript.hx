@@ -260,9 +260,29 @@ class HScript extends Iris
 		}
 		var parentLow:String = (clsInfo.parentClass != null) ? clsInfo.parentClass.toLowerCase() : '';
 		var isShaderClass = (expectedKind == 'shader' || parentLow.indexOf('shader') != -1);
-		var isSpriteGroupClass = (!isShaderClass && (parentLow.indexOf('spritegroup') != -1 || parentLow.indexOf('flxtypedgroup') != -1));
-		var isSpriteClass = (!isShaderClass && !isSpriteGroupClass && (expectedKind == 'sprite' || parentLow.indexOf('sprite') != -1 || parentLow.indexOf('bopper') != -1 || parentLow.indexOf('atlas') != -1));
-		var isStrumlineClass = (!isShaderClass && !isSpriteGroupClass && !isSpriteClass && (parentLow == 'strumline' || parentLow.endsWith('.strumline')));
+		var isSubStateClass = (!isShaderClass && (expectedKind == 'substate' || parentLow.indexOf('substate') != -1));
+		var isSpriteGroupClass = (!isShaderClass && !isSubStateClass && (parentLow.indexOf('spritegroup') != -1 || parentLow.indexOf('flxtypedgroup') != -1));
+		var isSpriteClass = (!isShaderClass && !isSubStateClass && !isSpriteGroupClass && (expectedKind == 'sprite' || parentLow.indexOf('sprite') != -1 || parentLow.indexOf('bopper') != -1 || parentLow.indexOf('atlas') != -1));
+		var isStrumlineClass = (!isShaderClass && !isSubStateClass && !isSpriteGroupClass && !isSpriteClass && (parentLow == 'strumline' || parentLow.endsWith('.strumline')));
+		if (isSubStateClass)
+		{
+			var sub = new backend.VSliceModCompat.VSliceScriptedSubState();
+			HScript._pendingCustomParent = sub;
+			try
+			{
+				var instHs = new HScript(null, clsInfo.path);
+				sub.vsliceScript = instHs;
+				if (instHs.exists('__vsliceNew_0'))
+					instHs.call('__vsliceNew_0', args != null ? args : []);
+			}
+			catch (e:Dynamic)
+			{
+				HScript._pendingCustomParent = null;
+				trace('[VSliceCustomClass] Failed instantiating substate ${clsInfo.className}: $e');
+				backend.DebugTrace.code('ERR:CUSTOM_SUB', '${clsInfo.className} -> $e');
+			}
+			return sub;
+		}
 		if (isStrumlineClass)
 		{
 			var nsArg:Dynamic = (args != null && args.length > 0) ? args[0] : null;
@@ -292,8 +312,11 @@ class HScript extends Iris
 		}
 		if (isSpriteGroupClass)
 		{
-			var gx:Float = (args != null && args.length > 0 && (Std.isOfType(args[0], Float) || Std.isOfType(args[0], Int))) ? (args[0] * 1.0) : 0.0;
-			var gy:Float = (args != null && args.length > 1 && (Std.isOfType(args[1], Float) || Std.isOfType(args[1], Int))) ? (args[1] * 1.0) : 0.0;
+			var hasNumXY:Bool = (args != null && args.length >= 2
+				&& (Std.isOfType(args[0], Float) || Std.isOfType(args[0], Int))
+				&& (Std.isOfType(args[1], Float) || Std.isOfType(args[1], Int)));
+			var gx:Float = hasNumXY ? (args[0] * 1.0) : 0.0;
+			var gy:Float = hasNumXY ? (args[1] * 1.0) : 0.0;
 			var grp = new backend.VSliceModCompat.VSliceSpriteGroup(gx, gy);
 			HScript._pendingCustomParent = grp;
 			try
@@ -315,9 +338,12 @@ class HScript extends Iris
 		}
 		if (isSpriteClass)
 		{
-			var sx:Float = (args != null && args.length > 0 && (Std.isOfType(args[0], Float) || Std.isOfType(args[0], Int))) ? (args[0] * 1.0) : 0.0;
-			var sy:Float = (args != null && args.length > 1 && (Std.isOfType(args[1], Float) || Std.isOfType(args[1], Int))) ? (args[1] * 1.0) : 0.0;
-			var sGraphic:Dynamic = (args != null && args.length > 2) ? args[2] : null;
+			var hasNumXY:Bool = (args != null && args.length >= 2
+				&& (Std.isOfType(args[0], Float) || Std.isOfType(args[0], Int))
+				&& (Std.isOfType(args[1], Float) || Std.isOfType(args[1], Int)));
+			var sx:Float = hasNumXY ? (args[0] * 1.0) : 0.0;
+			var sy:Float = hasNumXY ? (args[1] * 1.0) : 0.0;
+			var sGraphic:Dynamic = (hasNumXY && args.length > 2 && !(Std.isOfType(args[2], Float) || Std.isOfType(args[2], Int))) ? args[2] : null;
 			var spr = new backend.VSliceModCompat.VSliceSprite(sx, sy, sGraphic);
 			HScript._pendingCustomParent = spr;
 			try
@@ -375,11 +401,23 @@ class HScript extends Iris
 		return null;
 	}
 
+	public static function clearCustomStaticClassScripts()
+	{
+		for (hs in _customStaticClassScripts)
+		{
+			if (hs != null)
+			{
+				try { hs.destroy(); } catch (_:Dynamic) {}
+			}
+		}
+		_customStaticClassScripts.clear();
+	}
+
 	public static function resetErrorDiagnostics()
 	{
 		_reportedErrorKeys.clear();
 		_onlineErrorNoticeShown = false;
-		_customStaticClassScripts.clear();
+		clearCustomStaticClassScripts();
 	}
 
 	static function getScriptErrorLogPath():String
@@ -551,7 +589,7 @@ class HScript extends Iris
 		var resolvedParent:Dynamic = (instCustomParent != null) ? instCustomParent : FlxG.state;
 		if (this.isVSliceScript && scriptName != null && states.PlayState.instance != null)
 		{
-			var lowScript = scriptName.toLowerCase();
+			var lowScript = scriptName.replace('\\', '/').toLowerCase();
 			if (lowScript.contains('/characters/'))
 			{
 				var charStem:String = haxe.io.Path.withoutDirectory(haxe.io.Path.withoutExtension(scriptName));
@@ -602,17 +640,42 @@ class HScript extends Iris
 			}
 			set('characterType', cType);
 		}
+		else if (Std.isOfType(resolvedParent, backend.VSliceModCompat.VSliceScriptedSubState))
+		{
+			var vsSub:backend.VSliceModCompat.VSliceScriptedSubState = cast resolvedParent;
+			vsSub.vsliceScript = this;
+			set('this', vsSub);
+			set('add', function(obj:Dynamic):Dynamic return obj != null ? vsSub.add(cast obj) : null);
+			set('remove', function(obj:Dynamic, ?splice:Bool = false):Dynamic return obj != null ? vsSub.remove(cast obj, splice == true) : null);
+			set('close', function():Void vsSub.close());
+			set('openSubState', function(ss:Dynamic):Void {
+				if (ss != null && Std.isOfType(ss, flixel.FlxSubState))
+					vsSub.openSubState(cast ss);
+			});
+		}
 		else if (Std.isOfType(resolvedParent, backend.VSliceModCompat.VSliceSpriteGroup))
 		{
 			var vsGrp:backend.VSliceModCompat.VSliceSpriteGroup = cast resolvedParent;
 			vsGrp.vsliceScript = this;
 			set('this', vsGrp);
+			set('__vsliceSpriteSuper', function(?px:Dynamic, ?py:Dynamic, ?maxSize:Dynamic):Void {
+				var nx:Float = (px != null && (Std.isOfType(px, Float) || Std.isOfType(px, Int))) ? (px * 1.0) : 0.0;
+				var ny:Float = (py != null && (Std.isOfType(py, Float) || Std.isOfType(py, Int))) ? (py * 1.0) : 0.0;
+				vsGrp.setPosition(nx, ny);
+			});
 		}
 		else if (Std.isOfType(resolvedParent, backend.VSliceModCompat.VSliceSprite))
 		{
 			var vsSpr:backend.VSliceModCompat.VSliceSprite = cast resolvedParent;
 			vsSpr.vsliceScript = this;
 			set('this', vsSpr);
+			set('__vsliceSpriteSuper', function(?px:Dynamic, ?py:Dynamic, ?simpleGraphic:Dynamic):Void {
+				var nx:Float = (px != null && (Std.isOfType(px, Float) || Std.isOfType(px, Int))) ? (px * 1.0) : 0.0;
+				var ny:Float = (py != null && (Std.isOfType(py, Float) || Std.isOfType(py, Int))) ? (py * 1.0) : 0.0;
+				vsSpr.setPosition(nx, ny);
+				if (simpleGraphic != null && !(Std.isOfType(simpleGraphic, Float) || Std.isOfType(simpleGraphic, Int)))
+					vsSpr.loadGraphic(simpleGraphic);
+			});
 		}
 		else if (Std.isOfType(resolvedParent, shaders.ErrorHandledShader.CompatRuntimeShader))
 		{
@@ -1112,8 +1175,27 @@ class HScript extends Iris
 				init: Reflect.makeVarArgs(function(a:Array<Dynamic>):Dynamic return null)
 			});
 			set('ScriptedMusicBeatSubState', {
-				init: Reflect.makeVarArgs(function(a:Array<Dynamic>):Dynamic return null)
+				init: Reflect.makeVarArgs(function(a:Array<Dynamic>):Dynamic {
+					var cls:String = (a.length > 0 && a[0] != null) ? Std.string(a[0]) : '';
+					var rest:Array<Dynamic> = (a.length > 1) ? a.slice(1) : [];
+					return HScript.instantiateVSliceScriptedClass(cls, rest, 'substate');
+				})
 			});
+			set('FlxTransitionableState', {
+				skipNextTransIn: false,
+				skipNextTransOut: false
+			});
+			set('SwipeUtil', {
+				justSwipedUp: false,
+				justSwipedDown: false,
+				justSwipedLeft: false,
+				justSwipedRight: false
+			});
+			set('StickerSubState', backend.VSliceModCompat.VSliceStickerSubState);
+			set('FreeplayState', {
+				build: function(?a:Dynamic, ?b:Dynamic):Dynamic return new states.FreeplayState()
+			});
+			set('StoryMenuState', states.StoryMenuState);
 			set('Highscore', backend.VSliceModCompat.VSliceHighscore);
 			set('VideoCutscene', backend.VSliceModCompat.VSliceVideoCutscene);
 			set('CutsceneType', { STARTING: 0, ENDING: 1, MIDSONG: 2 });
@@ -1222,6 +1304,7 @@ class HScript extends Iris
 			set('getBoyfriend', function() return PlayState.instance != null ? PlayState.instance.boyfriend : null);
 			set('getPlayer', function() return PlayState.instance != null ? PlayState.instance.boyfriend : null);
 			set('getGirlfriend', function() return PlayState.instance != null ? PlayState.instance.gf : null);
+			set('characters', backend.VSliceModCompat.getStageCharactersMap());
 			set('refresh', function() {
 				if (PlayState.instance != null)
 					backend.VSliceModCompat.applyStageZOrder(PlayState.instance);
@@ -3170,6 +3253,25 @@ class CustomInterp extends crowplexus.hscript.Interp
 				if (f == 'subtitles') return backend.VSliceModCompat.getSubtitlesProxy(states.PlayState.instance);
 				if (f == 'isGamePaused') return states.PlayState.instance != null ? states.PlayState.instance.paused : false;
 				if (f == 'isPracticeMode') return states.PlayState.instance != null ? states.PlayState.instance.practiceMode : false;
+				if (f == 'deathCounter') return states.PlayState.deathCounter;
+				if (f == 'isPlayerDying')
+				{
+					if (states.PlayState.instance != null && states.PlayState.instance.variables != null)
+						return states.PlayState.instance.variables.exists('_vslice_isPlayerDying') ? states.PlayState.instance.variables.get('_vslice_isPlayerDying') : false;
+					return false;
+				}
+				if (f == 'musicPausedBySubState')
+				{
+					if (states.PlayState.instance != null && states.PlayState.instance.variables != null)
+						return states.PlayState.instance.variables.exists('_vslice_musicPausedBySubState') ? states.PlayState.instance.variables.get('_vslice_musicPausedBySubState') : false;
+					return false;
+				}
+				if (f == 'cameraTweensPausedBySubState') return { add: function(?t:Dynamic):Void {} };
+				if (f == 'scrollSpeedTweens') return [];
+				if (f == 'cameraFollowTween') return states.PlayState.instance != null ? states.PlayState.instance.vsliceCamFollowTween : null;
+				if (f == 'cameraZoomTween') return null;
+				if (f == 'camCutscene') return states.PlayState.instance != null ? (states.PlayState.instance.camCutscene != null ? states.PlayState.instance.camCutscene : states.PlayState.instance.camOther) : null;
+				if (f == 'cancelScrollSpeedTweens') return function():Void {};
 				if (f == 'currentInstrumental') return '';
 				if (f == 'currentDifficulty') return backend.Difficulty.getString(false) ?? 'normal';
 				if (f == 'isInCountdown')
@@ -3616,6 +3718,60 @@ class CustomInterp extends crowplexus.hscript.Interp
 					{
 						return states.PlayState.instance.getVSliceStrumlineScale(o == states.PlayState.instance.playerStrums);
 					}
+					if (f == 'scrollFactor')
+					{
+						var grpSf:flixel.group.FlxGroup.FlxTypedGroup<Dynamic> = cast o;
+						var sfKey:String = (states.PlayState.instance != null && o == states.PlayState.instance.playerStrums)
+							? '__vslice_grp_sf_ply'
+							: ((states.PlayState.instance != null && o == states.PlayState.instance.opponentStrums) ? '__vslice_grp_sf_opp' : null);
+						var sfPt:flixel.math.FlxPoint = (sfKey != null && states.PlayState.instance != null && states.PlayState.instance.variables != null)
+							? cast states.PlayState.instance.variables.get(sfKey) : null;
+						if (sfPt == null)
+						{
+							sfPt = new flixel.math.FlxPoint.FlxCallbackPoint(function(p:flixel.math.FlxPoint)
+							{
+								if (grpSf != null && grpSf.members != null)
+								{
+									for (m in grpSf.members)
+									{
+										if (m != null && Std.isOfType(m, flixel.FlxObject))
+											(cast m : flixel.FlxObject).scrollFactor.set(p.x, p.y);
+									}
+								}
+							});
+							sfPt.set(0, 0);
+							if (sfKey != null && states.PlayState.instance != null && states.PlayState.instance.variables != null)
+								states.PlayState.instance.variables.set(sfKey, sfPt);
+						}
+						return sfPt;
+					}
+					if (f == 'noteHoldCovers')
+					{
+						var hcKey:String = (states.PlayState.instance != null && o == states.PlayState.instance.playerStrums)
+							? '__vslice_hold_covers_ply' : '__vslice_hold_covers_opp';
+						var hc:Dynamic = (states.PlayState.instance != null && states.PlayState.instance.variables != null)
+							? states.PlayState.instance.variables.get(hcKey) : null;
+						if (hc == null)
+						{
+							hc = {
+								visible: true,
+								alpha: 1.0,
+								cameras: (states.PlayState.instance != null && states.PlayState.instance.camHUD != null) ? [states.PlayState.instance.camHUD] : [],
+								scrollFactor: flixel.math.FlxPoint.get(0, 0),
+								members: []
+							};
+							if (states.PlayState.instance != null && states.PlayState.instance.variables != null)
+								states.PlayState.instance.variables.set(hcKey, hc);
+						}
+						return hc;
+					}
+					if (f == 'customPositionData')
+					{
+						var cpKey:String = (states.PlayState.instance != null && o == states.PlayState.instance.playerStrums)
+							? '__vslice_custom_pos_ply' : '__vslice_custom_pos_opp';
+						return (states.PlayState.instance != null && states.PlayState.instance.variables != null)
+							? (states.PlayState.instance.variables.get(cpKey) == true) : false;
+					}
 					if (f == 'zIndex') return 0.0;
 					if (f == 'isDownscroll') return (states.PlayState.instance != null) ? states.PlayState.isEffectiveDownScroll() : ClientPrefs.data.downScroll;
 					if (f == 'noteData') return [];
@@ -3635,6 +3791,7 @@ class CustomInterp extends crowplexus.hscript.Interp
 				{
 					case 'id': return proxy.id;
 					case 'stageId': return proxy.stageId;
+					case 'characters': return proxy.characters;
 					case 'cameras': return proxy.cameras;
 					case 'camera': return proxy.camera;
 					case 'getDad': return proxy.getDad;
@@ -4159,6 +4316,14 @@ class CustomInterp extends crowplexus.hscript.Interp
 			}
 			if (Std.isOfType(o, flixel.group.FlxGroup.FlxTypedGroup))
 			{
+				if (f == 'customPositionData')
+				{
+					var cpKey:String = (states.PlayState.instance != null && o == states.PlayState.instance.playerStrums)
+						? '__vslice_custom_pos_ply' : '__vslice_custom_pos_opp';
+					if (states.PlayState.instance != null && states.PlayState.instance.variables != null)
+						states.PlayState.instance.variables.set(cpKey, v == true);
+					return v == true;
+				}
 				if (f == 'scrollSpeed')
 				{
 					if (states.PlayState.instance != null)
@@ -4313,10 +4478,30 @@ class CustomInterp extends crowplexus.hscript.Interp
 						states.PlayState.instance.inCutscene = (v == true);
 					return v;
 				}
+				if (f == 'deathCounter')
+				{
+					var dc:Null<Int> = Std.parseInt(Std.string(v));
+					states.PlayState.deathCounter = (dc != null) ? dc : 0;
+					return states.PlayState.deathCounter;
+				}
+				if (f == 'isPlayerDying')
+				{
+					if (states.PlayState.instance != null && states.PlayState.instance.variables != null)
+						states.PlayState.instance.variables.set('_vslice_isPlayerDying', v == true);
+					return v;
+				}
+				if (f == 'musicPausedBySubState')
+				{
+					if (states.PlayState.instance != null && states.PlayState.instance.variables != null)
+						states.PlayState.instance.variables.set('_vslice_musicPausedBySubState', v == true);
+					return v;
+				}
 				if (f == 'needsReset')
 				{
 					if (states.PlayState.instance != null && states.PlayState.instance.variables != null)
 						states.PlayState.instance.variables.set('_vslice_needsReset', v == true);
+					if (v == true && states.PlayState.instance != null && !states.PlayState.instance.isOnlineMatch())
+						backend.MusicBeatState.resetState();
 					return v;
 				}
 				if (f == 'playerStrumline' || f == 'opponentStrumline')
@@ -4364,7 +4549,16 @@ class CustomInterp extends crowplexus.hscript.Interp
 				var fb:flixel.FlxBasic = cast o;
 				if (f == 'camera')
 				{
-					fb.cameras = (v != null && Std.isOfType(v, flixel.FlxCamera)) ? [cast v] : [];
+					var nextCams:Array<flixel.FlxCamera> = (v != null && Std.isOfType(v, flixel.FlxCamera)) ? [cast v] : [];
+					fb.cameras = nextCams;
+					if (Std.isOfType(o, flixel.group.FlxGroup.FlxTypedGroup))
+					{
+						var grpC:flixel.group.FlxGroup.FlxTypedGroup<Dynamic> = cast o;
+						if (grpC.members != null)
+							for (m in grpC.members)
+								if (m != null && Std.isOfType(m, flixel.FlxBasic))
+									(cast m : flixel.FlxBasic).cameras = nextCams.copy();
+					}
 					return v;
 				}
 				if (f == 'cameras')
@@ -4376,6 +4570,14 @@ class CustomInterp extends crowplexus.hscript.Interp
 							if (Std.isOfType(c, flixel.FlxCamera))
 								arr.push(cast c);
 						fb.cameras = arr;
+						if (Std.isOfType(o, flixel.group.FlxGroup.FlxTypedGroup))
+						{
+							var grpC2:flixel.group.FlxGroup.FlxTypedGroup<Dynamic> = cast o;
+							if (grpC2.members != null)
+								for (m in grpC2.members)
+									if (m != null && Std.isOfType(m, flixel.FlxBasic))
+										(cast m : flixel.FlxBasic).cameras = arr.copy();
+						}
 					}
 					return v;
 				}
@@ -4940,10 +5142,11 @@ class CustomInterp extends crowplexus.hscript.Interp
 			var psGuard = states.PlayState.instance;
 			if (funcToRun == 'destroy' && (o == psGuard.playerStrums || o == psGuard.opponentStrums || o == psGuard.strumLineNotes))
 				return null;
-			if ((funcToRun == 'add' || funcToRun == 'insert') && o == psGuard && args != null && args.length > 0)
+			if ((funcToRun == 'add' || funcToRun == 'insert') && (o == psGuard || Std.isOfType(o, psychlua.HScript)) && args != null && args.length > 0)
 			{
 				var addedObj:Dynamic = (funcToRun == 'insert' && args.length > 1) ? args[1] : args[0];
-				if (addedObj == psGuard.playerStrums || addedObj == psGuard.opponentStrums || addedObj == psGuard.strumLineNotes)
+				if (addedObj == psGuard.playerStrums || addedObj == psGuard.opponentStrums || addedObj == psGuard.strumLineNotes
+					|| backend.VSliceModCompat.VSliceStageCharactersMap.isLockedReplacement(addedObj))
 					return addedObj;
 			}
 		}

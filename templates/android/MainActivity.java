@@ -1666,6 +1666,24 @@ public class MainActivity extends org.haxe.lime.GameActivity {
 		return savedPath;
 	}
 
+	private static volatile String connectedServerUrl = "";
+
+	public static void setConnectedServerUrl(final String url) {
+		if (url == null) return;
+		final String clean = url.trim();
+		if (clean.isEmpty()) return;
+		connectedServerUrl = clean;
+		final Context ctx = (instance != null) ? instance : appContext;
+		if (ctx != null) {
+			try {
+				ctx.getSharedPreferences("uli_online_cfg", Context.MODE_PRIVATE)
+					.edit()
+					.putString("connected_server_url", clean)
+					.apply();
+			} catch (Throwable ignored) {}
+		}
+	}
+
 	public static void launchCrashHandler(final String title, final String errorLog, final String dumpPath) {
 		crashLaunched = true;
 		final Context ctx = (instance != null) ? instance : appContext;
@@ -1676,6 +1694,16 @@ public class MainActivity extends org.haxe.lime.GameActivity {
 			intent.putExtra(MiuixCrashActivity.EXTRA_TITLE, title);
 			intent.putExtra(MiuixCrashActivity.EXTRA_ERROR, errorLog);
 			intent.putExtra(MiuixCrashActivity.EXTRA_PATH, dumpPath);
+			String srvUrl = connectedServerUrl;
+			if (srvUrl == null || srvUrl.isEmpty()) {
+				try {
+					srvUrl = ctx.getSharedPreferences("uli_online_cfg", Context.MODE_PRIVATE)
+						.getString("connected_server_url", "");
+				} catch (Throwable ignored) {}
+			}
+			if (srvUrl != null && !srvUrl.isEmpty()) {
+				intent.putExtra(MiuixCrashActivity.EXTRA_SERVER_URL, srvUrl);
+			}
 			ctx.startActivity(intent);
 			clearPendingCrashBreadcrumbs();
 		} catch (Throwable t) {

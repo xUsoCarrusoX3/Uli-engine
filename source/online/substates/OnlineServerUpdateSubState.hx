@@ -68,7 +68,7 @@ class OnlineServerUpdateSubState extends MusicBeatSubstate
 		var cx:Float = Math.floor((FlxG.width - cardW) * 0.5);
 		var cy:Float = Math.floor((FlxG.height - cardH) * 0.5);
 
-		add(OnlineUiKit.makeGlassPanel(cx, cy, cardW, cardH, OnlineUiKit.BG_PANEL_SOLID, 20, OnlineUiKit.BORDER_SUBTLE, 1.0, false, overlayCam));
+		add(OnlineUiKit.makeGlassPanel(cx, cy, cardW, cardH, 0xD8121622, 24, 0x4EFFFFFF, 1.15, false, overlayCam));
 
 		var titleStr:String = tr(
 			'Room closed due to update',

@@ -1529,7 +1529,13 @@ class VSliceModCompat
 
 			if (i < hudLimit)
 			{
-				if (onHudOrOther || isHudGroup)
+				if (!isHudGroup && ps.uiGroup != null && Std.isOfType(m, flixel.FlxSprite)
+					&& m.cameras != null && m.cameras.contains(ps.camHUD)
+					&& vsliceZIndexMap.exists(m) && vsliceZIndexMap.get(m) >= 800 && vsliceZIndexMap.get(m) < 850)
+				{
+					midHudObjs.push({obj: cast m, z: vsliceZIndexMap.get(m), orig: i});
+				}
+				else if (onHudOrOther || isHudGroup)
 				{
 					preHudOther.push(m);
 				}
@@ -1571,6 +1577,30 @@ class VSliceModCompat
 			}
 		}
 
+		if (ps.uiGroup != null && ps.uiGroup.members != null)
+		{
+			var uiToRelocate:Array<flixel.FlxSprite> = [];
+			for (uiIdx in 0...ps.uiGroup.members.length)
+			{
+				var um:flixel.FlxBasic = ps.uiGroup.members[uiIdx];
+				if (um == null || um == ps.healthBar || um == ps.iconP1 || um == ps.iconP2
+					|| um == ps.timeBar || um == @:privateAccess ps.timeTxt || um == ps.scoreTxt)
+					continue;
+				if (Std.isOfType(um, flixel.FlxSprite) && vsliceZIndexMap.exists(um))
+				{
+					var uz:Int = vsliceZIndexMap.get(um);
+					if (uz >= 800 && uz < 850)
+					{
+						var uSpr:flixel.FlxSprite = cast um;
+						midHudObjs.push({obj: uSpr, z: uz, orig: ps.members.length + uiIdx});
+						uiToRelocate.push(uSpr);
+					}
+				}
+			}
+			for (uSpr in uiToRelocate)
+				ps.uiGroup.remove(uSpr, true);
+		}
+
 		stageSlice.sort(function(a, b):Int {
 			if (a.z != b.z) return a.z - b.z;
 			return a.orig - b.orig;
@@ -1595,16 +1625,27 @@ class VSliceModCompat
 			for (entry in midHudObjs)
 			{
 				if (entry.obj == null || ps.uiGroup.members.contains(entry.obj)) continue;
-				var insertIdx:Int = ps.uiGroup.members.length;
+				var frontOfIcons:Int = ps.uiGroup.members.length;
 				if (ps.iconP1 != null)
 				{
 					var i1 = ps.uiGroup.members.indexOf(ps.iconP1);
-					if (i1 >= 0 && i1 < insertIdx) insertIdx = i1;
+					if (i1 >= 0 && i1 < frontOfIcons) frontOfIcons = i1;
 				}
 				if (ps.iconP2 != null)
 				{
 					var i2 = ps.uiGroup.members.indexOf(ps.iconP2);
-					if (i2 >= 0 && i2 < insertIdx) insertIdx = i2;
+					if (i2 >= 0 && i2 < frontOfIcons) frontOfIcons = i2;
+				}
+				var hbIdx:Int = (ps.healthBar != null) ? ps.uiGroup.members.indexOf(ps.healthBar) : -1;
+				var insertIdx:Int = frontOfIcons;
+				if (entry.z < 801)
+				{
+					if (hbIdx >= 0 && hbIdx < insertIdx)
+						insertIdx = hbIdx;
+				}
+				else if (hbIdx >= 0 && insertIdx <= hbIdx)
+				{
+					insertIdx = hbIdx + 1;
 				}
 				ps.uiGroup.insert(insertIdx, entry.obj);
 			}
@@ -1677,6 +1718,16 @@ class VSliceModCompat
 		activeStagePropZIndices.clear();
 		_subtitlesProxy = null;
 		_subtitlesOwner = null;
+		if (_stageCharsMap != null) _stageCharsMap.clear();
+		_stageCharsMap = null;
+		VSliceStageCharactersMap.clearLockedReplacements();
+	}
+
+	static var _stageCharsMap:VSliceStageCharactersMap = null;
+	public static function getStageCharactersMap():VSliceStageCharactersMap
+	{
+		if (_stageCharsMap == null) _stageCharsMap = new VSliceStageCharactersMap();
+		return _stageCharsMap;
 	}
 
 	public static function getActiveSongDifficultiesProxy():Dynamic
@@ -4046,8 +4097,17 @@ class VSliceModCompat
 			if (sd != null && !candidateDirs.contains(sd)) candidateDirs.push(sd);
 		}
 		var targetAlnum:String = normalizeAlnumKey(activeSongSlug != null && activeSongSlug.length > 0 ? activeSongSlug : song);
+		var normCacheRoot:String = (Mods.onlineModCacheRoot != null && Mods.onlineModCacheRoot.length > 0) ? Mods.onlineModCacheRoot.replace('\\', '/') : '';
+		if (normCacheRoot.length > 0 && !normCacheRoot.endsWith('/')) normCacheRoot += '/';
+		var normCurModRoot:String = (Mods.currentModDirectory != null && Mods.currentModDirectory.length > 0) ? Paths.mods(Mods.currentModDirectory + '/').replace('\\', '/') : '';
+		if (normCurModRoot.length > 0 && !normCurModRoot.endsWith('/')) normCurModRoot += '/';
+		var normOverlayRoot:String = (activeVoiceTrackOverlayMod != null && activeVoiceTrackOverlayMod.length > 0) ? Paths.mods(activeVoiceTrackOverlayMod + '/').replace('\\', '/') : '';
+		if (normOverlayRoot.length > 0 && !normOverlayRoot.endsWith('/')) normOverlayRoot += '/';
 		for (base in getActiveModRoots())
 		{
+			var isSongOwnRoot:Bool = (normCacheRoot.length > 0 && base == normCacheRoot)
+				|| (normCurModRoot.length > 0 && base == normCurModRoot)
+				|| (normOverlayRoot.length > 0 && base == normOverlayRoot);
 			for (prefix in ['', 'shared/', 'preload/'])
 			{
 				var songsRoot = base + prefix + 'songs';
@@ -4063,7 +4123,7 @@ class VSliceModCompat
 							candidateDirs.push(fullD);
 					}
 				}
-				if (hasActiveVSliceSong && subDirs.length == 1 && !candidateDirs.contains(subDirs[0]))
+				if (hasActiveVSliceSong && isSongOwnRoot && subDirs.length == 1 && !candidateDirs.contains(subDirs[0]))
 					candidateDirs.push(subDirs[0]);
 			}
 		}
@@ -4859,6 +4919,16 @@ class VSliceModCompat
 
 					var asset:String = (p.assetPath != null) ? stripLibraryPrefix(Std.string(p.assetPath)) : '';
 					var isColorSquare:Bool = asset.startsWith('#');
+					var aliasedHenchmen:Bool = false;
+					if (!isColorSquare && asset == 'limo/henchmen'
+						&& findInActiveMods('images/limo/henchmen.png') == null
+						&& !Paths.fileExists('images/limo/henchmen.png', IMAGE)
+						&& !Paths.fileExists('images/limo/henchmen.png', IMAGE, false, 'week4')
+						&& (Paths.fileExists('images/limo/limoDancer.png', IMAGE) || Paths.fileExists('images/limo/limoDancer.png', IMAGE, false, 'week4')))
+					{
+						asset = 'limo/limoDancer';
+						aliasedHenchmen = true;
+					}
 					var pos:Array<Float> = parseVec2(p.position, 0.0, 0.0);
 					var scl:Array<Float> = parseVec2(p.scale, 1.0, 1.0);
 					var scr:Array<Float> = parseVec2(p.scroll, 1.0, 1.0);
@@ -4876,9 +4946,12 @@ class VSliceModCompat
 						var rAnims:Array<Dynamic> = cast p.animations;
 						for (pa in rAnims)
 						{
+							var prefStr:String = pa.prefix != null ? Std.string(pa.prefix) : '';
+							if (aliasedHenchmen && prefStr == 'hench dancing')
+								prefStr = 'bg dancer sketch PINK';
 							convAnims.push({
 								anim: pa.name != null ? Std.string(pa.name) : 'idle',
-								name: pa.prefix != null ? Std.string(pa.prefix) : '',
+								name: prefStr,
 								fps: pa.frameRate != null ? Std.int(pa.frameRate) : (pa.fps != null ? Std.int(pa.fps) : 24),
 								loop: (pa.looped == true || pa.loop == true),
 								indices: pa.frameIndices != null ? pa.frameIndices : (pa.indices != null ? pa.indices : []),
@@ -5455,6 +5528,22 @@ class VSliceModCompat
 					scanCustomDir(root + sp + 'shaders', 0, false);
 					scanCustomDir(root + sp + 'events', 0, false);
 				}
+				// General V-Slice fallback: some Polymod mods (e.g. IndieCross) place ScriptedFlxSprite /
+				// helper classes (CupBullet.hxc, BendyBoy.hxc, etc.) directly at the mod root.
+				if (FileSystem.exists(root) && FileSystem.isDirectory(root))
+				{
+					try
+					{
+						for (entry in FileSystem.readDirectory(root))
+						{
+							var full = root + entry;
+							var low:String = entry.toLowerCase();
+							if ((low.endsWith('.hxc') || low.endsWith('.hx')) && !FileSystem.isDirectory(full))
+								files.push({path: full, secondaryOnly: true});
+						}
+					}
+					catch (_:Dynamic) {}
+				}
 			}
 			var clsReg = ~/\bclass\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+extends\s+([A-Za-z0-9_.]+))?/g;
 			for (item in files)
@@ -5826,8 +5915,8 @@ class VSliceModCompat
 		if (note == null) return null;
 		if (note.extraData != null && note.extraData.exists('_vsliceNoteData'))
 			return note.extraData.get('_vsliceNoteData');
-		var nDir:Int = Std.int(Math.abs(note.noteData)) % 4;
-		var nRawData:Int = note.noteData;
+		var nDir:Int = backend.ManiaUtil.getColorIndex(note.mania, note.noteData);
+		var nRawData:Int = (note.mania != 3) ? nDir : note.noteData;
 		var nKind:String = (note.noteType != null) ? note.noteType : '';
 		var mustHit:Bool = note.mustPress;
 		var nTime:Float = note.strumTime;
@@ -5850,8 +5939,8 @@ class VSliceModCompat
 
 	public static function makeNoteHitEvent(note:objects.Note, isPlayer:Bool):Dynamic
 	{
-		var nDir:Int = note != null ? Std.int(Math.abs(note.noteData)) % 4 : 0;
-		var nRawData:Int = note != null ? note.noteData : 0;
+		var nDir:Int = note != null ? backend.ManiaUtil.getColorIndex(note.mania, note.noteData) : 0;
+		var nRawData:Int = note != null ? ((note.mania != 3) ? nDir : note.noteData) : 0;
 		var nKind:String = (note != null && note.noteType != null) ? note.noteType : '';
 		var mustHit:Bool = (note != null) ? note.mustPress : isPlayer;
 		var nTime:Float = (note != null) ? note.strumTime : 0.0;
@@ -6623,8 +6712,10 @@ class VSliceModCompat
 		var inStageClass = false;
 		var isSongClass = false;
 		var isShaderPrimary = false;
+		var isSpritePrimary = false;
 		var inShaderClass = false;
 		var songExtendsReg = ~/extends\s+(?:[A-Za-z0-9_]+\.)*(?:Song|DpzKapiSong|DpzKapiKapiSong|DpzKapiSwitchableSong)\b/;
+		var spriteExtendsReg = ~/extends\s+(?:[A-Za-z0-9_]+\.)*(?:FlxSprite|FlxSpriteGroup|FlxTypedSpriteGroup|FunkinSprite|Bopper|FlxAtlasSprite|ScriptedFlxSprite|ScriptedFlxSpriteGroup)\b/;
 		var classCount = 0;
 		var inCtorSkip = false;
 		var inSuperSkip = false;
@@ -6766,6 +6857,7 @@ class VSliceModCompat
 					inStageClass = true;
 					isSongClass = songExtendsReg.match(trimmed);
 					isShaderPrimary = isShaderClass;
+					isSpritePrimary = (!isSongClass && !isShaderPrimary && spriteExtendsReg.match(trimmed));
 					classBraceDepth = lineBraces.open - lineBraces.close;
 				}
 				continue;
@@ -6813,6 +6905,7 @@ class VSliceModCompat
 					inStageClass = false;
 					isSongClass = false;
 					isShaderPrimary = false;
+					isSpritePrimary = false;
 					classBraceDepth = 0;
 					continue;
 				}
@@ -6857,6 +6950,11 @@ class VSliceModCompat
 					if (isShaderPrimary)
 					{
 						out.push(line.replace('super(', '__vsliceShaderSuper('));
+						continue;
+					}
+					if (isSpritePrimary)
+					{
+						out.push(line.replace('super(', '__vsliceSpriteSuper('));
 						continue;
 					}
 					out.push('{}; // [vslice-compat] ' + line);
@@ -8536,9 +8634,185 @@ class VSliceModCompat
 }
 
 @:keep
+@:access(states.PlayState)
+class VSliceStageCharactersMap
+{
+	static var _lockedReplaced:haxe.ds.ObjectMap<flixel.FlxBasic, Bool> = new haxe.ds.ObjectMap();
+	var _extra:Map<String, Dynamic> = new Map();
+	var _lockedShadow:Map<String, Dynamic> = new Map();
+
+	public function new() {}
+
+	public static function clearLockedReplacements():Void
+	{
+		_lockedReplaced = new haxe.ds.ObjectMap();
+	}
+
+	public static function isLockedReplacement(obj:Dynamic):Bool
+	{
+		if (obj == null || !Std.isOfType(obj, flixel.FlxBasic)) return false;
+		return _lockedReplaced.exists(cast obj);
+	}
+
+	static inline function normSlot(k:String):String
+	{
+		if (k == null) return '';
+		var low = k.trim().toLowerCase();
+		return switch (low)
+		{
+			case 'bf' | 'boyfriend' | 'player': 'bf';
+			case 'dad' | 'opponent': 'dad';
+			case 'gf' | 'girlfriend': 'gf';
+			default: k;
+		};
+	}
+
+	public function get(key:String):Dynamic
+	{
+		var ps = states.PlayState.instance;
+		var slot = normSlot(key);
+		if (ps != null)
+		{
+			switch (slot)
+			{
+				case 'bf':
+					if (ps.isOnlineBfSkinLocked()) return _lockedShadow.get('bf');
+					return ps.boyfriend;
+				case 'dad':
+					if (ps.isOnlineDadSkinLocked()) return _lockedShadow.get('dad');
+					return ps.dad;
+				case 'gf':
+					return ps.gf;
+			}
+		}
+		return _extra.get(key);
+	}
+
+	public function set(key:String, value:Dynamic):Void
+	{
+		var ps = states.PlayState.instance;
+		var slot = normSlot(key);
+		if (ps != null && (slot == 'bf' || slot == 'dad' || slot == 'gf'))
+		{
+			var isBf = (slot == 'bf');
+			var isDad = (slot == 'dad');
+			if (isBf && ps.isOnlineBfSkinLocked() && ps.boyfriend != null && value != ps.boyfriend)
+			{
+				if (value != null && Std.isOfType(value, flixel.FlxBasic))
+				{
+					var fb:flixel.FlxBasic = cast value;
+					_lockedReplaced.set(fb, true);
+					fb.kill();
+					fb.visible = false;
+					fb.active = false;
+				}
+				_lockedShadow.set('bf', null);
+				ps.boyfriend.revive();
+				ps.boyfriend.visible = true;
+				ps.boyfriend.active = true;
+				return;
+			}
+			if (isDad && ps.isOnlineDadSkinLocked() && ps.dad != null && value != ps.dad)
+			{
+				if (value != null && Std.isOfType(value, flixel.FlxBasic))
+				{
+					var fb:flixel.FlxBasic = cast value;
+					_lockedReplaced.set(fb, true);
+					fb.kill();
+					fb.visible = false;
+					fb.active = false;
+				}
+				_lockedShadow.set('dad', null);
+				ps.dad.revive();
+				ps.dad.visible = true;
+				ps.dad.active = true;
+				return;
+			}
+
+			if (value != null && Std.isOfType(value, objects.Character))
+			{
+				var ch:objects.Character = cast value;
+				var grp = isBf ? ps.boyfriendGroup : (isDad ? ps.dadGroup : ps.gfGroup);
+				var prev:objects.Character = isBf ? ps.boyfriend : (isDad ? ps.dad : ps.gf);
+				if (grp != null && prev != null && prev != ch && grp.members != null && grp.members.indexOf(prev) >= 0)
+					grp.remove(prev, true);
+				if (prev != null && prev != ch && !VSliceModCompat.vsliceZIndexMap.exists(ch) && VSliceModCompat.vsliceZIndexMap.exists(prev))
+					VSliceModCompat.vsliceZIndexMap.set(ch, VSliceModCompat.vsliceZIndexMap.get(prev));
+
+				ch.isPlayer = isBf;
+				ch.cameras = [ps.camGame];
+				ch.revive();
+				ch.active = true;
+				ch.exists = true;
+
+				if (isBf)
+				{
+					ps.boyfriend = ch;
+					if (ps.iconP1 != null && ch.healthIcon != null)
+						try { ps.iconP1.changeIcon(ch.healthIcon); } catch (_:Dynamic) {}
+				}
+				else if (isDad)
+				{
+					ps.dad = ch;
+					if (ps.iconP2 != null && ch.healthIcon != null)
+						try { ps.iconP2.changeIcon(ch.healthIcon); } catch (_:Dynamic) {}
+				}
+				else
+				{
+					ps.gf = ch;
+				}
+				return;
+			}
+		}
+		_extra.set(key, value);
+	}
+
+	public function exists(key:String):Bool
+	{
+		return get(key) != null || _extra.exists(key);
+	}
+
+	public function remove(key:String):Bool
+	{
+		var slot = normSlot(key);
+		if (slot == 'bf' || slot == 'dad') _lockedShadow.remove(slot);
+		return _extra.remove(key);
+	}
+
+	public function keys():Iterator<String>
+	{
+		var arr:Array<String> = [];
+		for (s in ['bf', 'dad', 'gf'])
+			if (get(s) != null) arr.push(s);
+		for (k in _extra.keys())
+			if (!arr.contains(k)) arr.push(k);
+		return arr.iterator();
+	}
+
+	public function iterator():Iterator<Dynamic>
+	{
+		var arr:Array<Dynamic> = [];
+		for (k in keys())
+		{
+			var v = get(k);
+			if (v != null) arr.push(v);
+		}
+		return arr.iterator();
+	}
+
+	public function clear():Void
+	{
+		_extra.clear();
+		_lockedShadow.clear();
+	}
+}
+
+@:keep
 class VSliceStage
 {
 	public var stageId:String;
+	public var characters(get, never):VSliceStageCharactersMap;
+	@:keep function get_characters():VSliceStageCharactersMap return VSliceModCompat.getStageCharactersMap();
 	public var stageName(get, set):String;
 	@:keep function get_stageName():String return stageId;
 	@:keep function set_stageName(v:String):String return stageId = (v != null ? v : '');
@@ -8818,6 +9092,8 @@ class VSliceStrumNotesProxy extends flixel.FlxBasic
 	var _alpha:Float = 1.0;
 	public var _visible:Bool = true;
 	public var members(get, never):Array<Dynamic>;
+	public var scrollFactor(get, never):flixel.math.FlxPoint;
+	var _scrollFactor:flixel.math.FlxPoint = null;
 
 	@:isVar public var alpha(get, set):Float;
 
@@ -8825,6 +9101,37 @@ class VSliceStrumNotesProxy extends flixel.FlxBasic
 	{
 		super();
 		this.isPlayer = isPlayer;
+	}
+
+	@:keep function get_scrollFactor():flixel.math.FlxPoint
+	{
+		if (_scrollFactor == null)
+		{
+			_scrollFactor = new flixel.math.FlxPoint.FlxCallbackPoint(function(p:flixel.math.FlxPoint)
+			{
+				for (m in get_members())
+				{
+					if (m != null && Std.isOfType(m, flixel.FlxObject))
+						(cast m : flixel.FlxObject).scrollFactor.set(p.x, p.y);
+				}
+			});
+			_scrollFactor.set(0, 0);
+		}
+		return _scrollFactor;
+	}
+
+	@:keep override function set_cameras(Value:Array<flixel.FlxCamera>):Array<flixel.FlxCamera>
+	{
+		var res = super.set_cameras(Value);
+		if (Value != null)
+		{
+			for (m in get_members())
+			{
+				if (m != null && Std.isOfType(m, flixel.FlxBasic))
+					(cast m : flixel.FlxBasic).cameras = Value.copy();
+			}
+		}
+		return res;
 	}
 
 	@:keep function get_members():Array<Dynamic>
@@ -8923,6 +9230,9 @@ class VSliceStrumlineDummy extends flixel.FlxBasic
 	public var width:Float = 0.0;
 	public var height:Float = 0.0;
 	public var zIndex:Int = 0;
+	public var alpha:Float = 1.0;
+	public var customPositionData:Bool = false;
+	public var scrollFactor:flixel.math.FlxPoint = flixel.math.FlxPoint.get(0.0, 0.0);
 	public var scrollSpeed:Float = 1.0;
 	public var noteSpacingScale:Float = 1.0;
 	public var noteData:Array<Dynamic> = [];
@@ -10079,6 +10389,8 @@ class VSliceEventData
 class VSliceStageProxy
 {
 	public var stageId:String;
+	public var characters(get, never):VSliceStageCharactersMap;
+	inline function get_characters():VSliceStageCharactersMap return VSliceModCompat.getStageCharactersMap();
 	public var id(get, never):String;
 	inline function get_id():String return VSliceModCompat.getActiveRawStageId(stageId);
 	public var members(get, never):Array<flixel.FlxBasic>;
@@ -10180,6 +10492,7 @@ class VSliceStageProxy
 	}
 	public function add(obj:flixel.FlxBasic):flixel.FlxBasic
 	{
+		if (VSliceStageCharactersMap.isLockedReplacement(obj)) return obj;
 		if (states.PlayState.instance != null && obj != null)
 		{
 			var ps = states.PlayState.instance;
@@ -12252,8 +12565,11 @@ class VSliceSongEventSchema
 class VSliceControlsProxy
 {
 	public var ACCEPT(get, never):Bool;
+	public var ACCEPT_P(get, never):Bool;
 	public var BACK(get, never):Bool;
+	public var BACK_P(get, never):Bool;
 	public var PAUSE(get, never):Bool;
+	public var PAUSE_P(get, never):Bool;
 	public var CUTSCENE_ADVANCE(get, never):Bool;
 	public var UI_UP(get, never):Bool;
 	public var UI_DOWN(get, never):Bool;
@@ -12268,8 +12584,11 @@ class VSliceControlsProxy
 
 	inline function _c():backend.Controls return backend.Controls.instance;
 	function get_ACCEPT():Bool return _c() != null ? _c().ACCEPT : flixel.FlxG.keys.justPressed.ENTER;
+	function get_ACCEPT_P():Bool return get_ACCEPT();
 	function get_BACK():Bool return _c() != null ? _c().BACK : flixel.FlxG.keys.justPressed.ESCAPE;
+	function get_BACK_P():Bool return get_BACK();
 	function get_PAUSE():Bool return _c() != null ? _c().PAUSE : flixel.FlxG.keys.justPressed.ENTER;
+	function get_PAUSE_P():Bool return get_PAUSE();
 	function get_CUTSCENE_ADVANCE():Bool {
 		var c = _c();
 		return (c != null && (c.ACCEPT || c.PAUSE)) || flixel.FlxG.keys.justPressed.ENTER || flixel.FlxG.keys.justPressed.SPACE;
@@ -12473,11 +12792,17 @@ class VSliceAssets
 		return null;
 	}
 
-	public static function exists(id:String, ?type:Dynamic):Bool
+	public static function exists(id:Dynamic, ?type:Dynamic):Bool
 	{
-		if (id == null || id.length == 0) return false;
-		if (resolvePath(id) != null) return true;
-		return openfl.utils.Assets.exists(id, type);
+		if (id == null) return false;
+		if (Std.isOfType(id, flixel.graphics.FlxGraphic))
+			return Paths.isGraphicValid(cast id);
+		if (Std.isOfType(id, openfl.media.Sound) || Std.isOfType(id, openfl.display.BitmapData) || Std.isOfType(id, flixel.graphics.frames.FlxFramesCollection))
+			return true;
+		var sid:String = Std.string(id);
+		if (sid == null || sid.length == 0) return false;
+		if (resolvePath(sid) != null) return true;
+		return openfl.utils.Assets.exists(sid, type);
 	}
 
 	public static function getText(id:String):String
@@ -12509,9 +12834,18 @@ class VSliceAssets
 		return openfl.utils.Assets.getBytes(id);
 	}
 
-	public static function getBitmapData(id:String, ?useCache:Bool = false):openfl.display.BitmapData
+	public static function getBitmapData(id:Dynamic, ?useCache:Bool = false):openfl.display.BitmapData
 	{
-		var trackedKey = '__vslice_bmp__::$id';
+		if (id == null) return null;
+		if (Std.isOfType(id, flixel.graphics.FlxGraphic))
+		{
+			var g:flixel.graphics.FlxGraphic = cast id;
+			return Paths.isGraphicValid(g) ? g.bitmap : null;
+		}
+		if (Std.isOfType(id, openfl.display.BitmapData))
+			return cast id;
+		var sid:String = Std.string(id);
+		var trackedKey = '__vslice_bmp__::$sid';
 		var existing = Paths.currentTrackedAssets.get(trackedKey);
 		if (Paths.isGraphicValid(existing))
 		{
@@ -12521,7 +12855,7 @@ class VSliceAssets
 		}
 		var bmp:openfl.display.BitmapData = null;
 		#if sys
-		var p:String = resolvePath(id);
+		var p:String = resolvePath(sid);
 		if (p != null && sys.FileSystem.exists(p))
 		{
 			try { bmp = openfl.display.BitmapData.fromFile(p); } catch (_:Dynamic) {}
@@ -13129,14 +13463,73 @@ class VSliceFunkinCamera extends flixel.FlxCamera
 }
 
 @:keep
-class VSliceHoldNotesProxy
+class VSliceHoldNotesProxy extends flixel.FlxBasic
 {
 	public var isPlayer:Bool;
+	var _alpha:Float = 1.0;
+	var _scrollFactor:flixel.math.FlxPoint = null;
 	public var members(get, never):Array<Dynamic>;
+	public var scrollFactor(get, never):flixel.math.FlxPoint;
+	@:isVar public var alpha(get, set):Float;
 
 	public function new(isPlayer:Bool)
 	{
+		super();
 		this.isPlayer = isPlayer;
+	}
+
+	@:keep function get_scrollFactor():flixel.math.FlxPoint
+	{
+		if (_scrollFactor == null)
+		{
+			_scrollFactor = new flixel.math.FlxPoint.FlxCallbackPoint(function(p:flixel.math.FlxPoint)
+			{
+				for (m in get_members())
+				{
+					if (m != null && Std.isOfType(m, flixel.FlxObject))
+						(cast m : flixel.FlxObject).scrollFactor.set(p.x, p.y);
+				}
+			});
+			_scrollFactor.set(0, 0);
+		}
+		return _scrollFactor;
+	}
+
+	@:keep function get_alpha():Float return _alpha;
+	@:keep function set_alpha(v:Float):Float
+	{
+		_alpha = v;
+		alpha = v;
+		for (m in get_members())
+		{
+			if (m != null)
+				try { Reflect.setProperty(m, 'alpha', v); } catch (_:Dynamic) {}
+		}
+		return v;
+	}
+
+	@:keep override function set_visible(Value:Bool):Bool
+	{
+		for (m in get_members())
+		{
+			if (m != null && Std.isOfType(m, flixel.FlxBasic))
+				(cast m : flixel.FlxBasic).visible = Value;
+		}
+		return super.set_visible(Value);
+	}
+
+	@:keep override function set_cameras(Value:Array<flixel.FlxCamera>):Array<flixel.FlxCamera>
+	{
+		var res = super.set_cameras(Value);
+		if (Value != null)
+		{
+			for (m in get_members())
+			{
+				if (m != null && Std.isOfType(m, flixel.FlxBasic))
+					(cast m : flixel.FlxBasic).cameras = Value.copy();
+			}
+		}
+		return res;
 	}
 
 	function get_members():Array<Dynamic>
@@ -14323,4 +14716,88 @@ class VSliceWindowUtil
 	public static function initWindowEvents() {}
 	public static function setWindowBorderColor(?color:Int = 0) {}
 	public static function updateTitle() {}
+}
+
+@:keep
+class VSliceScriptedSubState extends backend.MusicBeatSubstate
+{
+	public var vsliceScript:Dynamic = null;
+	var _inScriptUpdate:Bool = false;
+
+	public function new()
+	{
+		super();
+	}
+
+	override public function update(elapsed:Float)
+	{
+		super.update(elapsed);
+		if (vsliceScript != null && !_inScriptUpdate)
+		{
+			_inScriptUpdate = true;
+			try
+			{
+				#if HSCRIPT_ALLOWED
+				if (Std.isOfType(vsliceScript, psychlua.HScript))
+				{
+					var hs:psychlua.HScript = cast vsliceScript;
+					if (hs.exists('onUpdate'))
+						hs.call('onUpdate', [elapsed]);
+					else if (hs.exists('update'))
+						hs.call('update', [elapsed]);
+				}
+				#end
+			}
+			catch (e:Dynamic)
+			{
+				backend.DebugTrace.code('ERR:VS_SUB_UP', Std.string(e));
+			}
+			_inScriptUpdate = false;
+		}
+	}
+
+	public function scriptGet(fieldName:String):Dynamic
+	{
+		#if HSCRIPT_ALLOWED
+		if (Std.isOfType(vsliceScript, psychlua.HScript))
+			return (cast vsliceScript : psychlua.HScript).get(fieldName);
+		#end
+		return null;
+	}
+
+	public function scriptSet(fieldName:String, value:Dynamic):Void
+	{
+		#if HSCRIPT_ALLOWED
+		if (Std.isOfType(vsliceScript, psychlua.HScript))
+			(cast vsliceScript : psychlua.HScript).set(fieldName, value);
+		#end
+	}
+
+	public function scriptCall(funcToRun:String, ?args:Array<Dynamic>):Dynamic
+	{
+		#if HSCRIPT_ALLOWED
+		if (Std.isOfType(vsliceScript, psychlua.HScript))
+			return (cast vsliceScript : psychlua.HScript).scriptCall(funcToRun, args);
+		#end
+		return null;
+	}
+
+	override public function destroy()
+	{
+		vsliceScript = null;
+		super.destroy();
+	}
+}
+
+@:keep
+class VSliceStickerSubState extends flixel.FlxSubState
+{
+	public function new(?opts:Dynamic)
+	{
+		super();
+		if (states.PlayState.isStoryMode)
+			backend.MusicBeatState.switchState(new states.StoryMenuState());
+		else
+			backend.MusicBeatState.switchState(new states.FreeplayState());
+	}
 }

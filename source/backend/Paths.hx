@@ -1540,6 +1540,24 @@ class Paths
 		return FlxAtlasFrames.fromSparrow(imageLoaded, scaleSparrowXmlIfNeeded(imageLoaded, resolveAtlasTextSource(xmlPath)));
 	}
 
+	static public function prebuildSparrowAtlas(cacheKey:String, xmlSource:String):Bool
+	{
+		if (cacheKey == null || xmlSource == null || xmlSource.length == 0) return false;
+		var g:FlxGraphic = currentTrackedAssets.get(cacheKey);
+		if (!isGraphicValid(g)) return false;
+		if (FlxAtlasFrames.findFrame(g) != null) return true;
+		if (!xmlSource.contains('<SubTexture')) return false;
+		try
+		{
+			FlxAtlasFrames.fromSparrow(g, scaleSparrowXmlIfNeeded(g, xmlSource));
+			return true;
+		}
+		catch (_:Dynamic)
+		{
+			return false;
+		}
+	}
+
 	static public function getPackerAtlas(key:String, ?parentFolder:String = null, ?allowGPU:Bool = true):FlxAtlasFrames
 	{
 		var imageLoaded:FlxGraphic = image(key, parentFolder, allowGPU);
@@ -1654,7 +1672,7 @@ class Paths
 					rItem.ttl--;
 					if (rItem.ttl <= 0)
 					{
-						try { rItem.bmp.dispose(); } catch (_:Dynamic) {}
+						disposeBitmapData(rItem.bmp);
 						_retiredStreamBitmaps.splice(ri, 1);
 					}
 				}

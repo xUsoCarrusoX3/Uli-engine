@@ -491,14 +491,14 @@ class AuxTouchButton extends FlxSpriteGroup
 
 		var mat = new Matrix();
 		mat.createGradientBox(innerW, innerW, Math.PI * 0.5, innerX, innerY);
-		shape.graphics.beginGradientFill(GradientType.LINEAR, [0x2F3648, 0x1B202D, 0x12151F], [0.90, 0.90, 0.92], [0, 128, 255], mat);
+		shape.graphics.beginGradientFill(GradientType.LINEAR, [0x2A3246, 0x161B29, 0x101420], [0.48, 0.52, 0.56], [0, 128, 255], mat);
 		if (isCircular)
 			shape.graphics.drawCircle(center, center, circleR);
 		else
 			shape.graphics.drawRoundRect(innerX, innerY, innerW, innerW, radius, radius);
 		shape.graphics.endFill();
 
-		shape.graphics.lineStyle(1.8, isCircular ? accentRgb : 0xFFFFFF, isCircular ? 0.52 : 0.24);
+		shape.graphics.lineStyle(1.4, isCircular ? accentRgb : 0xFFFFFF, isCircular ? 0.56 : 0.36);
 		if (isCircular)
 			shape.graphics.drawCircle(center, center, circleR - 0.6);
 		else

@@ -68,6 +68,14 @@ class OnlineUserProfileSubState extends MusicBeatSubstate
 		super.create();
 		FlxG.mouse.visible = true;
 
+		#if mobile
+		if (touchPad != null)
+		{
+			touchPad.visible = false;
+			touchPad.active = false;
+		}
+		#end
+
 		_camModal = new FlxCamera();
 		_camModal.bgColor.alpha = 0;
 		FlxG.cameras.add(_camModal, false);
@@ -75,7 +83,7 @@ class OnlineUserProfileSubState extends MusicBeatSubstate
 		var backdrop = new FlxSprite().makeGraphic(1, 1, FlxColor.BLACK);
 		backdrop.scale.set(FlxG.width, FlxG.height);
 		backdrop.updateHitbox();
-		backdrop.alpha = OnlineUiKit.isDarkMode ? 0.62 : 0.34;
+		backdrop.alpha = OnlineUiKit.isDarkMode ? 0.50 : 0.34;
 		backdrop.scrollFactor.set();
 		backdrop.cameras = [_camModal];
 		add(backdrop);
@@ -86,12 +94,12 @@ class OnlineUserProfileSubState extends MusicBeatSubstate
 		_my = (FlxG.height - _mh) * 0.5;
 		var innerW:Int = _mw - 56;
 
-		add(OnlineUiKit.makeGlassPanel(_mx, _my, _mw, _mh, OnlineUiKit.BG_PANEL_SOLID, 24, OnlineUiKit.isDarkMode ? 0 : OnlineUiKit.BORDER_SUBTLE, OnlineUiKit.isDarkMode ? 0.0 : 1.0, false, _camModal));
-		add(OnlineUiKit.makeDivider(_mx + 28, _my + 60, innerW, OnlineUiKit.BORDER_SUBTLE, _camModal));
+		add(OnlineUiKit.makeGlassPanel(_mx, _my, _mw, _mh, 0xD8121622, 24, 0x4EFFFFFF, 1.15, false, _camModal));
+		add(OnlineUiKit.makeDivider(_mx + 28, _my + 60, innerW, 0x26FFFFFF, _camModal));
 		add(MiuixUI.makeText(_mx + 28, _my + 18, innerW - 56, tr('online_profile_title', 'Player Profile'), 21, OnlineUiKit.TXT_PRIMARY, true, LEFT, _camModal));
 
 		var closeBtn = OnlineUiKit.styleMiuixSecondary(new MiuixButton(_mx + _mw - 64, _my + 13, 36, 36, 'X', function() finish(),
-			OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.BTN_SECONDARY_TXT, 12, 14, _camModal), 12);
+			0x28FFFFFF, 0x3EFFFFFF, FlxColor.WHITE, 12, 14, _camModal), 12);
 		add(closeBtn);
 
 		_contentGroup = new FlxGroup();
@@ -110,13 +118,13 @@ class OnlineUserProfileSubState extends MusicBeatSubstate
 		rebuildProfileAvatar(_username, _fallbackFriend != null ? _fallbackFriend.skin : '', _fallbackFriend != null ? _fallbackFriend.avatarHash : '', '');
 
 		// stats bar
-		_contentGroup.add(OnlineUiKit.makeGlassPanel(_mx + 28, _my + 180, innerW, 42, OnlineUiKit.BG_INSET, 14, 0, 0.0, false, _camModal));
+		_contentGroup.add(OnlineUiKit.makeGlassPanel(_mx + 28, _my + 180, innerW, 42, 0x1EFFFFFF, 16, 0x2CFFFFFF, 1.0, false, _camModal));
 		_statsTxt = MiuixUI.makeText(_mx + 40, _my + 191, innerW - 24, '', 13, OnlineUiKit.TXT_PRIMARY, true, CENTER, _camModal);
 		_contentGroup.add(_statsTxt);
 
 		// bio / description panel
 		_contentGroup.add(MiuixUI.makeText(_mx + 28, _my + 234, innerW, tr('online_profile_bio_lbl', 'DESCRIPTION'), 11, OnlineUiKit.TXT_MUTED, true, LEFT, _camModal));
-		_contentGroup.add(OnlineUiKit.makeGlassPanel(_mx + 28, _my + 254, innerW, 82, OnlineUiKit.BG_INSET, 14, 0, 0.0, false, _camModal));
+		_contentGroup.add(OnlineUiKit.makeGlassPanel(_mx + 28, _my + 254, innerW, 82, 0x1EFFFFFF, 16, 0x2CFFFFFF, 1.0, false, _camModal));
 		_bioTxt = MiuixUI.makeText(_mx + 42, _my + 266, innerW - 28, '...', 13, OnlineUiKit.TXT_SECONDARY, false, LEFT, _camModal);
 		_contentGroup.add(_bioTxt);
 
@@ -395,7 +403,7 @@ class OnlineUserProfileSubState extends MusicBeatSubstate
 		{
 			btns.push({
 				label: tr('online_report_user_btn', 'Report User'),
-				col1: 0xFF8C2636, col2: 0xFFB03448, col3: 0xFF4E141E,
+				col1: 0x34DC2626, col2: 0x52DC2626, col3: 0x72F87171,
 				cb: function()
 				{
 					FlxG.sound.play(Paths.sound('scrollMenu'), 0.5);
@@ -412,15 +420,20 @@ class OnlineUserProfileSubState extends MusicBeatSubstate
 			for (i in 0...btns.length)
 			{
 				var info = btns[i];
-				var b = OnlineUiKit.styleModernButton(
-					new MiuixButton(_mx + 28 + i * (bw + gap), btnY, bw, 38, info.label, info.cb, info.col1, info.col2, 0xFFFFFFFF, 14, 12, _camModal),
-					info.col1, info.col2, 0, 0xFFFFFFFF, 14);
+				var isSoftRed = (info.col1 == 0x34DC2626);
+				var b = isSoftRed
+					? OnlineUiKit.styleMiuixDangerSoft(
+						new MiuixButton(_mx + 28 + i * (bw + gap), btnY, bw, 38, info.label, info.cb, info.col1, info.col2, OnlineUiKit.ACCENT_RED_TXT, 14, 12, _camModal),
+						14)
+					: OnlineUiKit.styleModernButton(
+						new MiuixButton(_mx + 28 + i * (bw + gap), btnY, bw, 38, info.label, info.cb, info.col1, info.col2, 0xFFFFFFFF, 14, 12, _camModal),
+						info.col1, info.col2, 0x4EFFFFFF, 0xFFFFFFFF, 14);
 				_actionGroup.add(b);
 			}
 		}
 
 		var closeBottom = OnlineUiKit.styleMiuixSecondary(
-			new MiuixButton(_mx + 28, row2Y, innerW, 38, tr('online_close_btn', 'Close'), function() finish(), OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.BTN_SECONDARY_TXT, 14, 12, _camModal),
+			new MiuixButton(_mx + 28, row2Y, innerW, 38, tr('online_close_btn', 'Close'), function() finish(), 0x28FFFFFF, 0x3EFFFFFF, FlxColor.WHITE, 14, 12, _camModal),
 			14);
 		_actionGroup.add(closeBottom);
 	}
@@ -458,6 +471,13 @@ class OnlineUserProfileSubState extends MusicBeatSubstate
 
 	override function update(elapsed:Float)
 	{
+		#if mobile
+		if (touchPad != null && touchPad.visible)
+		{
+			touchPad.visible = false;
+			touchPad.active = false;
+		}
+		#end
 		if (subState != null)
 		{
 			if (persistentUpdate) super.update(elapsed);

@@ -9393,18 +9393,62 @@ class CneStrumLine extends FlxTypedGroup<CneStrum> {
 		var sess = CneSession.instance;
 		var noteTypesArr:Array<String> = (sess != null && sess.SONG != null && sess.SONG.noteTypes != null) ? sess.SONG.noteTypes : [];
 		if (strumData != null && strumData.notes != null) {
-			// preserve raw lane IDs before onNoteCreation so multikey scripts & mid-song key-count changes
+			// Mirror Codename multikey.hx: wrap out-of-range raw lane IDs using this strumline's
+			// active Set/Change Key Count timeline (skipped when user explicitly ported keys).
+			var keyChanges:Array<{time:Float, kc:Int}> = [];
+			if (sess != null && sess.portedKeyCount <= 0 && sess.SONG != null && sess.SONG.events != null) {
+				for (ev in sess.SONG.events) {
+					if (ev == null || (ev.name != 'Set Key Count' && ev.name != 'Change Key Count')) continue;
+					if (ev.params == null || ev.params.length == 0 || ev.params[0] == null) continue;
+					var newK = Std.parseInt(Std.string(ev.params[0]));
+					if (newK == null || newK <= 0) continue;
+					var affectsThis = false;
+					if (ev.params.length >= 4 && Std.isOfType(ev.params[2], Bool)) {
+						if (ev.params[2] == true) affectsThis = true;
+						else if (ev.params[3] != null) affectsThis = (Std.parseInt(Std.string(ev.params[3])) == this.ID);
+					} else if (ev.name == 'Change Key Count') {
+						if (ev.params.length > 1 && ev.params[1] != null && !Std.isOfType(ev.params[1], Bool))
+							affectsThis = (Std.parseInt(Std.string(ev.params[1])) == this.ID);
+						else
+							affectsThis = true;
+					} else if (ev.params.length > 1 && ev.params[1] != null && !Std.isOfType(ev.params[1], Bool)) {
+						affectsThis = (Std.parseInt(Std.string(ev.params[1])) == this.ID);
+					} else {
+						affectsThis = true;
+					}
+					if (affectsThis) keyChanges.push({time: ev.time, kc: CneMultiKey.clampKeyCount(newK)});
+				}
+				if (keyChanges.length > 1) {
+					keyChanges.sort(function(a, b) return (a.time < b.time) ? -1 : ((a.time > b.time) ? 1 : 0));
+				}
+			}
+			var initKc:Int = (keyChanges.length > 0) ? keyChanges[0].kc : this.keyCount;
+			inline function getKeyCountAtNoteTime(noteTime:Float):Int {
+				if (keyChanges.length == 0) return this.keyCount;
+				var curKc:Int = initKc;
+				for (ki in 0...keyChanges.length) {
+					var ch = keyChanges[ki];
+					if (ki == 0 || noteTime > ch.time) curKc = ch.kc;
+					else break;
+				}
+				return curKc;
+			}
 			var filteredNotes:Array<CneChartNote> = [];
 			var lastByLane:Map<Int, CneChartNote> = new Map();
 			for (rawN in strumData.notes) {
 				if (rawN == null || rawN.time < startTime || rawN.id < 0) continue;
 				var laneId:Int = rawN.id;
+				if (sess == null || sess.portedKeyCount <= 0) {
+					var activeKc:Int = getKeyCountAtNoteTime(rawN.time);
+					if (activeKc > 0 && laneId >= activeKc)
+						laneId = laneId % activeKc;
+				}
 				var prevLane = lastByLane.get(laneId);
 				if (prevLane != null && Math.abs(rawN.time - prevLane.time) <= 8.0 && rawN.type == prevLane.type) {
 					if (rawN.sLen > prevLane.sLen) prevLane.sLen = rawN.sLen;
 					continue;
 				}
-				var copyN:CneChartNote = {time: rawN.time, id: rawN.id, type: rawN.type, sLen: rawN.sLen};
+				var copyN:CneChartNote = {time: rawN.time, id: laneId, type: rawN.type, sLen: rawN.sLen};
 				lastByLane.set(laneId, copyN);
 				filteredNotes.push(copyN);
 			}
@@ -11249,6 +11293,7 @@ class CneSession {
 	var _uiGraphicCache:Map<String, FlxGraphic> = new Map();
 	var _staleHoldStrums:Array<CneStrum> = [];
 	var keyCount:Int = 4;
+	public var portedKeyCount:Int = 0;
 	var isMultiKeySong:Bool = false;
 	var songKeyBinds:Array<Array<Int>> = [];
 	var touchHoldStates:Array<Bool> = [];
@@ -11342,10 +11387,24 @@ class CneSession {
 		if (clamped == keyCount && songKeyBinds.length == clamped) return;
 		keyCount = clamped;
 		songKeyBinds = CneMultiKey.getDefaultKeysForCount(keyCount, isMultiKeySong);
-		touchHoldStates = [for (_ in 0...keyCount) false];
+		var hb = mobile.TouchHitbox.current;
+		var nextHold:Array<Bool> = [];
+		for (i in 0...keyCount) {
+			var pr = false;
+			var binds = (i < songKeyBinds.length) ? songKeyBinds[i] : [];
+			for (fk in binds) {
+				if (fk > 0 && FlxG.keys.checkStatus(fk, PRESSED)) { pr = true; break; }
+			}
+			if (!pr && hb != null && keyCount <= 9) {
+				var act = (keyCount == 4) ? ['note_left', 'note_down', 'note_up', 'note_right'][i] : ManiaUtil.getKeysArray(keyCount - 1)[i];
+				if (hb.isPressed(act)) pr = true;
+			}
+			nextHold.push(pr);
+		}
+		touchHoldStates = nextHold;
 		touchJustPressedStates = [for (_ in 0...keyCount) false];
 		touchJustReleasedStates = [for (_ in 0...keyCount) false];
-		if (mobile.TouchHitbox.current != null && keyCount != 4)
+		if (hb != null && keyCount != 4)
 			CneMultiKey.syncTouchHitbox(keyCount);
 	}
 
@@ -11413,6 +11472,51 @@ class CneSession {
 
 		// build characters & StrumLine shells (notes/strums generate after scripts load)
 		keyCount = CneMultiKey.resolveSongKeyCount(SONG);
+		portedKeyCount = 0;
+		var wantPortKeys:Int = online.OnlineManager.isInMatch()
+			? online.OnlineManager.matchPortKeys
+			: backend.ManiaUtil.getConfiguredPortKeys();
+		if (SONG != null && SONG.strumLines != null && wantPortKeys >= 1 && wantPortKeys <= 9) {
+			var anyPorted = false;
+			var newStrumLines:Array<CneChartStrumLine> = [];
+			for (rawSl in SONG.strumLines) {
+				if (rawSl == null) { newStrumLines.push(rawSl); continue; }
+				var copySl:CneChartStrumLine = Reflect.copy(rawSl);
+				var slKc:Int = (rawSl.keyCount != null && rawSl.keyCount > 0) ? CneMultiKey.clampKeyCount(rawSl.keyCount) : keyCount;
+				if (rawSl.notes != null && rawSl.notes.length > 0 && slKc != wantPortKeys) {
+					var isPlrSl = (rawSl.type == 1);
+					var dummySec:backend.Song.SwagSection = { sectionNotes: [], sectionBeats: 4, mustHitSection: isPlrSl };
+					var entries:Array<{sec:backend.Song.SwagSection, raw:Array<Dynamic>, time:Float, srcLane:Int, sus:Float, drop:Bool}> = [];
+					for (rn in rawSl.notes) {
+						if (rn == null || rn.id < 0) continue;
+						var srcLane:Int = (slKc > 0) ? (((rn.id % slKc) + slKc) % slKc) : rn.id;
+						entries.push({sec: dummySec, raw: [rn.time, srcLane, rn.sLen, rn.type], time: rn.time, srcLane: srcLane, sus: rn.sLen, drop: false});
+					}
+					if (entries.length > 0) {
+						ManiaUtil.portSideStreamToKeys(entries, isPlrSl, slKc, wantPortKeys);
+						var portedNotes:Array<CneChartNote> = [];
+						for (ent in entries) {
+							if (ent.drop) continue;
+							var rawOutCol:Int = Std.int(ent.raw[1]);
+							var outLane:Int = ((rawOutCol % wantPortKeys) + wantPortKeys) % wantPortKeys;
+							var outType:Int = (ent.raw.length > 3 && ent.raw[3] != null) ? Std.int(ent.raw[3]) : 0;
+							portedNotes.push({time: ent.time, id: outLane, type: outType, sLen: ent.sus});
+						}
+						copySl.notes = portedNotes;
+						copySl.keyCount = wantPortKeys;
+						anyPorted = true;
+					}
+				}
+				newStrumLines.push(copySl);
+			}
+			if (anyPorted) {
+				var songCopy:CneChartData = Reflect.copy(SONG);
+				songCopy.strumLines = newStrumLines;
+				SONG = songCopy;
+				portedKeyCount = wantPortKeys;
+				keyCount = wantPortKeys;
+			}
+		}
 		isMultiKeySong = (keyCount != 4);
 		songKeyBinds = CneMultiKey.getDefaultKeysForCount(keyCount, isMultiKeySong);
 		touchHoldStates = [for (_ in 0...keyCount) false];
@@ -13502,7 +13606,7 @@ class CneSession {
 					}
 				}
 			case 'Set Key Count' | 'Change Key Count':
-				if (ev.params != null && ev.params.length > 0 && ev.params[0] != null) {
+				if (portedKeyCount <= 0 && ev.params != null && ev.params.length > 0 && ev.params[0] != null) {
 					var newK = Std.parseInt(Std.string(ev.params[0]));
 					if (newK != null && newK > 0) {
 						var slTargetIdx:Null<Int> = null;
@@ -13760,9 +13864,14 @@ class CneSession {
 				} else {
 					var hitWin = 166.0 * (n.earlyPressWindow > 0 ? n.earlyPressWindow : 1.0);
 					n.canBeHit = (diff > -hitWin && diff < hitWin);
-					if (n.isSustainNote && n.canBeHit && !n.wasGoodHit) {
-						var k = n.noteData % keyCount;
-						if (isLanePressed(k)) registerNoteHit(sl, n, false);
+					if (n.isSustainNote && n.canBeHit && !n.wasGoodHit && !n.tooLate) {
+						var parentWasHit:Bool = (n.sustainParent != null)
+							? n.sustainParent.wasGoodHit
+							: ((n.prevNote != null) ? n.prevNote.wasGoodHit : true);
+						if (parentWasHit) {
+							var k = (sl.keyCount > 0) ? (((n.noteData % sl.keyCount) + sl.keyCount) % sl.keyCount) : n.noteData;
+							if (isLanePressed(k)) registerNoteHit(sl, n, false);
+						}
 					}
 					if (diff < -200.0 && !n.wasGoodHit && !n.avoid && !n.tooLate) {
 						registerNoteMiss(sl, n, false);
@@ -13854,7 +13963,8 @@ class CneSession {
 						var n = nMembers[nIdx--];
 						if (n == null || !n.exists) continue;
 						if (n.strumTime > maxCheckTime) break;
-						if (!n.isSustainNote && !n.wasGoodHit && n.canBeHit && n.noteData == lane) {
+						var normNoteData:Int = (sl.keyCount > 0) ? (((n.noteData % sl.keyCount) + sl.keyCount) % sl.keyCount) : n.noteData;
+						if (!n.isSustainNote && !n.wasGoodHit && n.canBeHit && normNoteData == lane) {
 							var better = (bestNote == null)
 								|| (bestIsAvoid && !n.avoid)
 								|| (bestIsAvoid == n.avoid && n.strumTime < bestTime);

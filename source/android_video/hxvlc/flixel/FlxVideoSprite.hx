@@ -32,6 +32,12 @@ class FlxVideoSprite extends FlxSprite
 	@:noCompletion
 	private var _appliedPlaybackRate:Float = -1.0;
 
+	@:noCompletion
+	private var _playStartSongPos:Float = -1.0;
+
+	@:noCompletion
+	private var _didInitialResync:Bool = false;
+
 	public function new(?x:Float = 0, ?y:Float = 0):Void
 	{
 		super(x, y);
@@ -56,6 +62,7 @@ class FlxVideoSprite extends FlxSprite
 			if (_videoDestroyed || bitmap == null) return;
 			_appliedPlaybackRate = -1.0;
 			syncPlaybackRate();
+			resyncVideoToSongDrift();
 		});
 		bitmap.onFormatSetup.add(function():Void
 		{
@@ -71,6 +78,7 @@ class FlxVideoSprite extends FlxSprite
 
 	public function load(location:Location, ?options:Array<String>):Bool
 	{
+		captureSongStartForSync(true);
 		if (!FlxG.signals.focusGained.has(onFocusGained))
 			FlxG.signals.focusGained.add(onFocusGained);
 
@@ -118,9 +126,47 @@ class FlxVideoSprite extends FlxSprite
 	public inline function play():Bool
 	{
 		_appliedPlaybackRate = -1.0;
+		captureSongStartForSync(false);
 		var ok:Bool = (!_videoDestroyed && bitmap != null) ? bitmap.play() : false;
 		if (ok) syncPlaybackRate();
 		return ok;
+	}
+
+	@:noCompletion
+	private function captureSongStartForSync(reset:Bool):Void
+	{
+		if (reset)
+		{
+			_playStartSongPos = -1.0;
+			_didInitialResync = false;
+		}
+		if (!reset && _playStartSongPos >= 0.0) return;
+		var ps = states.PlayState.instance;
+		if (ps != null && @:privateAccess ps.startedCountdown && !ps.paused && FlxG.sound != null && FlxG.sound.music != null && FlxG.sound.music.playing)
+			_playStartSongPos = backend.Conductor.songPosition;
+	}
+
+	@:noCompletion
+	private function resyncVideoToSongDrift():Void
+	{
+		if (_didInitialResync || _playStartSongPos < 0.0 || _videoDestroyed || bitmap == null) return;
+		_didInitialResync = true;
+		var ps = states.PlayState.instance;
+		if (ps == null || ps.paused || FlxG.sound == null || FlxG.sound.music == null || !FlxG.sound.music.playing) return;
+		var driftMs:Float = backend.Conductor.songPosition - _playStartSongPos;
+		if (driftMs > 60.0 && driftMs < 15000.0)
+		{
+			var targetMs:Int = Std.int(driftMs);
+			try
+			{
+				var lenMs:Int = haxe.Int64.toInt(bitmap.length);
+				if (lenMs > 100 && targetMs > lenMs - 50)
+					targetMs = lenMs - 50;
+				if (targetMs > 0)
+					bitmap.time = haxe.Int64.ofInt(targetMs);
+			}
+			catch (_:Dynamic) {}
+		}
 	}
 
 	public inline function stop():Void

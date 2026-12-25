@@ -93,4 +93,20 @@ class BuildInfoMacro
 		var digest = haxe.crypto.Sha256.encode(buf.toString()).toLowerCase();
 		return macro $v{digest};
 	}
+
+	public static macro function getBuildSigSalt():ExprOf<String>
+	{
+		var s:String = haxe.macro.Context.definedValue('ULI_BUILD_SIG_SALT');
+		if (s == null || s.length == 0)
+		{
+			try
+			{
+				var envVal = Sys.getEnv('ULI_BUILD_SIG_SALT');
+				if (envVal != null) s = envVal;
+			}
+			catch (_:Dynamic) {}
+		}
+		if (s == null) s = '';
+		return macro $v{s};
+	}
 }

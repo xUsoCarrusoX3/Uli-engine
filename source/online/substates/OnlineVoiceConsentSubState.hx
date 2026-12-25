@@ -49,7 +49,7 @@ class OnlineVoiceConsentSubState extends backend.MusicBeatSubstate
 		var cx = (backend.WidescreenUtil.BASE_WIDTH - w) * 0.5;
 		var cy = (backend.WidescreenUtil.BASE_HEIGHT - h) * 0.5;
 
-		add(OnlineUiKit.makeGlassPanel(cx, cy, w, h, OnlineUiKit.BG_PANEL, 20, OnlineUiKit.BORDER_SUBTLE, 1.0, false, modalCam));
+		add(OnlineUiKit.makeGlassPanel(cx, cy, w, h, 0xD8121622, 24, 0x4EFFFFFF, 1.15, false, modalCam));
 
 		// top microphone emblem
 		var emblemBg = OnlineUiKit.makeGlassPanel(cx + (w - 64) * 0.5, cy + 20, 64, 64, OnlineUiKit.ACCENT_BLUE_BG, 18, OnlineUiKit.ACCENT_BLUE, 1.0, false, modalCam);
@@ -69,7 +69,7 @@ class OnlineVoiceConsentSubState extends backend.MusicBeatSubstate
 		var title = MiuixUI.makeText(cx + 28, cy + 94, w - 56, tr('online_voice_consent_title', 'Voice Chat - User Discretion'), 19, OnlineUiKit.TXT_PRIMARY, true, CENTER, modalCam);
 		add(title);
 
-		var card = OnlineUiKit.makeGlassPanel(cx + 24, cy + 132, w - 48, 146, OnlineUiKit.BG_INSET, 14, OnlineUiKit.BORDER_SUBTLE, 1.0, false, modalCam);
+		var card = OnlineUiKit.makeGlassPanel(cx + 24, cy + 132, w - 48, 146, 0x1EFFFFFF, 16, 0x2CFFFFFF, 1.0, false, modalCam);
 		add(card);
 
 		var body = MiuixUI.makeText(

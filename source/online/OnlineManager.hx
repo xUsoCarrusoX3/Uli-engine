@@ -958,15 +958,15 @@ class OnlineManager
 	#if sys
 	static function resolveBugReportHost():{host:String, port:Int, useTls:Bool}
 	{
-		var raw:String = getServerUrl();
+		var raw:String = getConnectedHttpBaseUrl();
 		var useTls = true;
-		var host = 'ulisegas-online-singapore.onrender.com';
+		var host = '';
 		var port = 443;
-		if (raw != null && raw.trim().length > 0)
+		for (candidate in [raw, DEFAULT_SERVER_URL])
 		{
-			var u = raw.trim();
-			if (u.startsWith('ws://') || u.startsWith('http://')) useTls = false;
-			else useTls = true;
+			if (candidate == null || candidate.trim().length == 0) continue;
+			var u = candidate.trim();
+			useTls = !(u.startsWith('ws://') || u.startsWith('http://'));
 			var idx = u.indexOf('://');
 			if (idx >= 0) u = u.substr(idx + 3);
 			var slash = u.indexOf('/');
@@ -980,12 +980,14 @@ class OnlineManager
 				{
 					host = hPart;
 					port = (pPart != null && pPart > 0) ? pPart : (useTls ? 443 : 80);
+					break;
 				}
 			}
 			else if (u.length > 0 && u != '127.0.0.1' && u != 'localhost')
 			{
 				host = u;
 				port = useTls ? 443 : 80;
+				break;
 			}
 		}
 		return {host: host, port: port, useTls: useTls};
@@ -1720,6 +1722,36 @@ class OnlineManager
 		return DEFAULT_SERVER_URL;
 	}
 
+	public static function getConnectedHttpBaseUrl():String
+	{
+		var raw:String = getServerUrl();
+		var lowRaw:String = raw != null ? raw.trim().toLowerCase() : '';
+		var isLocal:Bool = (lowRaw.length == 0 || lowRaw.indexOf('127.0.0.1') >= 0 || lowRaw.indexOf('localhost') >= 0 || isLanMode);
+		if (isLocal)
+			raw = DEFAULT_SERVER_URL;
+		raw = raw.trim();
+		while (raw.endsWith('/')) raw = raw.substr(0, raw.length - 1);
+		if (raw.startsWith('wss://')) return 'https://' + raw.substr(6);
+		if (raw.startsWith('ws://')) return 'http://' + raw.substr(5);
+		return raw;
+	}
+
+	public static function syncConnectedServerToNative():Void
+	{
+		#if android
+		try
+		{
+			var setFn = lime.system.JNI.createStaticMethod(
+				'com/ulisegas/ulisegasengine/MainActivity',
+				'setConnectedServerUrl',
+				'(Ljava/lang/String;)V'
+			);
+			setFn(getConnectedHttpBaseUrl());
+		}
+		catch (_:Dynamic) {}
+		#end
+	}
+
 	public static function setCustomServerUrl(rawUrl:String, ?afterConnected:Void->Void)
 	{
 		var clean = normalizeServerUrl(rawUrl);
@@ -1727,6 +1759,7 @@ class OnlineManager
 		backend.ClientPrefs.saveSettings();
 		_activeServerIdx = 0;
 		_resolvedCloudUrl = (clean.length > 0) ? clean : DEFAULT_SERVER_URL;
+		syncConnectedServerToNative();
 		isLanMode = false;
 		lanConnectedAddress = '';
 		account = null;
@@ -1879,6 +1912,7 @@ class OnlineManager
 	public static function connect(?url:String, ?afterConnected:Void->Void, quiet:Bool = false)
 	{
 		var targetUrl = (url != null && url.trim().length > 0) ? url.trim() : getServerUrl();
+		syncConnectedServerToNative();
 
 		if (connected && ws != null && ws.url == targetUrl)
 		{
@@ -1981,6 +2015,9 @@ class OnlineManager
 			_hasServerClockSync = false;
 			_burstPingsRemaining = 0;
 			_burstPingTimer = 0.0;
+			#if sys
+			if (inMatch) OnlineModSync.addTechLog('NET', 'Match reset: disconnect');
+			#end
 			room = null;
 			inMatch = false;
 			pendingModPrompt = null;
@@ -3206,6 +3243,39 @@ class OnlineManager
 		return resolvedVt;
 	}
 
+	static function hasNativePsychChartInRoot(rootDir:String, songSlug:String, diff:String, ?voiceTrack:String = ''):Bool
+	{
+		#if sys
+		if (rootDir == null || rootDir.length == 0 || songSlug == null || songSlug.length == 0) return false;
+		var cleanVt:String = (voiceTrack != null) ? voiceTrack.trim().toLowerCase() : '';
+		if (cleanVt.length > 0 && cleanVt != 'default') return false;
+		var base:String = rootDir.replace('\\', '/');
+		while (base.endsWith('/')) base = base.substr(0, base.length - 1);
+		var psSlug:String = backend.Paths.formatToSongPath(songSlug);
+		var diffSlug:String = (diff != null && diff.trim().length > 0) ? backend.Paths.formatToSongPath(diff) : '';
+		var wantA:String = (diffSlug.length > 0 && diffSlug != 'normal' && diffSlug != 'default')
+			? '$psSlug-$diffSlug.json'
+			: '$psSlug.json';
+		var wantB:String = (diffSlug.length > 0) ? '$psSlug-$diffSlug.json' : wantA;
+		var dir:String = '$base/data/$psSlug';
+		if (sys.FileSystem.exists(dir + '/' + wantA) && !sys.FileSystem.isDirectory(dir + '/' + wantA)) return true;
+		if (wantB != wantA && sys.FileSystem.exists(dir + '/' + wantB) && !sys.FileSystem.isDirectory(dir + '/' + wantB)) return true;
+		if (sys.FileSystem.exists(dir) && sys.FileSystem.isDirectory(dir))
+		{
+			try
+			{
+				for (f in sys.FileSystem.readDirectory(dir))
+				{
+					var fl:String = f.toLowerCase();
+					if (fl == wantA || fl == wantB) return true;
+				}
+			}
+			catch (_:Dynamic) {}
+		}
+		#end
+		return false;
+	}
+
 	public static function selectSong(
 		song:String,
 		songPath:String,
@@ -3240,7 +3310,10 @@ class OnlineManager
 		localStreamOptExtreme = streamExt;
 		var isCne:Bool = (isCodenameSong != null) ? (isCodenameSong == true)
 			: (!isBase && ((weekName != null && weekName.startsWith('cne_')) || backend.CNECompact.isCodenameModFolder(modFolder)));
-		var isVs:Bool = #if sys (!isBase && !isCne && backend.VSliceModCompat.isVSliceDiskDir(OnlineModSync.resolveHostSourceRoot(modFolder))) #else false #end;
+		var vsProbeRoot:String = #if sys OnlineModSync.resolveHostSourceRoot(modFolder) #else '' #end;
+		var isVs:Bool = #if sys (!isBase && !isCne && backend.VSliceModCompat.isVSliceDiskDir(vsProbeRoot)
+			&& !hasNativePsychChartInRoot(vsProbeRoot, songPath, diff, vt)
+			&& !hasNativePsychChartInRoot(vsProbeRoot, song, diff, vt)) #else false #end;
 		var portKeysVal:Int = backend.ManiaUtil.getConfiguredPortKeys();
 		var overchartVal:Int = backend.OverchartUtil.getConfiguredLevel();
 
@@ -4355,7 +4428,12 @@ class OnlineManager
 				: diskModDir;
 			if (!isCodename && (backend.CNECompact.isCodenameDiskDir(probeDir) || (!backend.Mods.onlineStrictCacheOnly && probeDir != diskModDir && backend.CNECompact.isCodenameDiskDir(diskModDir))))
 				isCodename = true;
-			if (!isCodename && !isVSlice && (backend.VSliceModCompat.isVSliceDiskDir(probeDir) || (!backend.Mods.onlineStrictCacheOnly && probeDir != diskModDir && backend.VSliceModCompat.isVSliceDiskDir(diskModDir))))
+			var hybridHasPsych:Bool = hasNativePsychChartInRoot(probeDir, songPath, diffStr, resolvedVtEarly)
+				|| hasNativePsychChartInRoot(probeDir, songTitleStr, diffStr, resolvedVtEarly)
+				|| (!backend.Mods.onlineStrictCacheOnly && probeDir != diskModDir && (hasNativePsychChartInRoot(diskModDir, songPath, diffStr, resolvedVtEarly) || hasNativePsychChartInRoot(diskModDir, songTitleStr, diffStr, resolvedVtEarly)));
+			if (hybridHasPsych && baseOverlayModEarly.length == 0 && !baseOverlayFromCache)
+				isVSlice = false;
+			if (!isCodename && !isVSlice && !hybridHasPsych && (backend.VSliceModCompat.isVSliceDiskDir(probeDir) || (!backend.Mods.onlineStrictCacheOnly && probeDir != diskModDir && backend.VSliceModCompat.isVSliceDiskDir(diskModDir))))
 				isVSlice = true;
 		}
 		#end
@@ -5002,6 +5080,9 @@ class OnlineManager
 				}
 
 			case 'leftRoom':
+				#if sys
+				if (inMatch) OnlineModSync.addTechLog('NET', 'Match reset: leftRoom');
+				#end
 				room = null;
 				inMatch = false;
 				pendingModPrompt = null;
@@ -5020,7 +5101,7 @@ class OnlineManager
 				var gnUrgent:Bool = (msg.kind != null && Std.string(msg.kind) == 'warn');
 				if (gnMsg.length > 0)
 				{
-					// Do not show server-wide admin announcements while playing solo
+					// Do not show server-wide announcements while playing solo
 					var inSoloPlay:Bool = (FlxG.state != null && Std.isOfType(FlxG.state, states.PlayState) && !isInMatch());
 					if (!inSoloPlay)
 						OnlineGlobalBanner.show(gnMsg, gnUrgent);
@@ -6078,6 +6159,9 @@ class OnlineManager
 				}
 
 			case 'matchResults':
+				#if sys
+				if (inMatch) OnlineModSync.addTechLog('NET', 'Match reset: matchResults');
+				#end
 				inMatch = false;
 				_pendingPassiveMatchData = null;
 				backend.Mods.onlineModCacheRoot = '';
@@ -6108,13 +6192,16 @@ class OnlineManager
 				if (onMatchResults != null) onMatchResults(lastResults);
 
 			case 'returnLobby':
+				var reason = msg.reason != null ? Std.string(msg.reason) : 'Returned to lobby.';
+				#if sys
+				if (inMatch) OnlineModSync.addTechLog('NET', 'Match reset: returnLobby ($reason)');
+				#end
 				inMatch = false;
 				_pendingPassiveMatchData = null;
 				backend.Mods.onlineModCacheRoot = '';
 				backend.Mods.onlineStrictCacheOnly = false; backend.Mods.onlineManifestAllowed = null;
 				backend.VSliceModCompat.onlineForceActive = false; backend.CNECompact.onlineForceActive = false;
 				restoreMatchShadersOverride();
-				var reason = msg.reason != null ? Std.string(msg.reason) : 'Returned to lobby.';
 				if (onReturnLobby != null) onReturnLobby(reason);
 
 			case 'error':
@@ -7133,10 +7220,7 @@ class OnlineManager
 
 	static function getSuggestionApiBaseUrl():String
 	{
-		var raw:String = (_resolvedCloudUrl != null && _resolvedCloudUrl.length > 0) ? _resolvedCloudUrl : DEFAULT_SERVER_URL;
-		if (raw.startsWith('wss://')) return 'https://' + raw.substr(6);
-		if (raw.startsWith('ws://')) return 'http://' + raw.substr(5);
-		return raw;
+		return getConnectedHttpBaseUrl();
 	}
 
 	static function enqueueSuggestionDynamic(raw:Dynamic)

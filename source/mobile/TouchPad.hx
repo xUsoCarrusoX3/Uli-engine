@@ -60,10 +60,10 @@ class TouchPad extends FlxSpriteGroup
 		var haloBmp = new BitmapData(haloDiam, haloDiam, true, 0x00000000);
 		var hShape = new Shape();
 		var hr = haloDiam * 0.5;
-		hShape.graphics.beginFill(0x0D1018, 0.34);
+		hShape.graphics.beginFill(0x0D1220, 0.18);
 		hShape.graphics.drawCircle(hr, hr, hr - 2);
 		hShape.graphics.endFill();
-		hShape.graphics.lineStyle(1.2, 0xFFFFFF, 0.09);
+		hShape.graphics.lineStyle(1.1, 0xFFFFFF, 0.16);
 		hShape.graphics.drawCircle(hr, hr, hr - 2);
 		haloBmp.draw(hShape, null, null, null, null, true);
 
@@ -482,24 +482,24 @@ private class TouchButton extends FlxSpriteGroup
 		var bmp = new BitmapData(canvasSize, canvasSize, true, 0x00000000);
 		var shape = new Shape();
 
-		shape.graphics.beginFill(0x000000, 0.24);
+		shape.graphics.beginFill(0x000000, 0.14);
 		if (isCircular)
-			shape.graphics.drawCircle(center, center + 2.5, circleR + 2.2);
+			shape.graphics.drawCircle(center, center + 2.0, circleR + 1.8);
 		else
 			shape.graphics.drawRoundRect(innerX - 1.5, innerY + 1.0, innerW + 3.0, innerW + 3.0, radius + 3.0, radius + 3.0);
 		shape.graphics.endFill();
 
-		// frosted vertical HyperOS dark-glass fill
+		// floating frosted-glass fill
 		var mat = new Matrix();
 		mat.createGradientBox(innerW, innerW, Math.PI * 0.5, innerX, innerY);
-		shape.graphics.beginGradientFill(GradientType.LINEAR, [0x2D3344, 0x1A1E2A, 0x131620], [0.88, 0.88, 0.90], [0, 128, 255], mat);
+		shape.graphics.beginGradientFill(GradientType.LINEAR, [0x2A3246, 0x161B29, 0x101420], [0.48, 0.52, 0.56], [0, 128, 255], mat);
 		if (isCircular)
 			shape.graphics.drawCircle(center, center, circleR);
 		else
 			shape.graphics.drawRoundRect(innerX, innerY, innerW, innerW, radius, radius);
 		shape.graphics.endFill();
 
-		shape.graphics.lineStyle(1.6, isCircular ? accentRgb : 0xFFFFFF, isCircular ? 0.36 : 0.20);
+		shape.graphics.lineStyle(1.4, isCircular ? accentRgb : 0xFFFFFF, isCircular ? 0.52 : 0.34);
 		if (isCircular)
 			shape.graphics.drawCircle(center, center, circleR - 0.5);
 		else

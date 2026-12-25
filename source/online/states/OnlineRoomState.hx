@@ -2624,6 +2624,42 @@ class OnlineRoomState extends MusicBeatState
 		for (root in roots)
 		{
 			if (root == null || root.length == 0 || !FileSystem.exists(root)) continue;
+			// Hybrid Psych + V-Slice mods: check exact-difficulty Psych chart FIRST when no V-Slice mix/voiceTrack override is active
+			// (mirrors Song.hx priority so host & guest preview the exact stage of the chart that will actually play)
+			if (roomVtLow.length == 0 && mixTag.length == 0)
+			{
+				var exactDiffSuf:String = (diffLow == 'normal' || diffLow == 'default') ? '' : ('-' + Paths.formatToSongPath(diff));
+				var exactDataDir = '$root/data';
+				if (FileSystem.exists(exactDataDir) && FileSystem.isDirectory(exactDataDir))
+				{
+					var exactDirs:Array<String> = [];
+					if (rawSlugLow.length > 0 && rawSlugLow != slug && FileSystem.exists('$exactDataDir/$rawSlugLow') && FileSystem.isDirectory('$exactDataDir/$rawSlugLow'))
+						exactDirs.push('$exactDataDir/$rawSlugLow');
+					if (FileSystem.exists('$exactDataDir/$slug') && FileSystem.isDirectory('$exactDataDir/$slug'))
+						exactDirs.push('$exactDataDir/$slug');
+					for (ed in exactDirs)
+					{
+						var ecands:Array<String> = [];
+						if (rawSlugLow.length > 0 && rawSlugLow != slug) ecands.push('$ed/$rawSlugLow$exactDiffSuf.json');
+						ecands.push('$ed/$slug$exactDiffSuf.json');
+						for (ec in ecands)
+						{
+							if (!FileSystem.exists(ec)) continue;
+							try
+							{
+								var ej:Dynamic = haxe.Json.parse(File.getContent(ec));
+								var einner:Dynamic = (ej != null && ej.song != null && !Std.isOfType(ej.song, String)) ? ej.song : ej;
+								if (einner != null && einner.stage != null)
+								{
+									var est:String = Std.string(einner.stage).trim();
+									if (est.length > 0) return est;
+								}
+							}
+							catch (_:Dynamic) {}
+						}
+					}
+				}
+			}
 			// V-Slice metadata JSON
 			for (vsRel in ['data/songs', '_merge/data/songs'])
 			{
@@ -3890,17 +3926,39 @@ class OnlineRoomState extends MusicBeatState
 
 			interp.variables.set('FlxSprite', PreviewStageMockSprite);
 			interp.variables.set('FunkinSprite', PreviewStageMockSprite);
+			interp.variables.set('FlxText', PreviewStageMockSprite);
+			interp.variables.set('FlxTextBorderStyle', { NONE: 0, SHADOW: 1, OUTLINE: 2, OUTLINE_FAST: 3 });
+			interp.variables.set('FunkinMemory', { cacheTexture: function(?_:Dynamic) {}, cacheSound: function(?_:Dynamic) {}, clearCache: function() {} });
+			interp.variables.set('CharacterDataParser', { fetchCharacter: function(?_:Dynamic) return null, fetchCharacterData: function(?_:Dynamic) return null });
+			interp.variables.set('CharacterType', { BF: 0, DAD: 1, GF: 2, OTHER: 3 });
 			interp.variables.set('Paths', {
 				image: function(k:Dynamic, ?_:Dynamic):String return k != null ? Std.string(k) : '',
+				file: function(k:Dynamic, ?_:Dynamic):String return k != null ? Std.string(k) : '',
+				font: function(k:Dynamic):String return k != null ? Std.string(k) : '',
+				sound: function(k:Dynamic, ?_:Dynamic):String return k != null ? Std.string(k) : '',
 				getSparrowAtlas: function(k:Dynamic, ?_:Dynamic):String return k != null ? Std.string(k) : ''
 			});
-			interp.variables.set('add', function(obj:Dynamic) pushSpr(obj));
-			interp.variables.set('insert', function(_:Dynamic, obj:Dynamic) pushSpr(obj));
-			interp.variables.set('remove', function(obj:Dynamic, ?_:Dynamic) {
-				if (Std.isOfType(obj, PreviewStageMockSprite)) added.remove(cast obj);
+			interp.variables.set('Assets', {
+				exists: function(?k:Dynamic, ?_:Dynamic):Bool return k != null && Std.string(k).trim().length > 0
 			});
+			interp.variables.set('StringMap', haxe.ds.StringMap);
+			interp.variables.set('PlayState', { instance: null });
+			interp.variables.set('Conductor', { instance: { currentStep: 0, currentBeat: 0, songPosition: 0.0 } });
+			interp.variables.set('Preferences', { downscroll: false });
+			interp.variables.set('FlxMath', flixel.math.FlxMath);
+			var addFn = function(obj:Dynamic) pushSpr(obj);
+			var remFn = function(obj:Dynamic, ?_:Dynamic) {
+				if (Std.isOfType(obj, PreviewStageMockSprite)) added.remove(cast obj);
+			};
+			var refreshFn = function() {};
+			interp.variables.set('add', addFn);
+			interp.variables.set('insert', function(_:Dynamic, obj:Dynamic) pushSpr(obj));
+			interp.variables.set('remove', remFn);
+			interp.variables.set('refresh', refreshFn);
+			interp.variables.set('this', { add: addFn, remove: remFn, refresh: refreshFn });
 			interp.variables.set('FlxG', {
 				width: 1280, height: 720,
+				onMobile: false,
 				random: {
 					bool: function(?_:Dynamic):Bool return false,
 					int: function(a:Int, ?_:Int):Int return a,
@@ -3915,12 +3973,17 @@ class OnlineRoomState extends MusicBeatState
 			interp.variables.set('StringTools', StringTools);
 
 			interp.execute(ast);
+			var bs = interp.variables.get('buildStage');
+			if (Reflect.isFunction(bs))
+			{
+				try { Reflect.callMethod(null, bs, []); } catch (_:Dynamic) {}
+			}
 			var onCr = interp.variables.get('onCreate');
 			if (Reflect.isFunction(onCr))
 			{
 				try { Reflect.callMethod(null, onCr, [null]); } catch (_:Dynamic) { try { Reflect.callMethod(null, onCr, []); } catch (_2:Dynamic) {} }
 			}
-			else
+			else if (!Reflect.isFunction(bs))
 			{
 				var cr = interp.variables.get('create');
 				if (Reflect.isFunction(cr))
@@ -4418,8 +4481,8 @@ class OnlineRoomState extends MusicBeatState
 				var zi:Int = pr.zIndex != null ? Std.int(pr.zIndex) : 0;
 				if (zi >= 350) continue;
 			}
-			var rawImg:String = isVSliceJson
-				? (pr.assetPath != null ? backend.VSliceModCompat.stripLibraryPrefix(Std.string(pr.assetPath)) : '')
+			var rawImg:String = (pr.assetPath != null && Std.string(pr.assetPath).trim().length > 0)
+				? backend.VSliceModCompat.stripLibraryPrefix(Std.string(pr.assetPath))
 				: (pr.image != null ? Std.string(pr.image) : '');
 			rawImg = rawImg.trim();
 			if (rawImg.length == 0 || rawImg.startsWith('#')) continue;
@@ -4471,7 +4534,7 @@ class OnlineRoomState extends MusicBeatState
 			var preKeys:Map<String, Bool> = new Map();
 			for (k in Paths.currentTrackedAssets.keys()) preKeys.set(k, true);
 
-			var createdEntries:Array<{sp:FlxSprite, px:Float, py:Float, sfx:Float, sfy:Float, isFront:Bool}> = [];
+			var createdEntries:Array<{sp:FlxSprite, px:Float, py:Float, sfx:Float, sfy:Float, isFront:Bool, isSolid:Bool}> = [];
 			var beatAnims:Array<{sp:FlxSprite, anim:String}> = [];
 			if (!ClientPrefs.data.onlineHideLobbyStage) try
 			{
@@ -4516,8 +4579,8 @@ class OnlineRoomState extends MusicBeatState
 						if (pt == 'gf') continue;
 						if (passedPsychCharMarker) propIsFront = true;
 					}
-					var rawImg:String = isVSliceJson
-						? (pr.assetPath != null ? backend.VSliceModCompat.stripLibraryPrefix(Std.string(pr.assetPath)) : '')
+					var rawImg:String = (pr.assetPath != null && Std.string(pr.assetPath).trim().length > 0)
+						? backend.VSliceModCompat.stripLibraryPrefix(Std.string(pr.assetPath))
 						: (pr.image != null ? Std.string(pr.image) : '');
 					rawImg = rawImg.trim();
 					var solidColStr:String = (pr.solidColor != null) ? Std.string(pr.solidColor).trim() : '';
@@ -4700,7 +4763,7 @@ class OnlineRoomState extends MusicBeatState
 					var isPxProp = isPixel || (pr.isPixel == true) || (pr.antialiasing == false);
 					sp.antialiasing = isPxProp ? false : ClientPrefs.data.antialiasing;
 					sp.cameras = [camStage];
-					createdEntries.push({sp: sp, px: px, py: py, sfx: sfx, sfy: sfy, isFront: propIsFront});
+					createdEntries.push({sp: sp, px: px, py: py, sfx: sfx, sfy: sfy, isFront: propIsFront, isSolid: (rawImg.length == 0)});
 				}
 			}
 			catch (e:Dynamic)
@@ -4714,9 +4777,12 @@ class OnlineRoomState extends MusicBeatState
 			Mods.onlineStrictCacheOnly = prevStrict;
 			Mods.onlineManifestAllowed = prevAllowed;
 
-			if (!ClientPrefs.data.onlineHideLobbyStage && createdEntries.length == 0)
+			var imageEntryCount:Int = 0;
+			for (ce in createdEntries) if (ce != null && !ce.isSolid) imageEntryCount++;
+			if (!ClientPrefs.data.onlineHideLobbyStage && (createdEntries.length == 0 || imageEntryCount == 0))
 			{
-				OnlineModSync.addTechLog('STAGE_PREVIEW', 'Fallback (0 sprites created) mod=' + safeMod + ' song=' + r.song + ' stage=' + stageId + ' root=' + foundRoot, true);
+				for (ce in createdEntries) if (ce != null && ce.sp != null) try { ce.sp.destroy(); } catch (_:Dynamic) {}
+				OnlineModSync.addTechLog('STAGE_PREVIEW', 'Fallback (0 image sprites created, total=' + createdEntries.length + ') mod=' + safeMod + ' song=' + r.song + ' stage=' + stageId + ' root=' + foundRoot, true);
 				for (k in Paths.currentTrackedAssets.keys())
 					if (!preKeys.exists(k) && !_songStageOwnedKeys.contains(k)) _songStageOwnedKeys.push(k);
 				if (onFallback != null) onFallback();
@@ -8309,14 +8375,14 @@ function spawnIsolatedLobbyChar(
 			: (tagTxt.length * 10.6);
 		plateTxt.autoSize = false;
 
-		// Sleek Miuix floating lobby card (clean gap above head + bold geometric font)
+		// Sleek floating lobby card (clean gap above head + bold geometric font, wide enough for [HOST])
 		var cardH = 88;
 		var avSize = 68;
 		var chipW = 74;
 		var chipH = 24;
 		var cardW:Int = hasAvPhoto
-			? Std.int(Math.max(286, Math.min(358, 10 + avSize + 15 + measuredW + 14 + chipW + 12)))
-			: Std.int(Math.max(210, Math.min(310, measuredW + chipW + 46)));
+			? Std.int(Math.max(286, Math.min(416, 10 + avSize + 15 + measuredW + 14 + chipW + 12)))
+			: Std.int(Math.max(210, Math.min(356, measuredW + chipW + 46)));
 		var cardX = Math.max(8, Math.min(FlxG.width - cardW - 8, Math.round(screenCenterX - cardW * 0.5)));
 		var cardY = Math.max(24, Math.min(_dockY - cardH - 18, Math.round(screenHeadY - cardH - 22)));
 
@@ -8365,9 +8431,46 @@ function spawnIsolatedLobbyChar(
 		var infoX:Float = hasAvPhoto ? (cardX + 10 + avSize + 15) : (cardX + 16);
 		var infoW:Float = Math.max(70, chipX - infoX - 8);
 
+		// Keep username + [HOST]/[PICKER] strictly single-line so it never wraps over the ping row
+		var fitSize:Int = 19;
+		var curMeasuredW:Float = measuredW;
+		if (curMeasuredW > infoW - 2)
+		{
+			for (sz in [17, 15, 14])
+			{
+				fitSize = sz;
+				plateTxt.size = sz;
+				plateTxt.autoSize = true;
+				plateTxt.wordWrap = false;
+				plateTxt.drawFrame(true);
+				curMeasuredW = (plateTxt.textField != null && plateTxt.textField.textWidth > 0) ? Math.ceil(plateTxt.textField.textWidth) : (tagTxt.length * sz * 0.58);
+				if (curMeasuredW <= infoW - 2) break;
+			}
+			if (curMeasuredW > infoW - 2)
+			{
+				var suffix = '';
+				var baseLabel = tagTxt;
+				if (baseLabel.endsWith(' [HOST]')) { suffix = ' [HOST]'; baseLabel = baseLabel.substr(0, baseLabel.length - 7); }
+				else if (baseLabel.endsWith(' [PICKER]')) { suffix = ' [PICKER]'; baseLabel = baseLabel.substr(0, baseLabel.length - 9); }
+				while (baseLabel.length > 3 && curMeasuredW > infoW - 2)
+				{
+					baseLabel = baseLabel.substr(0, baseLabel.length - 1);
+					plateTxt.text = baseLabel + '...' + suffix;
+					plateTxt.autoSize = true;
+					plateTxt.wordWrap = false;
+					plateTxt.drawFrame(true);
+					curMeasuredW = (plateTxt.textField != null && plateTxt.textField.textWidth > 0) ? Math.ceil(plateTxt.textField.textWidth) : (plateTxt.text.length * fitSize * 0.58);
+				}
+			}
+			plateTxt.autoSize = false;
+		}
 		plateTxt.alignment = LEFT;
 		plateTxt.fieldWidth = infoW;
-		plateTxt.setPosition(infoX, cardY + 17);
+		plateTxt.wordWrap = false;
+		if (plateTxt.textField != null) plateTxt.textField.wordWrap = false;
+		plateTxt.drawFrame(true);
+		var pNameH:Float = (plateTxt.textField != null && plateTxt.textField.textHeight > 0) ? plateTxt.textField.textHeight : (fitSize + 4);
+		plateTxt.setPosition(infoX, Math.round(chipY + (chipH - pNameH) * 0.5) - 1);
 		nameplatesGroup.add(plateTxt);
 
 		var pState = resolveCardPingState(playerId);
@@ -8403,11 +8506,11 @@ function spawnIsolatedLobbyChar(
 		plateStatusTxt.y = Math.round(chipY + (chipH - sTh) * 0.5) - 1;
 		nameplatesGroup.add(plateStatusTxt);
 
-		// Miuix frosted-glass overhead download progress bar right above the player card
+		// Frosted-glass overhead download progress bar cleanly above (or below if near top bar) the player card
 		var dlW = Std.int(Math.max(180, Math.min(cardW, 224)));
 		var dlH = 30;
 		var dlX = Math.max(12, Math.min(FlxG.width - dlW - 12, (cardX + cardW * 0.5) - dlW * 0.5));
-		var dlY = Math.max(66, cardY - (dlH + 6));
+		var dlY:Float = (cardY - (dlH + 8) >= 56) ? (cardY - (dlH + 8)) : (cardY + cardH + 8);
 		var dlTrackX = 12;
 		var dlTrackY = dlH - 8;
 		var dlTrackW = dlW - 24;
@@ -13727,10 +13830,6 @@ function spawnIsolatedLobbyChar(
 			}
 			else if (!wheelOpen)
 			{
-				var pressedKey:Int = cast FlxG.keys.firstJustPressed();
-				if (pressedKey >= 65 && pressedKey <= 90)
-					online.OnlineServerExt.onLobbyKeyChar(String.fromCharCode(pressedKey), showNotice, refreshUI);
-
 				var shiftMiss:Bool = FlxG.keys.pressed.SHIFT;
 				var localCoopLobby:Bool = online.LocalCoopManager.isActiveInRoom();
 				if (localCoopLobby)
@@ -14235,6 +14334,9 @@ function spawnIsolatedLobbyChar(
 					scaleCardPart(actor.pingBg);
 					scaleCardPart(actor.pingIcon);
 					scaleCardPart(actor.pingTxt);
+					scaleCardPart(actor.dlBarBg);
+					scaleCardPart(actor.dlBarFill);
+					scaleCardPart(actor.dlBarTxt);
 					_cardZoomScales.set(pid, targetCardScale);
 					_blurDirty = true;
 					_blurSettleTimer = 0.22;
@@ -15354,12 +15456,20 @@ private class PreviewStageMockSprite
 {
 	public var x:Float = 0.0;
 	public var y:Float = 0.0;
+	public var width:Float = 0.0;
+	public var height:Float = 0.0;
+	public var frameWidth:Float = 0.0;
+	public var frameHeight:Float = 0.0;
 	public var alpha:Float = 1.0;
 	public var visible:Bool = true;
 	public var flipX:Bool = false;
 	public var flipY:Bool = false;
 	public var antialiasing:Bool = true;
 	public var zIndex:Int = 0;
+	public var blend:Dynamic = null;
+	public var cameras:Array<Dynamic> = null;
+	public var color:Int = 0xFFFFFFFF;
+	public var text:String = '';
 	public var gw:Float = 0.0;
 	public var gh:Float = 0.0;
 	public var image:String = '';
@@ -15428,7 +15538,16 @@ private class PreviewStageMockSprite
 		this.gh = h != null ? h : 0.0;
 	}
 
-	public function makeGraphic(?w:Int = 1, ?h:Int = 1, ?col:Int = 0):PreviewStageMockSprite return this;
+	public function makeGraphic(?w:Int = 1, ?h:Int = 1, ?col:Int = 0):PreviewStageMockSprite
+	{
+		if (w != null) this.width = w;
+		if (h != null) this.height = h;
+		return this;
+	}
+	public function setPosition(?nx:Float = 0.0, ?ny:Float = 0.0):Void { this.x = nx != null ? nx : 0.0; this.y = ny != null ? ny : 0.0; }
+	public function setFormat(?a:Dynamic, ?b:Dynamic, ?c:Dynamic, ?d:Dynamic, ?e:Dynamic, ?f:Dynamic):PreviewStageMockSprite return this;
+	public function kill():Void {}
+	public function destroy():Void {}
 	public function updateHitbox() {}
 	public function screenCenter(?_:Dynamic):PreviewStageMockSprite return this;
 }

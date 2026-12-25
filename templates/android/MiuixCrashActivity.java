@@ -33,6 +33,7 @@ public class MiuixCrashActivity extends Activity {
 	public static final String EXTRA_TITLE = "crash_title";
 	public static final String EXTRA_ERROR = "crash_error";
 	public static final String EXTRA_PATH = "crash_path";
+	public static final String EXTRA_SERVER_URL = "connected_server_url";
 
 	@Override
 	protected void onCreate(Bundle savedInstanceState) {
@@ -54,6 +55,13 @@ public class MiuixCrashActivity extends Activity {
 		final String cleanTitle = stripEnginePrefix(rawTitle);
 		final String errorText = safeStr(getIntent().getStringExtra(EXTRA_ERROR), "Unknown error");
 		final String dumpPath = safeStr(getIntent().getStringExtra(EXTRA_PATH), "");
+		String srvExtra = safeStr(getIntent().getStringExtra(EXTRA_SERVER_URL), "");
+		if (srvExtra.isEmpty()) {
+			try {
+				srvExtra = safeStr(getSharedPreferences("uli_online_cfg", Context.MODE_PRIVATE).getString("connected_server_url", ""), "");
+			} catch (Exception ignored) {}
+		}
+		final String reportBaseUrl = srvExtra.replaceAll("/+$", "");
 
 		String verName = "5.4";
 		try { verName = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception ignored) {}
@@ -202,26 +210,30 @@ public class MiuixCrashActivity extends Activity {
 							body.put("comment", userComment.length() > 500 ? userComment.substring(0, 500) : userComment);
 							body.put("crashLog", errorText.length() > 6000 ? errorText.substring(0, 6000) : errorText);
 
-							HttpURLConnection conn = (HttpURLConnection) new URL("https://ulisegas-online-server.onrender.com/api/bug-report").openConnection();
-							conn.setRequestMethod("POST");
-							conn.setConnectTimeout(12000);
-							conn.setReadTimeout(12000);
-							conn.setDoOutput(true);
-							conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-							byte[] raw = body.toString().getBytes("UTF-8");
-							OutputStream os = conn.getOutputStream();
-							os.write(raw);
-							os.flush();
-							os.close();
-							int code = conn.getResponseCode();
-							conn.disconnect();
-							if (code >= 200 && code < 300) {
-								sentOk = true;
-								statusMsg = "Report sent. Thanks!";
-							} else if (code == 429) {
-								statusMsg = "Too many reports. Try again later.";
+							if (reportBaseUrl.isEmpty()) {
+								statusMsg = "No server configured to send report.";
 							} else {
-								statusMsg = "Server returned HTTP " + code;
+								HttpURLConnection conn = (HttpURLConnection) new URL(reportBaseUrl + "/api/bug-report").openConnection();
+								conn.setRequestMethod("POST");
+								conn.setConnectTimeout(12000);
+								conn.setReadTimeout(12000);
+								conn.setDoOutput(true);
+								conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+								byte[] raw = body.toString().getBytes("UTF-8");
+								OutputStream os = conn.getOutputStream();
+								os.write(raw);
+								os.flush();
+								os.close();
+								int code = conn.getResponseCode();
+								conn.disconnect();
+								if (code >= 200 && code < 300) {
+									sentOk = true;
+									statusMsg = "Report sent. Thanks!";
+								} else if (code == 429) {
+									statusMsg = "Too many reports. Try again later.";
+								} else {
+									statusMsg = "Server returned HTTP " + code;
+								}
 							}
 						} catch (Exception ex) {
 							statusMsg = "No connection to send the report.";

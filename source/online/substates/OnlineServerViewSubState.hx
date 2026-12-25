@@ -41,7 +41,7 @@ class OnlineServerViewSubState extends MusicBeatSubstate
 	var _pageTxt:FlxText;
 	var _prevBtn:MiuixButton;
 	var _nextBtn:MiuixButton;
-	var _exportBugsBtn:MiuixButton;
+	var _exportBtn:MiuixButton;
 
 	var _activeTab:String = '';
 	var _page:Int = 0;
@@ -141,12 +141,12 @@ class OnlineServerViewSubState extends MusicBeatSubstate
 		}, OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.BTN_SECONDARY_TXT, 11, 12, _camModal), 11);
 		add(_nextBtn);
 
-		_exportBugsBtn = OnlineUiKit.styleMiuixSuccess(new MiuixButton(_mx + _mw - 24 - 210, _my + _mh - 48, 110, 32, 'Export All', function()
+		_exportBtn = OnlineUiKit.styleMiuixSuccess(new MiuixButton(_mx + _mw - 24 - 210, _my + _mh - 48, 110, 32, 'Export All', function()
 		{
-			exportBugReportsToDisk();
+			exportRowsToDisk();
 		}, OnlineUiKit.ACCENT_GREEN, OnlineUiKit.ACCENT_GREEN, 0xFFFFFFFF, 11, 12, _camModal), 11);
-		_exportBugsBtn.visible = false;
-		add(_exportBugsBtn);
+		_exportBtn.visible = false;
+		add(_exportBtn);
 
 		_promptGroup = new FlxGroup();
 		_promptGroup.visible = false;
@@ -246,7 +246,16 @@ class OnlineServerViewSubState extends MusicBeatSubstate
 
 		if (_prevBtn != null) _prevBtn.visible = totalPages > 1 && _page > 0;
 		if (_nextBtn != null) _nextBtn.visible = totalPages > 1 && _page < totalPages - 1;
-		if (_exportBugsBtn != null) _exportBugsBtn.visible = (_activeTab == 'b_rep' && rawRows.length > 0);
+		if (_exportBtn != null)
+		{
+			var canExport:Bool = (data.exportable == true && rawRows.length > 0);
+			_exportBtn.visible = canExport;
+			if (canExport && data.exportLabel != null)
+			{
+				var exLbl = Std.string(data.exportLabel).trim();
+				if (exLbl.length > 0) _exportBtn.setText(exLbl);
+			}
+		}
 		if (_pageTxt != null) _pageTxt.text = rawRows.length > 0 ? '${_page + 1} / $totalPages' : '0 / 0';
 
 		var hasDetailSplit = (_selectedRowId.length > 0);
@@ -303,15 +312,16 @@ class OnlineServerViewSubState extends MusicBeatSubstate
 			if (hasThumb)
 			{
 				var rAvUrl = Std.string(r.avatarUrl);
-				var isEvidence:Bool = rAvUrl.startsWith('/api/report-evidence/');
-				var avBmp = isEvidence
-					? online.OnlineAvatarManager.getCustomUrlBitmap('ev_' + rid, rAvUrl, rAvHash)
+				var isWideImg:Bool = (r.imageMode == 'wide');
+				var useDirectUrl:Bool = isWideImg || (r.avatarDirect == true);
+				var avBmp = useDirectUrl
+					? online.OnlineAvatarManager.getCustomUrlBitmap('img_' + rid, rAvUrl, rAvHash)
 					: online.OnlineAvatarManager.getBitmap(rid, rAvHash, rAvPend);
 				var thumbCx:Float = _mx + 24 + 42;
 				var thumbCy = ry + rowH * 0.5;
-				var tCol:Int = isEvidence ? 0xFFF59E0B : (rAvPend ? 0xFFF59E0B : OnlineUiKit.ACCENT_CYAN);
+				var tCol:Int = isWideImg ? 0xFFF59E0B : (rAvPend ? 0xFFF59E0B : OnlineUiKit.ACCENT_CYAN);
 				if (avBmp != null)
-					_rowsGroup.add(online.OnlineAvatarManager.makeSquirclePhotoSprite(thumbCx, thumbCy, 62, avBmp, 'adm_' + rid + '_' + rAvHash, tCol, OnlineUiKit.BG_CARD, _camModal));
+					_rowsGroup.add(online.OnlineAvatarManager.makeSquirclePhotoSprite(thumbCx, thumbCy, 62, avBmp, 'srv_' + rid + '_' + rAvHash, tCol, OnlineUiKit.BG_CARD, _camModal));
 				else
 					_rowsGroup.add(online.OnlineAvatarManager.makeSquircleFrame(thumbCx, thumbCy, 62, tCol, OnlineUiKit.BG_CARD, _camModal));
 			}
@@ -391,13 +401,14 @@ class OnlineServerViewSubState extends MusicBeatSubstate
 			{
 				var selUid:String = selectedRow.id != null ? Std.string(selectedRow.id) : '';
 				var selUrl = Std.string(selectedRow.avatarUrl);
-				var isEvidence:Bool = selUrl.startsWith('/api/report-evidence/');
+				var isWideImg:Bool = (selectedRow.imageMode == 'wide');
+				var useDirectUrl:Bool = isWideImg || (selectedRow.avatarDirect == true);
 				var selPend = (selectedRow.avatarPending == true);
-				var selBmp = isEvidence
-					? online.OnlineAvatarManager.getCustomUrlBitmap('ev_' + selUid, selUrl, selAvHash)
+				var selBmp = useDirectUrl
+					? online.OnlineAvatarManager.getCustomUrlBitmap('img_' + selUid, selUrl, selAvHash)
 					: online.OnlineAvatarManager.getBitmap(selUid, selAvHash, selPend);
-				var pCol:Int = (isEvidence || selPend) ? 0xFFF59E0B : OnlineUiKit.ACCENT_CYAN;
-				if (isEvidence)
+				var pCol:Int = (isWideImg || selPend) ? 0xFFF59E0B : OnlineUiKit.ACCENT_CYAN;
+				if (isWideImg)
 				{
 					var boxW = Std.int(Math.min(detailW - 24, 240));
 					var boxH = 132;
@@ -406,7 +417,7 @@ class OnlineServerViewSubState extends MusicBeatSubstate
 					_detailGroup.add(OnlineUiKit.makeGlassPanel(boxX, boxY, boxW, boxH, 0xFF0B101E, 10, pCol, 1.4, false, _camModal));
 					if (selBmp != null)
 					{
-						var evSpr = new FlxSprite(0, 0).loadGraphic(selBmp, false, 0, 0, false, 'admev_' + selUid + '_' + selAvHash);
+						var evSpr = new FlxSprite(0, 0).loadGraphic(selBmp, false, 0, 0, false, 'srvimg_' + selUid + '_' + selAvHash);
 						var sc = Math.min((boxW - 10) / Math.max(1, selBmp.width), (boxH - 10) / Math.max(1, selBmp.height));
 						evSpr.scale.set(sc, sc);
 						evSpr.updateHitbox();
@@ -418,7 +429,7 @@ class OnlineServerViewSubState extends MusicBeatSubstate
 					}
 					else
 					{
-						_detailGroup.add(MiuixUI.makeText(boxX, boxY + 54, boxW, 'Loading skin evidence...', 11, OnlineUiKit.TXT_MUTED, false, CENTER, _camModal));
+						_detailGroup.add(MiuixUI.makeText(boxX, boxY + 54, boxW, 'Loading image...', 11, OnlineUiKit.TXT_MUTED, false, CENTER, _camModal));
 					}
 					detTextY = boxY + boxH + 8;
 				}
@@ -426,7 +437,7 @@ class OnlineServerViewSubState extends MusicBeatSubstate
 				{
 					var avCenterY:Float = detTextY + 56;
 					if (selBmp != null)
-						_detailGroup.add(online.OnlineAvatarManager.makeSquirclePhotoSprite(dx + detailW * 0.5, avCenterY, 108, selBmp, 'admbig_' + selUid + '_' + selAvHash, pCol, 0xFF0A0D18, _camModal));
+						_detailGroup.add(online.OnlineAvatarManager.makeSquirclePhotoSprite(dx + detailW * 0.5, avCenterY, 108, selBmp, 'srvbig_' + selUid + '_' + selAvHash, pCol, 0xFF0A0D18, _camModal));
 					else
 						_detailGroup.add(online.OnlineAvatarManager.makeSquircleFrame(dx + detailW * 0.5, avCenterY, 108, pCol, 0xFF0A0D18, _camModal));
 					detTextY = avCenterY + 60;
@@ -587,14 +598,14 @@ class OnlineServerViewSubState extends MusicBeatSubstate
 		_promptGroup.active = false;
 	}
 
-	function exportBugReportsToDisk()
+	function exportRowsToDisk()
 	{
 		#if sys
 		var data = OnlineServerExt.srvViewData;
 		var rawRows:Array<Dynamic> = (data != null && Std.isOfType(data.rows, Array)) ? cast data.rows : [];
 		if (rawRows.length == 0)
 		{
-			if (_noticeTxt != null) { _noticeTxt.color = OnlineUiKit.ACCENT_RED_TXT; _noticeTxt.text = 'No bug reports to export.'; }
+			if (_noticeTxt != null) { _noticeTxt.color = OnlineUiKit.ACCENT_RED_TXT; _noticeTxt.text = 'No items to export.'; }
 			return;
 		}
 		try
@@ -610,11 +621,11 @@ class OnlineServerViewSubState extends MusicBeatSubstate
 			{
 				var desk = userProf.trim().replace('\\', '/') + '/Desktop';
 				if (sys.FileSystem.exists(desk) && sys.FileSystem.isDirectory(desk))
-					baseDir = desk + '/bugreports';
+					baseDir = desk + '/uli_exports';
 			}
 			#end
 			if (baseDir.length == 0)
-				baseDir = mobile.StorageUtil.getStorageDirectory() + 'bugreports';
+				baseDir = mobile.StorageUtil.getStorageDirectory() + 'uli_exports';
 
 			var outDir = baseDir + '/export_' + stamp;
 			if (!sys.FileSystem.exists(baseDir)) sys.FileSystem.createDirectory(baseDir);
@@ -626,23 +637,23 @@ class OnlineServerViewSubState extends MusicBeatSubstate
 			{
 				var r = rawRows[i];
 				if (r == null) continue;
-				var rid:String = (r.id != null) ? Std.string(r.id) : ('bug_' + i);
+				var rid:String = (r.id != null) ? Std.string(r.id) : ('item_' + i);
 				var title:String = (r.title != null) ? Std.string(r.title) : rid;
 				var sub:String = (r.subtitle != null) ? Std.string(r.subtitle) : '';
 				var detail:String = (r.detail != null) ? Std.string(r.detail) : '';
 				exported.push({id: rid, title: title, subtitle: sub, detail: detail});
 
 				var safeId = safeFileRe.replace(rid, '_');
-				if (safeId.length == 0) safeId = 'bug_' + i;
+				if (safeId.length == 0) safeId = 'item_' + i;
 				var txtContent = 'ID: $rid\nTitle: $title\nMeta: $sub\n\n--- Details ---\n$detail\n';
 				sys.io.File.saveContent('$outDir/${p2(i + 1)}_$safeId.txt', txtContent);
 			}
-			sys.io.File.saveContent('$outDir/all_bug_reports.json', haxe.Json.stringify({exportedAt: stamp, count: exported.length, reports: exported}, '  '));
+			sys.io.File.saveContent('$outDir/all_items.json', haxe.Json.stringify({exportedAt: stamp, count: exported.length, items: exported}, '  '));
 			FlxG.sound.play(Paths.sound('confirmMenu'), 0.6);
 			if (_noticeTxt != null)
 			{
 				_noticeTxt.color = 0xFF4AE886;
-				_noticeTxt.text = 'Exported ${exported.length} reports -> $outDir';
+				_noticeTxt.text = 'Exported ${exported.length} items -> $outDir';
 			}
 		}
 		catch (e:Dynamic)

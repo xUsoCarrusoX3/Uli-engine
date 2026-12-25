@@ -3813,11 +3813,21 @@ class PlayState extends MusicBeatState
 				videoCutscene.play();
 			return videoCutscene;
 		}
-		#if (LUA_ALLOWED || HSCRIPT_ALLOWED)
-		else addTextToDebug("Video not found: " + fileName, FlxColor.RED);
-		#else
-		else FlxG.log.error("Video not found: " + fileName);
-		#end
+		else
+		{
+			#if (LUA_ALLOWED || HSCRIPT_ALLOWED)
+			addTextToDebug("Video not found: " + fileName, FlxColor.RED);
+			#else
+			FlxG.log.error("Video not found: " + fileName);
+			#end
+			if (!forMidSong)
+			{
+				videoCutscene = null;
+				canPause = true;
+				inCutscene = false;
+				startAndEnd();
+			}
+		}
 		#else
 		FlxG.log.warn('Platform not supported!');
 		startAndEnd();
@@ -4924,6 +4934,27 @@ class PlayState extends MusicBeatState
 			}
 		}
 	
+		var ghostNoteBuckets:Map<String, Array<Note>> = new Map();
+		inline function ghostBucketKey(col:Int, mustHit:Bool, nt:String, tFloor:Int):String
+			return col + '|' + (mustHit ? '1' : '0') + '|' + nt + '|' + tFloor;
+		inline function addGhostBucket(n:Note):Void
+		{
+			var k:String = ghostBucketKey(n.noteData, n.mustPress, n.noteType, Math.floor(n.strumTime));
+			var arr:Array<Note> = ghostNoteBuckets.get(k);
+			if (arr == null)
+			{
+				arr = [];
+				ghostNoteBuckets.set(k, arr);
+			}
+			arr.push(n);
+		}
+		inline function removeGhostBucket(n:Note):Void
+		{
+			var k:String = ghostBucketKey(n.noteData, n.mustPress, n.noteType, Math.floor(n.strumTime));
+			var arr:Array<Note> = ghostNoteBuckets.get(k);
+			if (arr != null) arr.remove(n);
+		}
+
 		if (sectionsData != null)
 		for (section in sectionsData)
 		{
@@ -4949,20 +4980,31 @@ class PlayState extends MusicBeatState
 				var gottaHitNote = (songNotes[1] < totalColumns);
 
 				if (i != 0) {
-					// CLEAR ANY POSSIBLE GHOST NOTES
-					for (evilNote in unspawnNotes) {
-						var matches = (noteColumn == evilNote.noteData && gottaHitNote == evilNote.mustPress && evilNote.noteType == noteType);
-						if (matches && Math.abs(spawnTime - evilNote.strumTime) < flixel.math.FlxMath.EPSILON) {
-							if (evilNote.tail.length > 0)
-								for (tail in evilNote.tail)
-								{
-									tail.destroy();
-									unspawnNotes.remove(tail);
-								}
-							evilNote.destroy();
-							unspawnNotes.remove(evilNote);
-							ghostNotesCaught++;
-							//continue;
+					// CLEAR ANY POSSIBLE GHOST NOTES (O(1) bucket lookup matching original tolerance)
+					var tBase:Int = Math.floor(spawnTime);
+					for (off in -1...2)
+					{
+						var bucket:Array<Note> = ghostNoteBuckets.get(ghostBucketKey(noteColumn, gottaHitNote, noteType, tBase + off));
+						if (bucket == null || bucket.length == 0) continue;
+						var bi:Int = bucket.length - 1;
+						while (bi >= 0)
+						{
+							var evilNote:Note = bucket[bi--];
+							if (evilNote == null) continue;
+							if (Math.abs(spawnTime - evilNote.strumTime) < flixel.math.FlxMath.EPSILON)
+							{
+								if (evilNote.tail.length > 0)
+									for (tail in evilNote.tail)
+									{
+										removeGhostBucket(tail);
+										tail.destroy();
+										unspawnNotes.remove(tail);
+									}
+								removeGhostBucket(evilNote);
+								evilNote.destroy();
+								unspawnNotes.remove(evilNote);
+								ghostNotesCaught++;
+							}
 						}
 					}
 				}
@@ -4979,6 +5021,7 @@ class PlayState extends MusicBeatState
 	
 				swagNote.scrollFactor.set();
 				unspawnNotes.push(swagNote);
+				addGhostBucket(swagNote);
 
 				var curStepCrochet = 60 / daBpm * 1000 / 4.0;
 				var roundSus = Math.round(swagNote.sustainLength / curStepCrochet);
@@ -4998,6 +5041,7 @@ class PlayState extends MusicBeatState
 						sustainNote.scrollFactor.set();
 						sustainNote.parent = swagNote;
 						unspawnNotes.push(sustainNote);
+						addGhostBucket(sustainNote);
 						swagNote.tail.push(sustainNote);
 
 						sustainNote.correctionOffset = swagNote.height / 2;
@@ -9421,7 +9465,7 @@ class PlayState extends MusicBeatState
 		if (pauseCloseCooldown > 0) pauseCloseCooldown -= elapsed;
 		var androidBackPause:Bool = #if android (FlxG.android.justReleased.BACK || FlxG.keys.justPressed.ESCAPE) #else false #end;
 		var chatBlocksPause:Bool = (onlineChat != null && onlineChat.isInputActive()) || (onlineEmoteWheel != null && onlineEmoteWheel.isOpen);
-		var allowVSliceCutscenePause:Bool = (!isOnlineMatch() && isVSliceSession() && inCutscene && videoCutscene != null);
+		var allowVSliceCutscenePause:Bool = (!isOnlineMatch() && isVSliceSession() && inCutscene);
 		// ENTER is bound to both ACCEPT and PAUSE by default
 		var cutscenePauseBlockedByEnter = (inCutscene && isVSliceSession() && FlxG.keys.justPressed.ENTER && !FlxG.keys.justPressed.ESCAPE);
 		if (subState == null && pauseCloseCooldown <= 0 && !chatBlocksPause && ((controls.PAUSE && !cutscenePauseBlockedByEnter) || androidBackPause) && (startedCountdown || !startingSong || isOnlineMatch() || allowVSliceCutscenePause) && canPause)
@@ -14083,6 +14127,7 @@ public var transitioning = false;
 		}
 
 		hscriptArray = null;
+		psychlua.HScript.clearCustomStaticClassScripts();
 		psychlua.HScript.CustomInterp.shaderUniformMap.clear();
 		psychlua.HScript.CustomInterp.characterVarsMap.clear();
 		psychlua.HScript.CustomInterp.destroyedBasicsMap.clear();

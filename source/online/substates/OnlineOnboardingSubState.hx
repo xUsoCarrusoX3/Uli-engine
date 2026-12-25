@@ -99,7 +99,7 @@ class OnlineOnboardingSubState extends MusicBeatSubstate
 		var innerX:Float = mx + 32;
 		var innerW:Int = mw - 64;
 
-		_contentGroup.add(OnlineUiKit.makeGlassPanel(mx, my, mw, mh, OnlineUiKit.BG_PANEL_SOLID, 22, OnlineUiKit.BORDER_SUBTLE, 1.0, false, _camModal));
+		_contentGroup.add(OnlineUiKit.makeGlassPanel(mx, my, mw, mh, 0xD8121622, 24, 0x4EFFFFFF, 1.15, false, _camModal));
 
 		var isStep0 = (stepIdx == 0);
 		var badgeTxt:String = isStep0
@@ -114,7 +114,7 @@ class OnlineOnboardingSubState extends MusicBeatSubstate
 
 		var bodyY:Float = my + 124;
 		var bodyH = 136;
-		_contentGroup.add(OnlineUiKit.makeGlassPanel(innerX, bodyY, innerW, bodyH, OnlineUiKit.BG_INSET, 14, OnlineUiKit.BORDER_SUBTLE, 1.0, false, _camModal));
+		_contentGroup.add(OnlineUiKit.makeGlassPanel(innerX, bodyY, innerW, bodyH, 0x1EFFFFFF, 16, 0x2CFFFFFF, 1.0, false, _camModal));
 
 		var mainBodyStr:String = isStep0
 			? tr('online_onboard_skins_body',

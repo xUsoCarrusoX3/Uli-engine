@@ -580,6 +580,7 @@ class LoadingState extends MusicBeatState
 					else
 					{
 						Paths.cacheBitmap(u.cacheKey, null, u.bitmap, !u.cacheKey.contains('icons/'), u.cacheKey);
+						enqueueAtlasPrebuild(u.cacheKey);
 					}
 				}
 				decodedCount++;
@@ -623,7 +624,10 @@ class LoadingState extends MusicBeatState
 		if (u.cneAssetId != null)
 			backend.CNECompact.CneAssets.cacheExternalBitmap(u.cneAssetId, bmp);
 		else
+		{
 			Paths.cacheBitmap(u.cacheKey, null, bmp, true, u.cacheKey);
+			enqueueAtlasPrebuild(u.cacheKey);
+		}
 
 		_ldImagesCount++;
 		_ldSlicedCount++;
@@ -653,6 +657,8 @@ class LoadingState extends MusicBeatState
 	static var pendingDecodedImages:Int = 0;
 	static var pendingMainSounds:Array<{file:String, baseFile:String, bytes:haxe.io.Bytes, cneId:String, label:String, #if cpp pcmPtr:cpp.UInt64, pcmLen:Int, pcmCh:Int, pcmRate:Int #end}> = [];
 	static var pendingMainShaders:Array<{name:String, frag:String, vert:String}> = [];
+	static var _pendingXmlByCacheKey:Map<String, String> = new Map();
+	static var pendingMainAtlases:Array<{cacheKey:String, xml:String}> = [];
 	static var _queuedShaderNames:Map<String, Bool> = new Map();
 	static var _preExistingImageKeys:Map<String, Bool> = new Map();
 	static var _preExistingSoundKeys:Map<String, Bool> = new Map();
@@ -1013,6 +1019,7 @@ class LoadingState extends MusicBeatState
 	#end
 	override function create()
 	{
+		_startedOnlineMatch = online.OnlineManager.isInMatch();
 		if (silentNonIntrusive)
 		{
 			FlxTransitionableState.skipNextTransIn = true;
@@ -1026,7 +1033,7 @@ class LoadingState extends MusicBeatState
 		if (freeplayMode)
 		{
 			Paths.clearStoredMemory();
-			Paths.clearUnusedMemory();
+			Paths.clearUnusedMemory(true);
 			FreeplayState.clearedForFreeplay = true;
 		}
 		persistentUpdate = true;
@@ -1608,6 +1615,8 @@ class LoadingState extends MusicBeatState
 		codenameBitmapTargets.clear();
 		pendingMainSounds = [];
 		pendingMainShaders = [];
+		_pendingXmlByCacheKey.clear();
+		pendingMainAtlases = [];
 		_queuedShaderNames.clear();
 		_preExistingImageKeys.clear();
 		_preExistingSoundKeys.clear();
@@ -1644,6 +1653,43 @@ class LoadingState extends MusicBeatState
 		{
 			MusicBeatState.switchState(new FreeplayState());
 		}
+	}
+
+	function abortOnlineLoadingToLobby()
+	{
+		if (transitioning || _cancelTriggered) return;
+		_pendingDefaultExitFade = false;
+		_cancelTriggered = true;
+		transitioning = true;
+		dontUpdate = true;
+		finishedLoading = true;
+		loadSessionId++;
+		_disposeActiveUpload();
+		_clearPendingNativeBitmaps();
+		loaded = 0;
+		loadMax = 0;
+		decodedCount = 0;
+		decodeTotal = 0;
+		initialThreadCompleted = true;
+		isIntrusive = false;
+		mutex.acquire();
+		requestedBitmapBytes.clear();
+		pendingDecodedImages = 0;
+		originalBitmapKeys.clear();
+		codenameBitmapTargets.clear();
+		pendingMainSounds = [];
+		pendingMainShaders = [];
+		_pendingXmlByCacheKey.clear();
+		pendingMainAtlases = [];
+		_queuedShaderNames.clear();
+		_preExistingImageKeys.clear();
+		_preExistingSoundKeys.clear();
+		mutex.release();
+		FlxG.sound.playMusic(Paths.music('freakyMenu'));
+		if (online.OnlineManager.connected && online.OnlineManager.room != null)
+			MusicBeatState.switchState(new online.states.OnlineRoomState());
+		else
+			MusicBeatState.switchState(new online.states.OnlineMenuState());
 	}
 
 	function collectScriptLoadingBg()
@@ -1846,6 +1892,7 @@ class LoadingState extends MusicBeatState
 	}
 
 	var transitioning:Bool = false;
+	var _startedOnlineMatch:Bool = false;
 	var _readyFramesRendered:Int = 0;
 	var _allAssetsReady:Bool = false;
 	var _lastPercentStr:String = '';
@@ -1854,6 +1901,11 @@ class LoadingState extends MusicBeatState
 	{
 		super.update(elapsed);
 		if (dontUpdate) return;
+		if (_startedOnlineMatch && !online.OnlineManager.isInMatch())
+		{
+			abortOnlineLoadingToLobby();
+			return;
+		}
 
 		if (silentNonIntrusive)
 		{
@@ -2224,6 +2276,11 @@ class LoadingState extends MusicBeatState
 	function onLoad()
 	{
 		if (_cancelTriggered) return;
+		if (_startedOnlineMatch && !online.OnlineManager.isInMatch())
+		{
+			abortOnlineLoadingToLobby();
+			return;
+		}
 		backend.DebugTrace.code('LD:ONLOAD_IN');
 		_loaded();
 
@@ -2263,6 +2320,8 @@ class LoadingState extends MusicBeatState
 		codenameBitmapTargets.clear();
 		pendingMainSounds = [];
 		pendingMainShaders = [];
+		_pendingXmlByCacheKey.clear();
+		pendingMainAtlases = [];
 		_queuedShaderNames.clear();
 		_preExistingImageKeys.clear();
 		_preExistingSoundKeys.clear();
@@ -2480,6 +2539,8 @@ class LoadingState extends MusicBeatState
 				var upStart:Float = haxe.Timer.stamp();
 				if (bitmap == null || Paths.cacheBitmap(item.cacheKey, null, bitmap, allowGpuDecode, item.cacheKey) == null)
 					trace('failed to cache image ${item.cacheKey}');
+				else
+					enqueueAtlasPrebuild(item.cacheKey);
 				var uploadMs:Float = (haxe.Timer.stamp() - upStart) * 1000.0;
 				_ldImagesCount++;
 				_ldTotalDecodeMs += decodeMs;
@@ -2619,6 +2680,7 @@ class LoadingState extends MusicBeatState
 		}
 
 		// drain GPU shader precompilation on the MAIN GL THREAD (1 shader per frame when no image/sound work ran)
+		var didShaderWork:Bool = false;
 		if (!didImageWork && soundBatch.length == 0 && (haxe.Timer.stamp() - startT) < getFrameUploadBudgetSec())
 		{
 			var shJob:{name:String, frag:String, vert:String} = null;
@@ -2628,6 +2690,7 @@ class LoadingState extends MusicBeatState
 			mutex.release();
 			if (shJob != null)
 			{
+				didShaderWork = true;
 				_ldLastCheckTag = 'shader:' + shJob.name;
 				var shT0:Float = haxe.Timer.stamp();
 				var shOk:Bool = shaders.ErrorHandledShader.ErrorHandledRuntimeShader.precompileGL(shJob.name, shJob.frag, shJob.vert);
@@ -2635,6 +2698,21 @@ class LoadingState extends MusicBeatState
 				if (shMs >= 1.0 || !shOk)
 					backend.DebugTrace.code('LD:SHADER', '${shJob.name} dt=${_ldRound1(shMs)}ms ok=$shOk');
 				lastLoadedAsset = 'shader ${shJob.name}';
+			}
+		}
+
+		// pre-parse Sparrow XMLs into FlxAtlasFrames cache (1 atlas per frame) so PlayState char creation hits cache in 0ms
+		if (!didImageWork && soundBatch.length == 0 && !didShaderWork && (haxe.Timer.stamp() - startT) < getFrameUploadBudgetSec())
+		{
+			var aJob:{cacheKey:String, xml:String} = null;
+			mutex.acquire();
+			if (pendingMainAtlases.length > 0)
+				aJob = pendingMainAtlases.shift();
+			mutex.release();
+			if (aJob != null)
+			{
+				_ldLastCheckTag = 'atlas:' + aJob.cacheKey;
+				Paths.prebuildSparrowAtlas(aJob.cacheKey, aJob.xml);
 			}
 		}
 
@@ -2647,7 +2725,8 @@ class LoadingState extends MusicBeatState
 		#end
 		var hasPendingSounds = (pendingMainSounds.length > 0);
 		var hasPendingShaders = (pendingMainShaders.length > 0);
-		var isDone = (loaded >= loadMax && initialThreadCompleted && !hasPendingBitmaps && !hasPendingNative && !hasPendingSounds && !hasPendingShaders && _activeUpload == null);
+		var hasPendingAtlases = (pendingMainAtlases.length > 0);
+		var isDone = (loaded >= loadMax && initialThreadCompleted && !hasPendingBitmaps && !hasPendingNative && !hasPendingSounds && !hasPendingShaders && !hasPendingAtlases && _activeUpload == null);
 		mutex.release();
 		return isDone;
 	}
@@ -2765,6 +2844,8 @@ class LoadingState extends MusicBeatState
 		codenameBitmapTargets.clear();
 		pendingMainSounds = [];
 		pendingMainShaders = [];
+		_pendingXmlByCacheKey.clear();
+		pendingMainAtlases = [];
 		_queuedShaderNames.clear();
 		_preExistingImageKeys.clear();
 		_preExistingSoundKeys.clear();
@@ -3334,6 +3415,8 @@ class LoadingState extends MusicBeatState
 		codenameBitmapTargets.clear();
 		pendingMainSounds = [];
 		pendingMainShaders = [];
+		_pendingXmlByCacheKey.clear();
+		pendingMainAtlases = [];
 		_queuedShaderNames.clear();
 		_preExistingImageKeys = new Map();
 		for (k in Paths.currentTrackedAssets.keys())
@@ -4317,9 +4400,15 @@ class LoadingState extends MusicBeatState
 			#end
 			} // end !vocalsOnly
 	
+			var hasCustomVocalsFile:Bool = false;
 			if (prefixVocals != null && character.vocals_file != null && character.vocals_file.length > 0)
 			{
-				snds.push(prefixVocals + "-" + character.vocals_file);
+				var customVocKey:String = prefixVocals + "-" + character.vocals_file;
+				if (Paths.fileExists('$customVocKey.${Paths.SOUND_EXT}', SOUND, false, 'songs'))
+				{
+					snds.push(customVocKey);
+					hasCustomVocalsFile = true;
+				}
 			}
 
 			mutex.acquire();
@@ -4327,7 +4416,7 @@ class LoadingState extends MusicBeatState
 				imagesToPrepare.push(i);
 			for (s in snds)
 				songsToPrepare.push(s);
-			if (prefixVocals != null && character.vocals_file != null && character.vocals_file.length > 0 && char == PlayState.SONG.player1)
+			if (hasCustomVocalsFile && char == PlayState.SONG.player1)
 				dontPreloadDefaultVoices = true;
 			mutex.release();
 		}
@@ -4414,6 +4503,19 @@ class LoadingState extends MusicBeatState
 		return null;
 	}
 
+	static function enqueueAtlasPrebuild(cacheKey:String)
+	{
+		if (cacheKey == null) return;
+		mutex.acquire();
+		var xTxt:String = _pendingXmlByCacheKey.get(cacheKey);
+		if (xTxt != null)
+		{
+			_pendingXmlByCacheKey.remove(cacheKey);
+			pendingMainAtlases.push({cacheKey: cacheKey, xml: xTxt});
+		}
+		mutex.release();
+	}
+
 	static function preloadGraphic(key:String, ?modDir:String):Null<Bool>
 	{
 		try {
@@ -4449,6 +4551,25 @@ class LoadingState extends MusicBeatState
 			if (FileSystem.exists(file))
 			{
 				var session:Int = loadSessionId;
+				if (!cacheKey.contains('icons/'))
+				{
+					var xmlSibling:String = haxe.io.Path.withoutExtension(file) + '.xml';
+					if (FileSystem.exists(xmlSibling))
+					{
+						try
+						{
+							var xTxt:String = File.getContent(xmlSibling);
+							if (xTxt != null && xTxt.contains('<SubTexture'))
+							{
+								mutex.acquire();
+								if (session == loadSessionId)
+									_pendingXmlByCacheKey.set(cacheKey, xTxt);
+								mutex.release();
+							}
+						}
+						catch (_:Dynamic) {}
+					}
+				}
 				waitImageQueueSlot(session);
 				if (session != loadSessionId) return null;
 				var bytes:haxe.io.Bytes = sys.io.File.getBytes(file);

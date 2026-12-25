@@ -302,8 +302,8 @@ class ModImporter
 			var errOut = "";
 			var code = -1;
 
-			#if windows
 			var lowArc = archivePath.toLowerCase();
+			#if windows
 			var unrarPath:String = getUnrarPath();
 			if (lowArc.endsWith('.rar') && unrarPath != null)
 			{
@@ -311,6 +311,58 @@ class ModImporter
 				out = res.stdout;
 				errOut = res.stderr;
 				code = res.code;
+			}
+			#else
+			if (lowArc.endsWith('.zip'))
+			{
+				var res = runProcessNoWindow('unzip', ['-Z1', archivePath]);
+				out = res.stdout;
+				errOut = res.stderr;
+				code = res.code;
+				if (code != 0 || out.trim().length == 0)
+				{
+					try
+					{
+						var inp = sys.io.File.read(archivePath, true);
+						var zEntries = haxe.zip.Reader.readZip(inp);
+						inp.close();
+						var buf = new StringBuf();
+						for (ze in zEntries)
+							if (ze.fileName != null && ze.fileName.length > 0)
+								buf.add(ze.fileName + '\n');
+						out = buf.toString();
+						errOut = '';
+						code = 0;
+					}
+					catch (ze:Dynamic)
+					{
+						errOut = Std.string(ze);
+					}
+				}
+			}
+			else if (lowArc.endsWith('.rar') || lowArc.endsWith('.7z'))
+			{
+				var res = runProcessNoWindow('7z', ['l', '-ba', '-slt', archivePath]);
+				if (res.code == 0 && res.stdout.trim().length > 0)
+				{
+					var buf = new StringBuf();
+					for (l in res.stdout.replace('\r', '').split('\n'))
+						if (l.startsWith('Path = ') && l.length > 7)
+							buf.add(l.substr(7) + '\n');
+					var listed = buf.toString();
+					var firstNl = listed.indexOf('\n');
+					if (firstNl >= 0) listed = listed.substr(firstNl + 1);
+					out = listed;
+					errOut = res.stderr;
+					code = 0;
+				}
+				else if (lowArc.endsWith('.rar'))
+				{
+					var ur = runProcessNoWindow('unrar', ['lb', archivePath]);
+					out = ur.stdout;
+					errOut = ur.stderr;
+					code = ur.code;
+				}
 			}
 			#end
 
@@ -605,6 +657,27 @@ class ModImporter
 						runProcessNoWindow(unrarPath, ['x', '-y', archivePath, previewDir]);
 						extractedPreview = true;
 					}
+					#else
+					if (lowArc.endsWith('.zip'))
+					{
+						var r = runProcessNoWindow('unzip', ['-o', '-q', archivePath, rawItem, '-d', previewDir]);
+						if (r.code == 0) extractedPreview = true;
+						else
+						{
+							var r7 = runProcessNoWindow('7z', ['x', '-y', '-o' + previewDir, archivePath, rawItem]);
+							if (r7.code == 0) extractedPreview = true;
+						}
+					}
+					else if (lowArc.endsWith('.7z') || lowArc.endsWith('.rar'))
+					{
+						var r7 = runProcessNoWindow('7z', ['x', '-y', '-o' + previewDir, archivePath, rawItem]);
+						if (r7.code == 0) extractedPreview = true;
+						else if (lowArc.endsWith('.rar'))
+						{
+							var ru = runProcessNoWindow('unrar', ['x', '-y', archivePath, rawItem, previewDir]);
+							if (ru.code == 0) extractedPreview = true;
+						}
+					}
 					#end
 					if (!extractedPreview)
 					{
@@ -780,8 +853,8 @@ class ModImporter
 		var extractedOk = false;
 		var errOut = "";
 
-		#if windows
 		var lowArc = info.archivePath.toLowerCase();
+		#if windows
 		var unrarPath:String = getUnrarPath();
 		if (lowArc.endsWith('.rar') && unrarPath != null)
 		{
@@ -790,6 +863,39 @@ class ModImporter
 				var res = runProcessNoWindow(unrarPath, ['x', '-y', info.archivePath, stageDir]);
 				errOut = res.stderr;
 				if (res.code == 0) extractedOk = true;
+			}
+			catch (_:Dynamic) {}
+		}
+		#else
+		if (lowArc.endsWith('.zip'))
+		{
+			try
+			{
+				var res = runProcessNoWindow('unzip', ['-o', '-q', info.archivePath, '-d', stageDir]);
+				errOut = res.stderr;
+				if (res.code == 0) extractedOk = true;
+				else
+				{
+					var r7 = runProcessNoWindow('7z', ['x', '-y', '-o' + stageDir, info.archivePath]);
+					if (r7.stderr != null && r7.stderr.trim().length > 0) errOut = r7.stderr;
+					if (r7.code == 0) extractedOk = true;
+				}
+			}
+			catch (_:Dynamic) {}
+		}
+		else if (lowArc.endsWith('.7z') || lowArc.endsWith('.rar'))
+		{
+			try
+			{
+				var r7 = runProcessNoWindow('7z', ['x', '-y', '-o' + stageDir, info.archivePath]);
+				errOut = r7.stderr;
+				if (r7.code == 0) extractedOk = true;
+				else if (lowArc.endsWith('.rar'))
+				{
+					var ru = runProcessNoWindow('unrar', ['x', '-y', info.archivePath, stageDir]);
+					if (ru.stderr != null && ru.stderr.trim().length > 0) errOut = ru.stderr;
+					if (ru.code == 0) extractedOk = true;
+				}
 			}
 			catch (_:Dynamic) {}
 		}
@@ -825,13 +931,11 @@ class ModImporter
 			}
 			catch (_:Dynamic) {}
 
-			#if windows
 			if (!fallbackOk)
 			{
-				var lowArc = info.archivePath.toLowerCase();
 				if (lowArc.endsWith('.zip'))
 				{
-					// fallback 1: pure Haxe zip reader (avoids Windows bsdtar huffman table bugs)
+					// fallback 1: pure Haxe zip reader (avoids Windows bsdtar huffman table bugs & missing Linux unzip)
 					try
 					{
 						deleteDirRecursive(stageDir);
@@ -864,6 +968,7 @@ class ModImporter
 					{
 						fallbackOk = false;
 					}
+					#if windows
 					// fallback 2:.NET ZipFile via PowerShell (handles Deflate64 / Zip64 edge cases)
 					if (!fallbackOk)
 					{
@@ -883,9 +988,9 @@ class ModImporter
 						}
 						catch (_:Dynamic) {}
 					}
+					#end
 				}
 			}
-			#end
 			if (!fallbackOk)
 			{
 				deleteDirRecursive(stageDir);
@@ -1039,25 +1144,31 @@ class ModImporter
 			var proc = new sys.io.Process(cmd, args);
 			var outBytes = new haxe.io.BytesOutput();
 			var errBytes = new haxe.io.BytesOutput();
+			var done1 = new sys.thread.Lock();
+			var done2 = new sys.thread.Lock();
 
-			var t1 = sys.thread.Thread.create(function() {
+			sys.thread.Thread.create(function() {
 				try
 				{
 					var b = proc.stdout.readAll();
 					outBytes.writeBytes(b, 0, b.length);
 				}
 				catch (_:Dynamic) {}
+				done1.release();
 			});
-			var t2 = sys.thread.Thread.create(function() {
+			sys.thread.Thread.create(function() {
 				try
 				{
 					var b = proc.stderr.readAll();
 					errBytes.writeBytes(b, 0, b.length);
 				}
 				catch (_:Dynamic) {}
+				done2.release();
 			});
 
 			code = proc.exitCode();
+			done1.wait(5.0);
+			done2.wait(5.0);
 			proc.close();
 
 			outStr = outBytes.getBytes().toString();

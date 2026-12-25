@@ -45,42 +45,45 @@ class OnlineErrorSubState extends MusicBeatSubstate
 		FlxG.cameras.add(overlayCam, false);
 		cameras = [overlayCam];
 
-		var cardW = Std.int(Math.min(FlxG.width - 72, 860));
-		var cardH = Std.int(Math.min(FlxG.height - 84, 490));
+		var rawLines = _details.replace('\r\n', '\n').replace('\r', '\n').split('\n');
+		var isShortMsg:Bool = (rawLines.length <= 5 && _details.length <= 260);
+		var cardW = Std.int(Math.min(FlxG.width - 72, isShortMsg ? 520 : 860));
+		var cardH = Std.int(Math.min(FlxG.height - 84, isShortMsg ? 236 : 490));
 		var cx:Float = Math.floor((FlxG.width - cardW) * 0.5);
 		var cy:Float = Math.floor((FlxG.height - cardH) * 0.5);
 
-		add(online.OnlineUiKit.makeGlassPanel(cx, cy, cardW, cardH, online.OnlineUiKit.BG_PANEL_SOLID, 20, online.OnlineUiKit.BORDER_SUBTLE, 1.0, false, overlayCam));
+		add(online.OnlineUiKit.makeGlassPanel(cx, cy, cardW, cardH, 0xD8121622, 24, 0x4EFFFFFF, 1.15, false, overlayCam));
 
-		add(MiuixUI.makeText(cx + 22, cy + 19, cardW - 44, _title, 19, online.OnlineUiKit.ACCENT_RED_TXT, true, LEFT, overlayCam));
-		add(MiuixUI.makeText(cx + 22, cy + 48, cardW - 44, 'Copy the error log below to troubleshoot.', 11, online.OnlineUiKit.TXT_SECONDARY, false, LEFT, overlayCam));
+		add(MiuixUI.makeText(cx + 26, cy + 20, cardW - 52, _title, 20, online.OnlineUiKit.ACCENT_RED_TXT, true, LEFT, overlayCam));
+		if (!isShortMsg)
+			add(MiuixUI.makeText(cx + 26, cy + 48, cardW - 52, 'Copy the error log below to troubleshoot.', 11, online.OnlineUiKit.TXT_SECONDARY, false, LEFT, overlayCam));
 
-		// diagnostic log container
-		var boxX:Float = cx + 20;
-		var boxY:Float = cy + 72;
-		var boxW:Int = cardW - 40;
-		var boxH:Int = cardH - 152;
-		add(online.OnlineUiKit.makeGlassPanel(boxX, boxY, boxW, boxH, online.OnlineUiKit.BG_INSET, 12, online.OnlineUiKit.BORDER_SUBTLE, 1.0, false, overlayCam));
+		// message / diagnostic log container
+		var boxX:Float = cx + 22;
+		var boxY:Float = cy + (isShortMsg ? 62 : 74);
+		var boxW:Int = cardW - 44;
+		var boxH:Int = cardH - (isShortMsg ? 132 : 154);
+		add(online.OnlineUiKit.makeGlassPanel(boxX, boxY, boxW, boxH, 0x1EFFFFFF, 16, 0x2CFFFFFF, 1.0, false, overlayCam));
 
-		_lines = wrapLines(_details, Std.int(Math.max(46, Math.floor((boxW - 28) / 7.2))));
-		_maxVisibleLines = Std.int(Math.max(8, Math.floor((boxH - 22) / 16)));
+		_lines = wrapLines(_details, Std.int(Math.max(40, Math.floor((boxW - 28) / (isShortMsg ? 6.9 : 7.2)))));
+		_maxVisibleLines = Std.int(Math.max(4, Math.floor((boxH - 22) / 17)));
 
-		bodyTxt = MiuixUI.makeText(boxX + 14, boxY + 11, boxW - 28, '', 12, online.OnlineUiKit.TXT_PRIMARY, false, LEFT, overlayCam);
+		bodyTxt = MiuixUI.makeText(boxX + 16, boxY + (isShortMsg ? 18 : 11), boxW - 32, '', isShortMsg ? 13 : 12, online.OnlineUiKit.TXT_PRIMARY, false, LEFT, overlayCam);
 		add(bodyTxt);
 		renderVisibleLines();
 
-		statusTxt = MiuixUI.makeText(cx + 22, cy + cardH - 72, cardW - 44,
+		statusTxt = MiuixUI.makeText(cx + 26, cy + cardH - (isShortMsg ? 66 : 72), cardW - 52,
 			_lines.length > _maxVisibleLines ? 'Scroll with Mouse Wheel or Up/Down arrows.' : '',
 			11, online.OnlineUiKit.TXT_MUTED, false, LEFT, overlayCam);
 		add(statusTxt);
 
-		var btnY:Float = cy + cardH - 50;
-		copyBtn = online.OnlineUiKit.styleMiuixPrimary(new MiuixButton(cx + 20, btnY, 220, 36, 'Copy Full Error', copyToClipboard,
-			online.OnlineUiKit.ACCENT_BLUE, online.OnlineUiKit.ACCENT_BLUE_HOVER, FlxColor.WHITE, 11, 13, overlayCam), 11);
+		var btnY:Float = cy + cardH - 52;
+		copyBtn = online.OnlineUiKit.styleMiuixSecondary(new MiuixButton(cx + 22, btnY, isShortMsg ? 150 : 220, 38, isShortMsg ? 'Copy Message' : 'Copy Full Error', copyToClipboard,
+			0x28FFFFFF, 0x3EFFFFFF, FlxColor.WHITE, 12, 12, overlayCam), 12);
 		add(copyBtn);
 
-		var closeBtn = online.OnlineUiKit.styleMiuixSecondary(new MiuixButton(cx + cardW - 140, btnY, 120, 36, 'Close', closeModal,
-			online.OnlineUiKit.BTN_SECONDARY, online.OnlineUiKit.ACCENT_RED, online.OnlineUiKit.TXT_PRIMARY, 11, 13, overlayCam), 11);
+		var closeBtn = online.OnlineUiKit.styleMiuixPrimary(new MiuixButton(cx + cardW - 142, btnY, 120, 38, 'Close', closeModal,
+			online.OnlineUiKit.ACCENT_BLUE, online.OnlineUiKit.ACCENT_BLUE_HOVER, FlxColor.WHITE, 12, 13, overlayCam), 12);
 		add(closeBtn);
 	}
 

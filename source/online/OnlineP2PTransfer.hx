@@ -194,7 +194,7 @@ class OnlineP2PTransfer
 			ensureStunHostResolvedAsync(srv.host);
 	}
 
-	public static function configureLargeUdpBuffers(sock:UdpSocket, bytes:Int = 2097152)
+	public static function configureLargeUdpBuffers(sock:UdpSocket, bytes:Int = 4194304)
 	{
 		if (sock == null) return;
 		#if cpp
@@ -942,11 +942,13 @@ class OnlineP2PSession
 		while (pos < totalLen)
 		{
 			if (closed || !connected) return false;
-			var sliceLen = Std.int(Math.min(OnlineP2PTransfer.MAX_SLICE_BYTES, totalLen - pos));
 
-			// sliding-window backpressure
+			// sliding-window backpressure + batch-send available window with a single lock per burst
 			var lastProgressAt = Sys.time();
 			var lastObservedAck:Int = _remoteCumAck;
+			var avail:Int = 0;
+			var sock:UdpSocket = null;
+			var remote:Address = null;
 			while (true)
 			{
 				_mutex.acquire();
@@ -954,6 +956,15 @@ class OnlineP2PSession
 				var inFlight:Int = _nextSendSeq - curAck;
 				var lim:Int = _cwnd < OnlineP2PTransfer.WINDOW_SIZE ? _cwnd : OnlineP2PTransfer.WINDOW_SIZE;
 				var alive = !closed && connected;
+				sock = _sock;
+				remote = _remoteAddr;
+				if (alive && inFlight < lim)
+				{
+					avail = lim - inFlight;
+					if (avail > 64) avail = 64;
+					_mutex.release();
+					break;
+				}
 				_mutex.release();
 				if (!alive) return false;
 				if (curAck > lastObservedAck)
@@ -961,7 +972,6 @@ class OnlineP2PSession
 					lastObservedAck = curAck;
 					lastProgressAt = Sys.time();
 				}
-				if (inFlight < lim) break;
 				var stalledFor:Float = Sys.time() - lastProgressAt;
 				var highLossStall = (packetsSent >= 120 && (packetsRetransmitted * 100) >= (packetsSent * 35) && stalledFor >= 4.0);
 				if (highLossStall || stalledFor > OnlineP2PTransfer.STALL_TIMEOUT_SEC)
@@ -978,49 +988,54 @@ class OnlineP2PSession
 				if (_winWaiters > 0) _winWaiters--;
 				_mutex.release();
 			}
+			if (sock == null || remote == null) return false;
 
-			var pkt = Bytes.alloc(15 + sliceLen);
-			writeMagicAndToken(pkt, 0x03); // pkt_data
+			var batchPkts:Array<Bytes> = [];
+			var now = Sys.time();
 			_mutex.acquire();
 			if (closed || !connected)
 			{
 				_mutex.release();
 				return false;
 			}
-			var seq:Int = ++_nextSendSeq;
-			writeU32BE(pkt, 9, seq);
-			pkt.set(13, (sliceLen >>> 8) & 0xFF);
-			pkt.set(14, sliceLen & 0xFF);
-			pkt.blit(15, framed, pos, sliceLen);
-
-			var now = Sys.time();
-			_unacked.set(seq, {seq: seq, pkt: pkt, sentAt: now, retries: 0, dupAcks: 0});
-			var sock = _sock;
-			var remote = _remoteAddr;
-			packetsSent++;
+			var sentInBatch:Int = 0;
+			while (sentInBatch < avail && pos < totalLen)
+			{
+				var sliceLen = Std.int(Math.min(OnlineP2PTransfer.MAX_SLICE_BYTES, totalLen - pos));
+				var pkt = Bytes.alloc(15 + sliceLen);
+				writeMagicAndToken(pkt, 0x03); // pkt_data
+				var seq:Int = ++_nextSendSeq;
+				writeU32BE(pkt, 9, seq);
+				pkt.set(13, (sliceLen >>> 8) & 0xFF);
+				pkt.set(14, sliceLen & 0xFF);
+				pkt.blit(15, framed, pos, sliceLen);
+				_unacked.set(seq, {seq: seq, pkt: pkt, sentAt: now, retries: 0, dupAcks: 0});
+				packetsSent++;
+				batchPkts.push(pkt);
+				pos += sliceLen;
+				sentInBatch++;
+			}
 			_mutex.release();
 
-			if (sock == null || remote == null) return false;
-			try
+			for (pkt in batchPkts)
 			{
-				if (simulatedDropRate <= 0.0 || Math.random() >= simulatedDropRate)
-					sock.sendTo(pkt, 0, pkt.length, remote);
+				try
+				{
+					if (simulatedDropRate <= 0.0 || Math.random() >= simulatedDropRate)
+						sock.sendTo(pkt, 0, pkt.length, remote);
+				}
+				catch (_:Dynamic) {}
 			}
-			catch (_:Dynamic) {}
 
-			pos += sliceLen;
 			// adaptive micro-pacing only when congestion window is small (< 64) shortly after real loss
 			// so slow routers avoid tail-drops while high-RTT cross-border links recover without stalling near ~450 KB/s
 			if (_lastLossAt > 0.0 && (now - _lastLossAt) < 0.85 && _cwnd < 64)
 			{
-				if ((seq & 3) == 0)
-				{
-					var effCwnd = Math.max(12.0, _cwnd);
-					var paceSec = (_srtt * 4.0) / effCwnd;
-					if (paceSec < 0.001) paceSec = 0.001;
-					else if (paceSec > 0.006) paceSec = 0.006;
-					Sys.sleep(paceSec);
-				}
+				var effCwnd = Math.max(12.0, _cwnd);
+				var paceSec = (_srtt * 4.0) / effCwnd;
+				if (paceSec < 0.001) paceSec = 0.001;
+				else if (paceSec > 0.006) paceSec = 0.006;
+				Sys.sleep(paceSec);
 			}
 		}
 		return true;
@@ -1455,8 +1470,13 @@ class OnlineP2PSession
 						{
 							var sampleRtt = diffMs / 1000.0;
 							_srtt = 0.70 * _srtt + 0.30 * sampleRtt;
-							if (_nextSendSeq == 0 && _srtt >= 0.16 && _cwnd > 24)
-								_cwnd = 24; // avoid bursting 48 UDP packets into high-RTT international queues
+							if (_nextSendSeq == 0)
+							{
+								if (_srtt >= 0.16 && _cwnd > 24)
+									_cwnd = 24; // avoid bursting 48 UDP packets into high-RTT international queues
+								else if (_srtt > 0.0 && _srtt < 0.04 && _cwnd < 128)
+									_cwnd = 128; // ramp quickly on low-RTT / LAN links
+							}
 							if (!silent) OnlineP2PTransfer.recordMeasuredRttSec(_srtt);
 						}
 					}
@@ -1589,7 +1609,8 @@ class OnlineP2PSession
 			drainCompletedFrames();
 			_ackDirty = true;
 			_pktsSinceAck++;
-			if (_pktsSinceAck >= 8)
+			var ackEvery:Int = peerSupportsExtSack ? 16 : 8;
+			if (_pktsSinceAck >= ackEvery)
 				sendAckNow(sock);
 		}
 		else if (seq <= _recvCumAck + OnlineP2PTransfer.MAX_OOO_BUFFER)

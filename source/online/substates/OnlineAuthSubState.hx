@@ -89,7 +89,10 @@ class OnlineAuthSubState extends MusicBeatSubstate
 
 		#if mobile
 		if (touchPad != null)
-			touchPad.setActionButtonsVisible(false, false);
+		{
+			touchPad.visible = false;
+			touchPad.active = false;
+		}
 		#end
 
 		_camModal = new FlxCamera();

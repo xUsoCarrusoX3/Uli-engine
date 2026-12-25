@@ -31,7 +31,10 @@ class OnlineFullModConfirmSubState extends MusicBeatSubstate
 
 		#if mobile
 		if (touchPad != null)
-			touchPad.setActionButtonsVisible(false, false);
+		{
+			touchPad.visible = false;
+			touchPad.active = false;
+		}
 		#end
 
 		_camModal = new FlxCamera();
@@ -51,7 +54,7 @@ class OnlineFullModConfirmSubState extends MusicBeatSubstate
 		var mx:Float = Math.floor((FlxG.width - mw) * 0.5);
 		var my:Float = Math.floor((FlxG.height - mh) * 0.5);
 
-		add(OnlineUiKit.makeGlassPanel(mx, my, mw, mh, OnlineUiKit.BG_PANEL_SOLID, 18, OnlineUiKit.BORDER_SUBTLE, 1.0, false, _camModal));
+		add(OnlineUiKit.makeGlassPanel(mx, my, mw, mh, 0xD8121622, 24, 0x4EFFFFFF, 1.15, false, _camModal));
 
 		var titleTxt = MiuixUI.makeText(
 			mx + 24, my + 24, mw - 48,

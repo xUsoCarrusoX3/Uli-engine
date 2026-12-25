@@ -96,7 +96,10 @@ class OnlineFriendsSubState extends MusicBeatSubstate
 
 		#if mobile
 		if (touchPad != null)
-			touchPad.setActionButtonsVisible(false, false);
+		{
+			touchPad.visible = false;
+			touchPad.active = false;
+		}
 		#end
 
 		_camModal = new FlxCamera();
@@ -484,6 +487,13 @@ class OnlineFriendsSubState extends MusicBeatSubstate
 
 	override function update(elapsed:Float)
 	{
+		#if mobile
+		if (touchPad != null && touchPad.visible)
+		{
+			touchPad.visible = false;
+			touchPad.active = false;
+		}
+		#end
 		if (subState != null)
 		{
 			super.update(elapsed);

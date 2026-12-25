@@ -38,7 +38,7 @@ class PauseSubState extends MusicBeatSubstate
 	override function create()
 	{
 		var isOnline:Bool = online.OnlineManager.isInMatch();
-		var isCutscenePause:Bool = (!isOnline && PlayState.instance != null && PlayState.instance.isVSliceSession() && PlayState.instance.inCutscene && PlayState.instance.videoCutscene != null);
+		var isCutscenePause:Bool = (!isOnline && PlayState.instance != null && PlayState.instance.isVSliceSession() && PlayState.instance.inCutscene);
 		if (isOnline)
 		{
 			menuItemsOG = ['Resume', 'Return to Lobby', 'Leave Room'];
@@ -46,7 +46,9 @@ class PauseSubState extends MusicBeatSubstate
 		}
 		else if (isCutscenePause)
 		{
-			menuItemsOG = ['Resume', 'Skip Cutscene', 'Restart Cutscene', 'Options', 'Exit to menu'];
+			menuItemsOG = (PlayState.instance.videoCutscene != null)
+				? ['Resume', 'Skip Cutscene', 'Restart Cutscene', 'Options', 'Exit to menu']
+				: ['Resume', 'Skip Cutscene', 'Options', 'Exit to menu'];
 		}
 		else
 		{
@@ -449,8 +451,19 @@ menuItems = menuItemsOG;
 					close();
 				case "Skip Cutscene":
 					close();
-					if (PlayState.instance != null && PlayState.instance.videoCutscene != null)
-						PlayState.instance.videoCutscene.skipCutsceneNow();
+					if (PlayState.instance != null)
+					{
+						if (PlayState.instance.videoCutscene != null)
+							PlayState.instance.videoCutscene.skipCutsceneNow();
+						else
+						{
+							PlayState.instance.inCutscene = false;
+							if (PlayState.instance.endingSong)
+								PlayState.instance.endSong();
+							else
+								PlayState.instance.startCountdown();
+						}
+					}
 				case "Restart Cutscene":
 					close();
 					if (PlayState.instance != null && PlayState.instance.videoCutscene != null)

@@ -37,26 +37,67 @@ class FreeplayCategoryState extends MusicBeatState
 		Paths.clearModPathCaches();
 	}
 
+	static function countActiveFavorites(enabledList:Array<String>, hideBase:Bool):Int
+	{
+		if (ClientPrefs.data == null || ClientPrefs.data.favoriteSongs == null || ClientPrefs.data.favoriteSongs.length == 0)
+			return 0;
+		var enabledSet:Map<String, Bool> = new Map<String, Bool>();
+		#if sys
+		if (enabledList != null)
+		{
+			for (m in enabledList)
+			{
+				if (m != null)
+				{
+					var mk = m.trim().toLowerCase();
+					if (mk.length > 0) enabledSet.set(mk, true);
+				}
+			}
+		}
+		#end
+		var count = 0;
+		for (key in ClientPrefs.data.favoriteSongs)
+		{
+			if (key == null) continue;
+			var sep = key.indexOf('::');
+			if (sep < 0) continue;
+			var folder = key.substr(0, sep).trim().toLowerCase();
+			if (folder.length == 0)
+			{
+				if (!hideBase) count++;
+			}
+			#if (sys && MODS_ALLOWED)
+			else if (enabledSet.exists(folder) && FileSystem.exists(Paths.mods(folder)))
+			{
+				count++;
+			}
+			#end
+		}
+		return count;
+	}
+
 	public static function getCategories():Array<FreeplayCategoryData>
 	{
 		#if sys
 		var enabledList:Array<String> = #if MODS_ALLOWED Mods.parseList().enabled #else [] #end;
-		var favCntSig:Int = (ClientPrefs.data != null && ClientPrefs.data.favoriteSongs != null) ? ClientPrefs.data.favoriteSongs.length : 0;
+		var hideBase = (ClientPrefs.data.disableBaseGameSongs == true);
+		var favCntSig:Int = countActiveFavorites(enabledList, hideBase);
 		var sig = enabledList.join('|')
 			+ '::vs=' + (backend.VSliceModCompat.isActive() ? '1' : '0')
 			+ '::cne=' + (backend.CNECompact.isActive() ? '1' : '0')
-			+ '::baseOff=' + (ClientPrefs.data.disableBaseGameSongs ? '1' : '0')
+			+ '::baseOff=' + (hideBase ? '1' : '0')
 			+ '::fav=' + favCntSig
 			+ '::lang=' + ClientPrefs.data.language;
 		if (_cachedCategories != null && _cachedCategoriesSig == sig)
 			return _cachedCategories;
+		#else
+		var favCntSig:Int = countActiveFavorites([], ClientPrefs.data != null && ClientPrefs.data.disableBaseGameSongs == true);
 		#end
 
 		var folderCats:Array<FreeplayCategoryData> = [];
 		var seen:Map<String, Int> = new Map<String, Int>();
 
 		#if sys
-		var hideBase = (ClientPrefs.data.disableBaseGameSongs == true);
 		var directories:Array<String> = hideBase ? [] : [Paths.getSharedPath()];
 		#if MODS_ALLOWED
 		directories.insert(0, Paths.mods());
@@ -541,7 +582,7 @@ class FreeplayCategoryState extends MusicBeatState
 			}
 			else if (cat.isFavorites == true)
 			{
-				var favCount:Int = (ClientPrefs.data != null && ClientPrefs.data.favoriteSongs != null) ? ClientPrefs.data.favoriteSongs.length : 0;
+				var favCount:Int = countActiveFavorites(#if MODS_ALLOWED Mods.parseList().enabled #else [] #end, ClientPrefs.data != null && ClientPrefs.data.disableBaseGameSongs == true);
 				graphic = FlxGraphic.fromBitmapData(buildFavoritesCategoryArt(favCount), false, 'uli_cat_fav_$favCount', false);
 			}
 			else if (useBaseBanner)

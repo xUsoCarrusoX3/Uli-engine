@@ -237,6 +237,9 @@ static void installWinNativeCrashHandler() {
 }
 ')
 #end
+#if (cpp && linux && !android)
+@:cppFileCode('#include <malloc.h>')
+#end
 class Native
 {
 	public static function __init__()
@@ -420,6 +423,12 @@ class Native
 				HANDLE hHeap = GetProcessHeap();
 				if (hHeap != NULL) HeapCompact(hHeap, 0);
 			');
+		}
+		catch (_:Dynamic) {}
+		#elseif (cpp && linux && !android)
+		try
+		{
+			untyped __cpp__('malloc_trim(0)');
 		}
 		catch (_:Dynamic) {}
 		#end

@@ -3474,6 +3474,9 @@ class OnlineModSync
 				addAcrossPacks('data/stages/$stName.xml');
 				addAcrossPacks('data/stages/$stName.hx');
 				addAcrossPacks('data/stages/$stName.hxc');
+				addDirAcrossPacks('data/stages/$stName');
+				addDirAcrossPacks('images/stages/$stName');
+				addDirAcrossPacks('images/$stName');
 				for (pref in packPrefixes)
 				{
 					var xmlRel = lowerMap.get((pref + 'data/stages/$stName.xml').toLowerCase());
@@ -4400,6 +4403,8 @@ class OnlineModSync
 				addAcrossSubs('stages/$stName.lua');
 				addAcrossSubs('stages/$stName.hx');
 				addAcrossSubs('stages/$stName.hxc');
+				addDirAcrossSubs('images/stages/$stName', false);
+				addDirAcrossSubs('images/$stName', false);
 				for (sp in subPrefixes)
 				{
 					var stRel = lowerMap.get((sp + 'data/stages/$stName.json').toLowerCase());
@@ -4520,7 +4525,33 @@ class OnlineModSync
 		if (backend.CNECompact.isCodenameDiskDir(rootDir))
 			return collectCodenameLiteRelPaths(rootDir, allFiles, songSlug, diff);
 		if (backend.VSliceModCompat.isVSliceDiskDir(rootDir))
-			return collectVSliceLiteRelPaths(rootDir, allFiles, songSlug, diff, voiceTrack);
+		{
+			// Hybrid Psych + V-Slice mods: mirror Song.hx priority!
+			// If a native Psych chart exists for (songSlug, diff) and no V-Slice voiceTrack override is active,
+			// stream the Psych files so Host and Guest run the exact same engine chart.
+			var cleanVt = (voiceTrack != null) ? voiceTrack.trim().toLowerCase() : '';
+			var hasNativePsychChart = false;
+			if (cleanVt.length == 0 && songSlug != null && songSlug.length > 0)
+			{
+				var psSlug = backend.Paths.formatToSongPath(songSlug);
+				var diffSlug = (diff != null && diff.trim().length > 0) ? backend.Paths.formatToSongPath(diff) : '';
+				var wantChartA = (diffSlug.length > 0 && diffSlug != 'normal' && diffSlug != 'default')
+					? 'data/$psSlug/$psSlug-$diffSlug.json'
+					: 'data/$psSlug/$psSlug.json';
+				var wantChartB = (diffSlug.length > 0) ? 'data/$psSlug/$psSlug-$diffSlug.json' : wantChartA;
+				for (rel in allFiles)
+				{
+					var rl = rel.toLowerCase();
+					if (rl == wantChartA || rl == wantChartB)
+					{
+						hasNativePsychChart = true;
+						break;
+					}
+				}
+			}
+			if (!hasNativePsychChart)
+				return collectVSliceLiteRelPaths(rootDir, allFiles, songSlug, diff, voiceTrack);
+		}
 
 		var lowerMap:Map<String, String> = new Map();
 		var dirPrefixes:Map<String, Array<String>> = new Map();
@@ -5248,6 +5279,18 @@ class OnlineModSync
 				addRel('stages/$stName.lua');
 				addRel('stages/$stName.hx');
 				addRel('stages/$stName.hxc');
+				addRel('data/stages/$stName.json');
+				addRel('data/stages/$stName.lua');
+				addRel('data/stages/$stName.hx');
+				addRel('data/stages/$stName.hxc');
+				addRel('scripts/stages/$stName.lua');
+				addRel('scripts/stages/$stName.hx');
+				addRel('scripts/stages/$stName.hxc');
+				addDir('stages/${stName.toLowerCase()}');
+				addDir('images/stages/${stName.toLowerCase()}');
+				addDir('images/${stName.toLowerCase()}');
+				for (vExt in ['.mp4', '.webm', '.mkv', '.mov'])
+					addRel('videos/$stName$vExt');
 
 				var stJson = lowerMap.get('stages/${stName.toLowerCase()}.json');
 				var stRaw:String = null;
@@ -5340,11 +5383,13 @@ class OnlineModSync
 				{
 					var content = File.getContent(rootDir + '/' + scEntry.rel);
 					var scLow = scEntry.rel.toLowerCase();
-					// guarded by if not isStoryMode... return) so they never dump 100+ MB of story-only videos/PNGs
+					// skip pure story-only dialogue scripts so online matches never dump huge story-only packs;
+					// never drop cutscene/dialogue scripts that contain an else branch (freeplay + story combined)
 					var scBase = scLow.substr(scLow.lastIndexOf('/') + 1);
-					var isStoryOnlyDialogue = ((scBase == 'dialogue.lua' || scBase == 'dialogue.hx' || scBase == 'dialogue.hxc'
-						|| scBase == 'dialogo.lua' || scBase == 'dialogo.hx' || scBase == 'dialogo.hxc'
-						|| scBase == 'cutscene.lua' || scBase == 'cutscene.hx' || scBase == 'cutscene.hxc')
+					var hasElseBranch = (content.indexOf('else') >= 0);
+					var isStoryOnlyDialogue = (!hasElseBranch
+						&& (scBase == 'dialogue.lua' || scBase == 'dialogue.hx' || scBase == 'dialogue.hxc'
+							|| scBase == 'dialogo.lua' || scBase == 'dialogo.hx' || scBase == 'dialogo.hxc')
 						&& (content.indexOf('not isStoryMode') >= 0 || content.indexOf('!isStoryMode') >= 0 || content.indexOf('!PlayState.isStoryMode') >= 0));
 					if (isStoryOnlyDialogue) continue;
 

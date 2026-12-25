@@ -130,6 +130,7 @@ class Character extends FlxSprite
 	public var originalFlipX:Bool = false;
 	public var editorIsPlayer:Null<Bool> = null;
 	public var isVSliceChar:Bool = false;
+	public var isVSliceMultiSparrow:Bool = false;
 	public var ignoreExclusionPref:Array<String> = [];
 	public var canPlayOtherAnims:Bool = true;
 	public var vsliceNoAutoDance:Bool = false;
@@ -189,16 +190,31 @@ class Character extends FlxSprite
 	public function syncVSliceCustomUpdateHitbox()
 	{
 		if (!isVSliceChar || isAnimateAtlas || vsliceScript == null) return;
-		if (frameWidth > 0 && frameHeight > 0)
+		var bw:Float = frameWidth;
+		var bh:Float = frameHeight;
+		if (!isVSliceMultiSparrow && frames != null && frames.numFrames > 0)
 		{
-			width = frameWidth;
-			height = frameHeight;
+			// Official Flixel set_frames() -> resetHelpers() initializes width/height/origin from frame 0;
+			// V-Slice SparrowCharacters that override updateHitbox() to return early retain those values.
+			var baseFrame = frames.getByIndex(0);
+			if (baseFrame != null && baseFrame.sourceSize != null && baseFrame.sourceSize.x > 0 && baseFrame.sourceSize.y > 0)
+			{
+				bw = baseFrame.sourceSize.x;
+				bh = baseFrame.sourceSize.y;
+			}
+		}
+		if (bw > 0 && bh > 0)
+		{
+			width = bw;
+			height = bh;
 			vsliceHitboxWidth = width;
 			vsliceHitboxHeight = height;
 			offset.set(0, 0);
-			centerOrigin();
+			origin.set(bw * 0.5, bh * 0.5);
 		}
 		updateHitbox();
+		if (vslicePositioned)
+			resetCameraFocusPoint();
 	}
 
 	override public function updateHitbox()
@@ -207,16 +223,17 @@ class Character extends FlxSprite
 		{
 			try
 			{
-				var hs:Dynamic = vsliceScript;
-				if (Reflect.hasField(hs, 'exists') && hs.exists('updateHitbox'))
+				#if HSCRIPT_ALLOWED
+				if (Std.isOfType(vsliceScript, psychlua.HScript) && (cast vsliceScript : psychlua.HScript).exists('updateHitbox'))
 				{
 					_inVSliceUpdateHitbox = true;
-					hs.call('updateHitbox', []);
+					(cast vsliceScript : psychlua.HScript).call('updateHitbox', []);
 					_inVSliceUpdateHitbox = false;
 					vsliceHitboxWidth = width;
 					vsliceHitboxHeight = height;
 					return;
 				}
+				#end
 			}
 			catch (_:Dynamic) { _inVSliceUpdateHitbox = false; }
 		}
@@ -269,9 +286,10 @@ class Character extends FlxSprite
 		{
 			try
 			{
-				var hs:Dynamic = vsliceScript;
-				if (Reflect.hasField(hs, 'exists') && hs.exists('resetCharacter'))
-					hs.call('resetCharacter', []);
+				#if HSCRIPT_ALLOWED
+				if (Std.isOfType(vsliceScript, psychlua.HScript) && (cast vsliceScript : psychlua.HScript).exists('resetCharacter'))
+					(cast vsliceScript : psychlua.HScript).call('resetCharacter', []);
+				#end
 			}
 			catch (_:Dynamic) {}
 		}
@@ -345,9 +363,10 @@ class Character extends FlxSprite
 		{
 			try
 			{
-				var hs:Dynamic = vsliceScript;
-				if (Reflect.hasField(hs, 'exists') && hs.exists('resetCameraFocusPoint'))
-					hs.call('resetCameraFocusPoint', []);
+				#if HSCRIPT_ALLOWED
+				if (Std.isOfType(vsliceScript, psychlua.HScript) && (cast vsliceScript : psychlua.HScript).exists('resetCameraFocusPoint'))
+					(cast vsliceScript : psychlua.HScript).call('resetCameraFocusPoint', []);
+				#end
 			}
 			catch (_:Dynamic) {}
 		}
@@ -993,6 +1012,7 @@ class Character extends FlxSprite
 	{
 		isAnimateAtlas = false;
 		isVSliceChar = (json.isVSliceChar == true);
+		isVSliceMultiSparrow = (isVSliceChar && json.image != null && Std.string(json.image).contains(','));
 
 		if (json.image == 'characters/gf/atlases/bfNew')
 		{

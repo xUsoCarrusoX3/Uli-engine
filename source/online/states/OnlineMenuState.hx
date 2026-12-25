@@ -1288,20 +1288,31 @@ class OnlineMenuState extends MusicBeatState
 		}
 	}
 
+	var inviteBannerAvatarGrp:FlxGroup;
+	var inviteBannerSubTxt:FlxText;
+
 	function buildInviteBanner()
 	{
 		inviteBannerGroup = new FlxGroup();
 		add(inviteBannerGroup);
 
-		var bw = Std.int(Math.min(_panelW, 760));
+		var bw = Std.int(Math.min(_panelW, 864));
+		var bh = 72;
 		var bx:Float = Math.floor(_ox + (_panelW - bw) * 0.5);
-		var by:Float = FlxG.height - 86;
+		var by:Float = FlxG.height - 92;
 
-		inviteBannerGroup.add(OnlineUiKit.makeGlassPanel(bx, by, bw, 48, OnlineUiKit.BG_PANEL_SOLID, 14, OnlineUiKit.ACCENT_GREEN, 1.4, false, camUI));
-		inviteBannerTxt = MiuixUI.makeText(bx + 18, by + 15, bw - 322, '', 13, OnlineUiKit.TXT_PRIMARY, true, LEFT, camUI);
+		// Concept A: floating frosted-glass bar
+		inviteBannerGroup.add(makeHubGlassCard(bx, by, bw, bh, 20, 0xCC121826, 0x4AFFFFFF, 1.15, 0.12, false));
+
+		inviteBannerAvatarGrp = new FlxGroup();
+		inviteBannerGroup.add(inviteBannerAvatarGrp);
+
+		inviteBannerTxt = makeHubText(bx + 74, by + 15, bw - 404, '', 14, 0xFFF6F8FF, true, LEFT);
 		inviteBannerGroup.add(inviteBannerTxt);
+		inviteBannerSubTxt = makeHubText(bx + 74, by + 39, bw - 404, '', 12, 0xFFB0BED6, false, LEFT);
+		inviteBannerGroup.add(inviteBannerSubTxt);
 
-		var acceptInvBtn = OnlineUiKit.styleMiuixSuccess(new MiuixButton(bx + bw - 296, by + 7, 88, 34, tr('online_accept_btn', 'Accept'), function()
+		var acceptInvBtn = styleHubGlassBtn(new MiuixButton(bx + bw - 314, by + 17, 100, 38, tr('online_accept_btn', 'Accept'), function()
 		{
 			var inv = OnlineManager.pendingInvite;
 			OnlineManager.clearPendingInvite();
@@ -1311,21 +1322,21 @@ class OnlineMenuState extends MusicBeatState
 				FlxG.sound.play(Paths.sound('confirmMenu'), 0.65);
 				OnlineManager.joinRoom(inv.roomId, inv.password != null ? inv.password : '');
 			}
-		}, OnlineUiKit.ACCENT_GREEN, OnlineUiKit.ACCENT_GREEN_HOVER, 0xFFFFFFFF, 10, 12, camUI), 10);
+		}, 0xD822C55E, 0xE834D399, 0xFFFFFFFF, 13, 12, camUI), 0xD822C55E, 0xE834D399, 0x9986EFAC, 0xCCB9FBC0, 0xFFFFFFFF, 13);
 		inviteBannerGroup.add(acceptInvBtn);
 
-		var dismissInvBtn = OnlineUiKit.styleMiuixSecondary(new MiuixButton(bx + bw - 200, by + 7, 84, 34, tr('online_decline_btn', 'Decline'), function()
+		var dismissInvBtn = styleHubGlassBtn(new MiuixButton(bx + bw - 204, by + 17, 88, 38, tr('online_decline_btn', 'Decline'), function()
 		{
 			OnlineManager.clearPendingInvite();
 			refreshInviteBanner();
-		}, OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.BTN_SECONDARY_TXT, 10, 12, camUI), 10);
+		}, 0x20FFFFFF, 0x36FFFFFF, 0xFFE2E8F0, 13, 12, camUI), 0x20FFFFFF, 0x36FFFFFF, 0x42FFFFFF, 0x6AFFFFFF, 0xFFE2E8F0, 13);
 		inviteBannerGroup.add(dismissInvBtn);
 
-		var silenceInvBtn = OnlineUiKit.styleMiuixDangerSoft(new MiuixButton(bx + bw - 108, by + 7, 96, 34, tr('online_decline_5m_btn', 'Decline 5m'), function()
+		var silenceInvBtn = styleHubGlassBtn(new MiuixButton(bx + bw - 106, by + 17, 92, 38, tr('online_decline_5m_btn', 'Mute 5m'), function()
 		{
 			OnlineManager.silenceAllInvitesForMinutes(5.0);
 			refreshInviteBanner();
-		}, OnlineUiKit.ACCENT_RED_BG, OnlineUiKit.ACCENT_RED, OnlineUiKit.ACCENT_RED_TXT, 10, 11, camUI), 10);
+		}, 0x3EEF4444, 0x5CEF4444, 0xFFFCA5A5, 13, 11, camUI), 0x3EEF4444, 0x5CEF4444, 0x82F87171, 0xBBFCA5A5, 0xFFFECACA, 13);
 		inviteBannerGroup.add(silenceInvBtn);
 
 		inviteBannerGroup.visible = false;
@@ -1343,8 +1354,22 @@ class OnlineMenuState extends MusicBeatState
 		inviteBannerGroup.active = show;
 		if (show && inviteBannerTxt != null)
 		{
+			var bw = Std.int(Math.min(_panelW, 864));
+			var bx:Float = Math.floor(_ox + (_panelW - bw) * 0.5);
+			var by:Float = FlxG.height - 92;
+			var fromName:String = (inv.from != null && inv.from.trim().length > 0) ? inv.from.trim() : 'Player';
 			var rLabel:String = (inv.roomName != null && inv.roomName.length > 0) ? inv.roomName : inv.roomId;
-			inviteBannerTxt.text = tr('online_invite_received', '{1} invited you to "{2}"', [inv.from, rLabel]);
+			inviteBannerTxt.text = tr('online_invite_from', '@{1} invited you', [fromName]);
+			if (inviteBannerSubTxt != null)
+				inviteBannerSubTxt.text = tr('online_invite_room_sub', 'Room: {1}', [rLabel]);
+			if (inviteBannerAvatarGrp != null)
+			{
+				clearGroupDestroy(inviteBannerAvatarGrp);
+				var avBg = OnlineAvatarManager.makeMiuixInitialBgSprite(bx + 37, by + 36, 46, fromName, camUI);
+				inviteBannerAvatarGrp.add(avBg);
+				var iniT = makeHubText(bx + 14, by + 22, 46, OnlineAvatarManager.extractMiuixInitial(fromName), 20, 0xFFFFFFFF, true, CENTER);
+				inviteBannerAvatarGrp.add(iniT);
+			}
 		}
 	}
 
@@ -2358,13 +2383,13 @@ class OnlineMenuState extends MusicBeatState
 
 		var accY:Float = skinCardY + skinCardH + 14;
 		var accH = Std.int(Math.max(76, cardH - (accY - y0) - 18));
-		tabSettingsGroup.add(OnlineUiKit.makeGlassPanel(_ox + 22, accY, lInnerW, accH, OnlineUiKit.BG_INSET, 16, 0, 0.0, false, camUI));
-		settingsAccTitleTxt = MiuixUI.makeText(_ox + 38, accY + 16, lInnerW - 184, tr('online_account_title', 'Uli Account'), 15, OnlineUiKit.TXT_PRIMARY, true, LEFT, camUI);
+		tabSettingsGroup.add(makeHubGlassCard(_ox + 22, accY, lInnerW, accH, 16, 0x20FFFFFF, 0x30FFFFFF, 1.0, 0.08, false));
+		settingsAccTitleTxt = makeHubText(_ox + 38, accY + 16, lInnerW - 184, tr('online_account_title', 'Uli Account'), 15, 0xFFF6F9FF, true, LEFT);
 		tabSettingsGroup.add(settingsAccTitleTxt);
-		settingsAccSubTxt = MiuixUI.makeText(_ox + 38, accY + 40, lInnerW - 184, tr('online_account_strip_sub', 'Sign in for stats and friends'), 11, OnlineUiKit.TXT_MUTED, false, LEFT, camUI);
+		settingsAccSubTxt = makeHubText(_ox + 38, accY + 40, lInnerW - 184, tr('online_account_strip_sub', 'Sign in for stats and friends'), 11, 0xFF9AA7BD, false, LEFT);
 		tabSettingsGroup.add(settingsAccSubTxt);
-		var settingsAccBtn = OnlineUiKit.styleMiuixSecondary(new MiuixButton(_ox + 22 + lInnerW - 154, accY + Math.floor((accH - 38) * 0.5), 140, 38, tr('online_manage_account_btn', 'Manage Account'), openAccountModal,
-			OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.BTN_SECONDARY_TXT, 12, 12, camUI), 12);
+		var settingsAccBtn = styleHubGlassBtn(new MiuixButton(_ox + 22 + lInnerW - 154, accY + Math.floor((accH - 38) * 0.5), 140, 38, tr('online_manage_account_btn', 'Manage Account'), openAccountModal,
+			0x28FFFFFF, 0x42FFFFFF, 0xFFF4F7FC, 12, 12, camUI), 0x28FFFFFF, 0x42FFFFFF, 0x46FFFFFF, 0x72FFFFFF, 0xFFF4F7FC, 12);
 		tabSettingsGroup.add(settingsAccBtn);
 
 		var rx:Float = _ox + leftW + colGap;
@@ -3178,15 +3203,6 @@ class OnlineMenuState extends MusicBeatState
 			var subLine = subParts.join('  •  ');
 			roomsListGroup.add(makeHubText(infoX, ry + 45, rowInfoMaxW, subLine, 12, 0xFFB0BED6, false, LEFT));
 
-			// Clean 4-bar signal meter + latency label left of slots pill
-			var pingPx:Float = rowX + rowW - 268 - extraShift;
-			var pingMsVal:Int = it.isLan ? 4 : OnlineManager.pingMs;
-			var pingCol:Int = (pingMsVal <= 0 || pingMsVal < 80) ? 0xFF4ADE80 : (pingMsVal < 150 ? 0xFFFBBF24 : 0xFFF87171);
-			var barSpr = new FlxSprite(pingPx, ry + 32).loadGraphic(makeHubVectorIconGraphic('bars', 18, pingCol));
-			barSpr.antialiasing = true; barSpr.scrollFactor.set(); barSpr.cameras = [camUI]; roomsListGroup.add(barSpr);
-			var pingLbl:String = pingMsVal > 0 ? '${pingMsVal} ms' : (it.isLan ? 'LAN' : '—');
-			roomsListGroup.add(makeHubText(pingPx + 22, ry + 34, 54, pingLbl, 11, 0xFFD0DAE8, true, LEFT));
-
 			var pPillX:Float = rowX + rowW - 188 - extraShift;
 			roomsListGroup.add(makeHubGlassCard(pPillX, ry + 25, 64, 32, 12, 0x22FFFFFF, 0x34FFFFFF, 0.9, 0.05, false));
 			roomsListGroup.add(makeHubText(pPillX, ry + 32, 64, '$pCnt/$pMax', 12, 0xFFF2F6FF, true, CENTER));
@@ -3213,7 +3229,12 @@ class OnlineMenuState extends MusicBeatState
 					showNotice(mmShort, OnlineUiKit.ACCENT_RED_TXT);
 					if (subState != null) closeSubState();
 					openSubState(new OnlineErrorSubState(mmTitle, mmMsg));
-				}, OnlineUiKit.ACCENT_RED_BG, OnlineUiKit.ACCENT_RED, OnlineUiKit.ACCENT_RED_TXT, 12, 11, camUI);
+				}, 0x3AEF4444, 0x58EF4444, 0xFFFCA5A5, 13, 12, camUI);
+				mmBtn.setGameGraphics(
+					makeHubGlassGraphic(96, 42, 13, 0x3AEF4444, 0x80F87171, 1.05, 0.12, _hubBlurBackdrop, btnX, ry + 20),
+					makeHubGlassGraphic(96, 42, 13, 0x58EF4444, 0xBBFCA5A5, 1.15, 0.18, _hubBlurBackdrop, btnX, ry + 20),
+					0xFFFECACA, false
+				);
 				roomsListGroup.add(mmBtn);
 			}
 			else if (it.isLan)

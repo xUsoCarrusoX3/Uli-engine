@@ -37,22 +37,22 @@ class TouchPillButton extends FlxSpriteGroup
 
 		var bmp = new BitmapData(cw, ch, true, 0x00000000);
 		var sh = new Shape();
-		sh.graphics.beginFill(0x000000, 0.24);
+		sh.graphics.beginFill(0x000000, 0.16);
 		sh.graphics.drawRoundRect(shadowPad, shadowPad + 2.0, w, h, pillR + 2.0, pillR + 2.0);
 		sh.graphics.endFill();
 
-		// frosted HyperOS dark glass gradient
+		// floating frosted-glass pill
 		var mat = new Matrix();
 		mat.createGradientBox(w, h, Math.PI * 0.5, shadowPad, shadowPad);
-		sh.graphics.beginGradientFill(GradientType.LINEAR, [0x2C3140, 0x171B25], [0.92, 0.93], [0, 255], mat);
+		sh.graphics.beginGradientFill(GradientType.LINEAR, [0x262D3E, 0x121622], [0.58, 0.62], [0, 255], mat);
 		sh.graphics.drawRoundRect(shadowPad + 1.0, shadowPad + 1.0, w - 2.0, h - 2.0, pillR, pillR);
 		sh.graphics.endFill();
 
-		// specular white rim + subtle accent inner tint
-		sh.graphics.lineStyle(1.4, 0xFFFFFF, 0.20);
+		// crisp specular white rim + subtle accent inner tint
+		sh.graphics.lineStyle(1.3, 0xFFFFFF, 0.34);
 		sh.graphics.drawRoundRect(shadowPad + 1.0, shadowPad + 1.0, w - 2.0, h - 2.0, pillR, pillR);
-		sh.graphics.lineStyle(1.0, accent, 0.28);
-		sh.graphics.drawRoundRect(shadowPad + 2.4, shadowPad + 2.4, w - 4.8, h - 4.8, pillR - 2.4, pillR - 2.4);
+		sh.graphics.lineStyle(0.9, accent, 0.32);
+		sh.graphics.drawRoundRect(shadowPad + 2.2, shadowPad + 2.2, w - 4.4, h - 4.4, pillR - 2.2, pillR - 2.2);
 		bmp.draw(sh, null, null, null, null, true);
 
 		bg = new FlxSprite(0, 0, bmp);

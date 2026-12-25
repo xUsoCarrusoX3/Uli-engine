@@ -72,8 +72,8 @@ class OnlineReportSubState extends MusicBeatSubstate
 		var my = (FlxG.height - mh) * 0.5;
 		var innerW:Int = mw - 56;
 
-		add(OnlineUiKit.makeGlassPanel(mx, my, mw, mh, OnlineUiKit.BG_PANEL_SOLID, 20, OnlineUiKit.BORDER_SUBTLE, 1.0, false, _camModal));
-		add(OnlineUiKit.makeGlassPanel(mx + 1, my + 1, mw - 2, 62, OnlineUiKit.BG_INSET, 19, 0, 0, false, _camModal));
+		add(OnlineUiKit.makeGlassPanel(mx, my, mw, mh, 0xD8121622, 24, 0x4EFFFFFF, 1.15, false, _camModal));
+		add(OnlineUiKit.makeGlassPanel(mx + 1, my + 1, mw - 2, 62, 0x1AFFFFFF, 23, 0, 0, false, _camModal));
 		var titleStr = isUser ? tr('online_report_user_title', 'Report Player') : tr('online_report_bug_title', 'Report a Bug');
 		add(MiuixUI.makeText(mx + 28, my + 17, innerW - 56, titleStr, 20, OnlineUiKit.TXT_PRIMARY, true, LEFT, _camModal));
 		add(MiuixUI.makeText(mx + 28, my + 42, innerW - 56, isUser ? 'Help keep lobbies fair' : 'Tell us what went wrong', 11, OnlineUiKit.TXT_SECONDARY, false, LEFT, _camModal));
