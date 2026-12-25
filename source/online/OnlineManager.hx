@@ -16,6 +16,8 @@ typedef OnlinePlayer =
 	@:optional var displayName:String;
 	@:optional var isAccount:Null<Bool>;
 	@:optional var avatarHash:String;
+	@:optional var globalRank:Null<Int>;
+	@:optional var globalFP:Null<Float>;
 	@:optional var voiceDeafened:Null<Bool>;
 	@:optional var mutedPeerIds:Array<String>;
 	@:optional var showCustomSkins:Null<Bool>;
@@ -175,6 +177,8 @@ typedef PendingModPrompt =
 	var alteredSummary:String;
 	var requireStrictCache:Bool;
 	@:optional var mirrorUrl:String;
+	@:optional var mirrorDlUrl:String;
+	@:optional var chartHash:String;
 }
 
 typedef LivePlayerScore =
@@ -278,11 +282,11 @@ class OnlineManager
 {
 	public static inline final PROTOCOL_VERSION:Int = 1;
 	public static inline final DEFAULT_SERVER_URL:String = 'wss://ulisegas-online-singapore.onrender.com';
-	public static inline final SECONDARY_SERVER_URL:String = 'wss://ulisegas-online-backup.netlify.app';
+	public static inline final SECONDARY_SERVER_URL:String = '';
 	static inline final SERVERS_LIST_HOST:String = 'raw.githubusercontent.com';
 	static inline final SERVERS_LIST_PATH:String = '/xUsoCarrusoX3/Uli-engine/main/online_server/servers.txt';
 	static var _resolvedCloudUrl:String = '';
-	static var _cloudServerChain:Array<String> = [DEFAULT_SERVER_URL, SECONDARY_SERVER_URL];
+	static var _cloudServerChain:Array<String> = [DEFAULT_SERVER_URL];
 	static var _activeServerIdx:Int = 0;
 	static var _failoverHopsThisAttempt:Int = 0;
 	static var _serverListProbeStarted:Bool = false;
@@ -2064,7 +2068,7 @@ class OnlineManager
 				ensureDefaultServerChain();
 				if (!_autoBlocked && !hasCustomServerUrl() && !wasConnected && _cloudServerChain.length > 1 && _failoverHopsThisAttempt < (_cloudServerChain.length - 1))
 				{
-					// primary Render server unavailable, switch to Netlify backup
+					// primary Render server unavailable, try next configured server
 					_failoverHopsThisAttempt++;
 					_activeServerIdx = (_activeServerIdx + 1) % _cloudServerChain.length;
 					_resolvedCloudUrl = _cloudServerChain[_activeServerIdx];
@@ -3449,6 +3453,26 @@ class OnlineManager
 			matchStrictCache = false;
 			var mc = OnlineModSync.detectSongModchart(modFolder, manifest);
 			var mirrorUrl = online.mods.GameBananaClient.getLocalModUrl(modFolder);
+			var mirrorDlUrl = online.mods.GameBananaClient.getLocalModDlUrl(modFolder);
+			currentMatchMirrorUrl = mirrorUrl;
+			var chartHash = '';
+			try
+			{
+				var songSlug = backend.Paths.formatToSongPath(songPath.length > 0 ? songPath : song);
+				var chartCandidates = [
+					mobile.StorageUtil.getModsDirectory() + modFolder + '/data/' + songSlug + '/' + songSlug + '-' + diff.toLowerCase() + '.json',
+					mobile.StorageUtil.getModsDirectory() + modFolder + '/data/' + songSlug + '/' + songSlug + '.json'
+				];
+				for (cand in chartCandidates)
+				{
+					if (sys.FileSystem.exists(cand))
+					{
+						chartHash = online.competitive.ChartHasher.computeChartFileHash(cand, portKeysVal);
+						if (chartHash.length > 0) break;
+					}
+				}
+			}
+			catch (_:Dynamic) {}
 			sendJson({
 				t: 'selectSong',
 				song: song,
@@ -3470,6 +3494,8 @@ class OnlineManager
 				hasModchart: mc.hasModchart,
 				modchartInfo: mc.info,
 				mirrorUrl: mirrorUrl,
+				mirrorDlUrl: mirrorDlUrl,
+				chartHash: chartHash,
 				manifest: manifest
 			});
 			// pre-warm host's optimized mirror in the background immediately so start match is instant
@@ -3479,6 +3505,118 @@ class OnlineManager
 			if (onSongPreviewReady != null) onSongPreviewReady();
 		});
 		#end
+	}
+
+	public static var currentMatchMirrorUrl:String = '';
+	static var _attemptedMirrorKeys:Map<String, Bool> = new Map();
+
+	static function startAutoMirrorThenP2P(autoPrompt:PendingModPrompt, initPct:Int)
+	{
+		if (autoPrompt == null || !connected || room == null) return;
+		var mirrorUrl = autoPrompt.mirrorUrl != null ? autoPrompt.mirrorUrl.trim() : '';
+		var mirrorKey = room.id + '|' + autoPrompt.modFolder + '|' + mirrorUrl;
+		var fellBack = false;
+		var fallbackToP2P = function(reason:String)
+		{
+			runOnMain(function()
+			{
+				if (fellBack || !connected || room == null) return;
+				fellBack = true;
+				if (reason != null && reason.length > 0 && !inMatch)
+					pushLocalSystemChat('Mirror failed ($reason) — switching to P2P...');
+				pendingModPrompt = null;
+				sendJson({
+					t: 'modStatus',
+					state: 'downloading',
+					percent: initPct,
+					missingFiles: autoPrompt.missingIndices.length,
+					missingBytes: autoPrompt.missingBytes
+				});
+				sendJson({t: 'modRequest', files: autoPrompt.missingIndices});
+				if (onModPromptChanged != null) onModPromptChanged();
+			});
+		};
+
+		if (mirrorUrl.length == 0 || _attemptedMirrorKeys.exists(mirrorKey))
+		{
+			fallbackToP2P(mirrorUrl.length > 0 ? 'previous mirror attempt incomplete' : '');
+			return;
+		}
+		_attemptedMirrorKeys.set(mirrorKey, true);
+		pendingModPrompt = null;
+		sendJson({
+			t: 'modStatus',
+			state: 'downloading',
+			percent: initPct,
+			missingFiles: autoPrompt.missingIndices.length,
+			missingBytes: autoPrompt.missingBytes
+		});
+		if (onModPromptChanged != null) onModPromptChanged();
+
+		var onMirrorInstalled = function(_:String)
+		{
+			runOnMain(function()
+			{
+				if (connected && room != null) requestSongResync(false);
+			});
+		};
+		var existing = online.mods.GameBananaClient.findTaskByModUrl(mirrorUrl);
+		if (existing != null && !existing.done)
+		{
+			existing.onInstalled = onMirrorInstalled;
+			existing.onFailed = fallbackToP2P;
+			return;
+		}
+		if (!inMatch)
+			pushLocalSystemChat('Trying mirror download for ${autoPrompt.modTitle}...');
+
+		var mirrorDlUrl = autoPrompt.mirrorDlUrl != null ? online.mods.GameBananaClient.sanitizeDlUrl(autoPrompt.mirrorDlUrl) : '';
+		if (mirrorDlUrl.length > 0)
+		{
+			online.mods.GameBananaClient.startBackgroundDownload(mirrorDlUrl, autoPrompt.modFolder + '.zip', autoPrompt.modTitle, mirrorUrl, onMirrorInstalled, fallbackToP2P);
+			return;
+		}
+		if (online.mods.GameBananaClient.isGoogleDriveUrl(mirrorUrl))
+		{
+			online.mods.GameBananaClient.startGoogleDriveDownload(mirrorUrl, autoPrompt.modTitle, onMirrorInstalled, fallbackToP2P);
+			return;
+		}
+		var mId = online.mods.GameBananaClient.extractModIdFromUrl(mirrorUrl);
+		if (mId <= 0)
+		{
+			fallbackToP2P('unsupported link');
+			return;
+		}
+		online.mods.GameBananaClient.getModDownloads(mId, function(page, err)
+		{
+			if (err != null || page == null || page.files == null || page.files.length == 0)
+			{
+				fallbackToP2P(err != null ? err : 'no mirror files');
+				return;
+			}
+			var chosen:online.mods.GameBananaClient.GBDownloadFile = null;
+			var fallbackSupported:online.mods.GameBananaClient.GBDownloadFile = null;
+			var wantMobile:Bool = #if mobile true #else false #end;
+			for (f in page.files)
+			{
+				if (f == null || !f.supported || f.url == null || f.url.length == 0) continue;
+				if (fallbackSupported == null) fallbackSupported = f;
+				var meta = ((f.name != null ? f.name : '') + ' ' + (f.description != null ? f.description : '')).toLowerCase();
+				var isMob = (meta.indexOf('mobile') >= 0 || meta.indexOf('android') >= 0);
+				if (wantMobile ? isMob : !isMob)
+				{
+					chosen = f;
+					break;
+				}
+			}
+			if (chosen == null) chosen = fallbackSupported;
+			if (chosen == null)
+			{
+				fallbackToP2P('unsupported archive');
+				return;
+			}
+			online.mods.GameBananaClient.startBackgroundDownload(chosen.url, chosen.name, autoPrompt.modTitle, mirrorUrl, onMirrorInstalled, fallbackToP2P);
+		});
 	}
 
 	public static function acceptModDownload()
@@ -3492,6 +3630,20 @@ class OnlineManager
 		pendingModPrompt = null;
 		if (onModPromptChanged != null) onModPromptChanged();
 		sendJson({t: 'modRequest', files: prompt.missingIndices});
+	}
+
+	public static function triggerDirectFallbackFromMirror(?reason:String = '')
+	{
+		if (pendingModPrompt != null)
+		{
+			if (!inMatch && reason != null && reason.length > 0)
+				pushLocalSystemChat('Mirror failed ($reason). Switching to direct download...');
+			acceptModDownload();
+		}
+		else if (connected && room != null)
+		{
+			requestSongResync(false);
+		}
 	}
 
 	public static function declineModDownload()
@@ -5658,7 +5810,7 @@ class OnlineManager
 												if (!isSilentUpload && onRoomUpdated != null) onRoomUpdated();
 											});
 										}
-									}, streamExt, false, sess.peerSupportsBundle, isSilentUpload, isGuestSeed, preferCacheSeed);
+									}, streamExt, false, sess.peerSupportsBundle, isSilentUpload, isGuestSeed, preferCacheSeed, sess.peerSupportsLz4);
 									if (!isSilentUpload)
 									{
 										OnlineModSync.setTransferTransport(tid, 'P2P');
@@ -6311,7 +6463,11 @@ class OnlineManager
 		var isTempCache = (!isBase) && (syncMode == 'song');
 		var modFolder:String = msg.modFolder != null ? Std.string(msg.modFolder) : '';
 		var modTitle:String = msg.modTitle != null ? Std.string(msg.modTitle) : modFolder;
-		var mirrorUrl:String = msg.mirrorUrl != null ? online.mods.GameBananaClient.sanitizeModPageUrl(Std.string(msg.mirrorUrl)) : '';
+		var mirrorUrl:String = msg.mirrorUrl != null ? online.mods.GameBananaClient.sanitizeMirrorUrl(Std.string(msg.mirrorUrl)) : '';
+		var mirrorDlUrl:String = msg.mirrorDlUrl != null ? online.mods.GameBananaClient.sanitizeDlUrl(Std.string(msg.mirrorDlUrl)) : '';
+		currentMatchMirrorUrl = mirrorUrl;
+		var incomingChartHash:String = msg.chartHash != null ? Std.string(msg.chartHash).trim().toLowerCase() : '';
+		if (!~/^[a-f0-9]{64}$/.match(incomingChartHash)) incomingChartHash = '';
 		var song:String = msg.song != null ? Std.string(msg.song) : '';
 		var songPath:String = msg.songPath != null ? Std.string(msg.songPath) : song;
 		var diff:String = msg.diff != null ? Std.string(msg.diff) : 'Hard';
@@ -6460,6 +6616,12 @@ class OnlineManager
 
 			var passiveHasLocalPerm = isPassiveSpectator() && !isBase && modFolder.length > 0
 				&& hasSongInRoot(mobile.StorageUtil.getModsDirectory() + modFolder + '/', songPath, song);
+			if (!isBase && diffRes.missing.length > 0 && incomingChartHash.length == 64 && !diffRes.requireStrictCache)
+			{
+				var hashHit = online.competitive.ChartHasher.findLocalChartByHash(incomingChartHash);
+				if (hashHit != null && hashHit.modFolder.length > 0 && hashHit.modFolder != modFolder && !inMatch)
+					pushLocalSystemChat('Matching chart found in mods/${hashHit.modFolder}/ — still syncing exact host mod files to avoid missing assets.');
+			}
 			if (diffRes.missing.length == 0 || passiveHasLocalPerm)
 			{
 				if (passiveHasLocalPerm && diffRes.missing.length > 0)
@@ -6515,7 +6677,9 @@ class OnlineManager
 					alteredCount: diffRes.alteredCount + diffRes.extraScripts,
 					alteredSummary: altSummary,
 					requireStrictCache: diffRes.requireStrictCache,
-					mirrorUrl: mirrorUrl
+					mirrorUrl: mirrorUrl,
+					mirrorDlUrl: mirrorDlUrl,
+					chartHash: incomingChartHash
 				};
 				_lastCancelledPrompt = autoPrompt;
 				_lastGuestDiffMeta = {modFolder: modFolder, songPath: songPath, isTemp: effTemp, streamOpt: streamOpt, streamExt: streamExt};
@@ -6530,14 +6694,7 @@ class OnlineManager
 				_lastRequestedIsOpt = streamOpt;
 				if (!inMatch && !isBase && mirrorUrl.length > 0 && !diffRes.requireStrictCache)
 				{
-					pendingModPrompt = autoPrompt;
-					sendJson({
-						t: 'modStatus',
-						state: 'pending',
-						percent: initPct,
-						missingFiles: diffRes.missing.length,
-						missingBytes: diffRes.missingBytes
-					});
+					startAutoMirrorThenP2P(autoPrompt, initPct);
 				}
 				else
 				{
@@ -7447,6 +7604,8 @@ class OnlineManager
 		done:Bool
 	}> = new Map();
 	static var _requestedPeerSkinKeys:Map<String, Float> = new Map();
+	static var _peerSkinUrls:Map<String, String> = new Map();
+	static var _failedSkinUrls:Map<String, Bool> = new Map();
 
 	static function clearPeerSkinState()
 	{
@@ -7460,6 +7619,10 @@ class OnlineManager
 		#end
 		_activePeerSkinRecvs.clear();
 		_requestedPeerSkinKeys.clear();
+		_peerSkinUrls.clear();
+		_failedSkinUrls.clear();
+		_attemptedMirrorKeys.clear();
+		currentMatchMirrorUrl = '';
 		_lastPresenceFlagsSig = '';
 		_lastSpeakSentLvl = 0.0;
 	}
@@ -7602,6 +7765,18 @@ class OnlineManager
 		var sKey:String = OnlineCharPreviewUtil.sanitizeSkinKey(sk);
 		if (sKey.length == 0) return;
 
+		var skinModUrl:String = '';
+		if (skSrc.modFolder != null && skSrc.modFolder.length > 0)
+			skinModUrl = online.mods.GameBananaClient.getLocalModUrl(skSrc.modFolder);
+		#if sys
+		if (skinModUrl.length == 0)
+		{
+			var cachedUrlFile = mobile.StorageUtil.getModsCacheDirectory() + '_peer_skins/_online_skins/' + sKey + '/mod_url.txt';
+			if (sys.FileSystem.exists(cachedUrlFile))
+				skinModUrl = online.mods.GameBananaClient.sanitizeMirrorUrl(try sys.io.File.getContent(cachedUrlFile) catch (_:Dynamic) '');
+		}
+		#end
+
 		sys.thread.Thread.create(function()
 		{
 			try
@@ -7636,7 +7811,8 @@ class OnlineManager
 						t: 'peerSkinManifest',
 						skin: sk,
 						skinKey: sKey,
-						files: wireFiles
+						files: wireFiles,
+						modUrl: skinModUrl
 					});
 				});
 			}
@@ -7658,6 +7834,12 @@ class OnlineManager
 		if (rawFiles.length == 0) return;
 
 		var reqKey = ownerId + ':' + skinKey;
+		var modUrl:String = msg.modUrl != null ? online.mods.GameBananaClient.sanitizeMirrorUrl(Std.string(msg.modUrl)) : '';
+		if (modUrl.length > 0)
+		{
+			_peerSkinUrls.set(reqKey, modUrl);
+			_peerSkinUrls.set(skinKey, modUrl);
+		}
 		var nowT:Float = haxe.Timer.stamp();
 		var prevReq = _requestedPeerSkinKeys.get(reqKey);
 		if (prevReq != null && (nowT - prevReq) < 12.0) return;
@@ -7712,15 +7894,70 @@ class OnlineManager
 				var localHit = OnlineCharPreviewUtil.findSkinSourceAnywhere(skin, activeMod);
 				if (localHit != null) return;
 
-				// missing locally -> request peer skin transfer directly from owner
+				// Missing locally: try GameBanana / Drive auto-download first, fall back to P2P if unavailable
 				runOnMain(function()
 				{
 					if (!connected || room == null || !shouldDisplayPlayerSkin(ownerId)) return;
-					sendJson({
-						t: 'requestPeerSkin',
-						ownerId: ownerId,
-						skinKey: skinKey
-					});
+					var fallbackP2P = function() {
+						if (modUrl.length > 0) _failedSkinUrls.set(modUrl, true);
+						if (!connected || room == null || !shouldDisplayPlayerSkin(ownerId)) return;
+						sendJson({
+							t: 'requestPeerSkin',
+							ownerId: ownerId,
+							skinKey: skinKey
+						});
+					};
+					var onSkinInstalled = function(_folder:String) {
+						OnlineCharPreviewUtil.invalidateSkinSourceCache();
+						peerSkinVersion++;
+						if (onRoomUpdated != null) onRoomUpdated();
+					};
+					if (modUrl.length > 0 && !_failedSkinUrls.exists(modUrl))
+					{
+						var existingTask = online.mods.GameBananaClient.findTaskByModUrl(modUrl);
+						if (existingTask != null && !existingTask.done)
+						{
+							existingTask.onInstalled = onSkinInstalled;
+							existingTask.onFailed = function(_err:String) fallbackP2P();
+							return;
+						}
+						if (online.mods.GameBananaClient.isGoogleDriveUrl(modUrl))
+						{
+							online.mods.GameBananaClient.startGoogleDriveDownload(modUrl, skin, onSkinInstalled, function(_err:String) fallbackP2P());
+							return;
+						}
+						var gbId = online.mods.GameBananaClient.extractModIdFromUrl(modUrl);
+						if (gbId > 0)
+						{
+							online.mods.GameBananaClient.getModDownloads(gbId, function(page, err) {
+								if (err != null || page == null || page.files == null || page.files.length == 0)
+								{
+									fallbackP2P();
+									return;
+								}
+								var chosen:online.mods.GameBananaClient.GBDownloadFile = null;
+								for (f in page.files)
+								{
+									if (f != null && f.url != null && f.url.length > 0 && f.supported && online.mods.GameBananaClient.isArchiveSupported(f.name))
+									{
+										chosen = f;
+										break;
+									}
+								}
+								if (chosen == null) { fallbackP2P(); return; }
+								online.mods.GameBananaClient.startBackgroundDownload(
+									chosen.url,
+									chosen.name,
+									skin,
+									modUrl,
+									onSkinInstalled,
+									function(_err:String) fallbackP2P()
+								);
+							});
+							return;
+						}
+					}
+					fallbackP2P();
 				});
 			}
 			catch (_:Dynamic) {}
@@ -7921,6 +8158,18 @@ class OnlineManager
 					sys.io.File.saveBytes(tmpDest, data);
 					if (sys.FileSystem.exists(dest)) try { sys.FileSystem.deleteFile(dest); } catch (_:Dynamic) {}
 					sys.FileSystem.rename(tmpDest, dest);
+				}
+				catch (_:Dynamic) {}
+			}
+			// Preserve source GameBanana/Drive link alongside P2P-cached skin so future peers know its origin
+			var savedUrl = _peerSkinUrls.get(rec.skinKey);
+			if (savedUrl != null && savedUrl.length > 0)
+			{
+				try
+				{
+					var urlFile = peerBase + '_online_skins/' + rec.skinKey + '/mod_url.txt';
+					ensureParentDirForFile(urlFile);
+					sys.io.File.saveContent(urlFile, savedUrl);
 				}
 				catch (_:Dynamic) {}
 			}

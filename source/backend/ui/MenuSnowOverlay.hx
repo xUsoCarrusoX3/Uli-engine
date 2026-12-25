@@ -306,6 +306,12 @@ class MenuSnowOverlay extends Sprite
 			_isWarmMenu = false;
 			return;
 		}
+		if (sub != null && Std.isOfType(sub, online.substates.OnlineConfirmSubState))
+		{
+			_showSnow = false;
+			_isWarmMenu = false;
+			return;
+		}
 		if (Std.isOfType(st, states.LoadingState)
 			|| Std.isOfType(st, states.FlashingState)
 			|| Std.isOfType(st, options.NoteOffsetState))

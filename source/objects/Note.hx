@@ -547,6 +547,10 @@ class Note extends FlxSprite
 					graphic = Paths.image('pixelUI/NOTE_assetsENDS');
 				if (nsPix != null && nsPix.isRawFullColor && rgbShader != null)
 					rgbShader.enabled = false;
+				else if (!usedLegacyModSkin && nsPix == null && skinPostfix.length == 0
+					&& (skinPixel == defaultNoteSkin || skinPixel == 'NOTE_assets') && rgbShader != null
+					&& !(PlayState.SONG != null && PlayState.SONG.disableNoteRGB))
+					rgbShader.enabled = true;
 				if (graphic != null && graphic.width >= 4 && graphic.height >= 2)
 				{
 					loadGraphic(graphic, true, Math.floor(graphic.width / 4), Math.floor(graphic.height / 2));
@@ -569,6 +573,10 @@ class Note extends FlxSprite
 					graphic = Paths.image('pixelUI/NOTE_assets');
 				if (nsPix != null && nsPix.pixelGfx != null && nsPix.isRawFullColor && rgbShader != null)
 					rgbShader.enabled = false;
+				else if (!usedLegacyModSkin && nsPix == null && skinPostfix.length == 0
+					&& (skinPixel == defaultNoteSkin || skinPixel == 'NOTE_assets') && rgbShader != null
+					&& !(PlayState.SONG != null && PlayState.SONG.disableNoteRGB))
+					rgbShader.enabled = true;
 				if (graphic != null && graphic.width >= 4 && graphic.height >= 5)
 				{
 					loadGraphic(graphic, true, Math.floor(graphic.width / 4), Math.floor(graphic.height / 5));

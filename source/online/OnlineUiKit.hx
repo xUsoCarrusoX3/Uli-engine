@@ -154,7 +154,7 @@ class OnlineUiKit
 
 	static var _gfxCache:Map<String, FlxGraphic> = new Map();
 	static var _gfxOrder:Array<String> = [];
-	static inline final MAX_CACHED_GFX:Int = 180;
+	static inline final MAX_CACHED_GFX:Int = 80;
 
 	public static function clearCache()
 	{
@@ -178,6 +178,7 @@ class OnlineUiKit
 			}
 		}
 		_gfxOrder = remainingOrder;
+		if (_blurRawBmp != null) { try { _blurRawBmp.dispose(); } catch (_:Dynamic) {} _blurRawBmp = null; }
 	}
 
 	public static function iconKeyForSkin(skin:String):String
@@ -509,6 +510,77 @@ class OnlineUiKit
 
 		// 160x90 = 14.4k px (< 0.4ms on desktop CPP with reused buffers, 0 heap churn!)
 		return fastSeparableFrostedBlur(_blurRawBmp, blurRadius, blurPasses, saturation, dstBmp);
+	}
+
+	/**
+	 * One-shot intense multi-camera state snapshot blur (used by frosted glass modals).
+	 * Runs once when opening a modal (< 1.5ms on desktop CPP), zero per-frame cost.
+	 */
+	public static function captureStateBackdropBlur(state:flixel.FlxState, ?skipCam:FlxCamera, bgCol:Int = 0xFF080B14, blurRadius:Int = 6, blurPasses:Int = 4, saturation:Float = 1.32, ?dstBmp:BitmapData):BitmapData
+	{
+		if (state == null || mobile.StorageUtil.isUltraLowRamDevice())
+			return null;
+
+		var bw:Int = 160;
+		var bh:Int = 90;
+		var fullW:Float = Math.max(1.0, FlxG.width);
+		var fullH:Float = Math.max(1.0, FlxG.height);
+		var sxRatio:Float = bw / fullW;
+		var syRatio:Float = bh / fullH;
+
+		if (_blurRawBmp == null || _blurRawBmp.width != bw || _blurRawBmp.height != bh)
+		{
+			if (_blurRawBmp != null) try { _blurRawBmp.dispose(); } catch (_:Dynamic) {}
+			_blurRawBmp = new BitmapData(bw, bh, false, bgCol | 0xFF000000);
+		}
+		else
+		{
+			_blurRawBmp.fillRect(_blurRawBmp.rect, bgCol | 0xFF000000);
+		}
+
+		var drawnAny = false;
+		try
+		{
+			var mat = new Matrix();
+			var cams = FlxG.cameras.list;
+			for (c in cams)
+			{
+				if (c == null || c == skipCam || !c.exists || !c.visible || c.alpha <= 0.02) continue;
+				var zoom:Float = (c.zoom > 0.01) ? c.zoom : 1.0;
+				if (drawBlurGroupRecursive(cast state, c, fullW, fullH, sxRatio, syRatio, zoom, _blurRawBmp, mat, 0))
+					drawnAny = true;
+			}
+		}
+		catch (_:Dynamic) {}
+
+		if (!drawnAny)
+			return null;
+
+		return fastSeparableFrostedBlur(_blurRawBmp, blurRadius, blurPasses, saturation, dstBmp);
+	}
+
+	/**
+	 * Clips a blurred 160x90 backdrop bitmap into a rounded squircle shape with zero tint/border.
+	 * Pair under a translucent frosted card so callers can tint sprite.color smoothly at zero CPU cost.
+	 */
+	public static function buildBlurredSliceBitmap(backdrop:BitmapData, x:Float, y:Float, w:Int, h:Int, radius:Float):BitmapData
+	{
+		if (backdrop == null || backdrop.width <= 0 || backdrop.height <= 0 || w <= 2 || h <= 2)
+			return null;
+		var bmp = new BitmapData(w, h, true, 0x00000000);
+		var rr = Math.min(radius, Math.min(w, h) * 0.5);
+		var sh = new Shape();
+		var g = sh.graphics;
+		var sx = backdrop.width / Math.max(1.0, FlxG.width);
+		var sy = backdrop.height / Math.max(1.0, FlxG.height);
+		var mat = new Matrix();
+		mat.translate(-x * sx, -y * sy);
+		mat.scale(1.0 / sx, 1.0 / sy);
+		g.beginBitmapFill(backdrop, mat, false, true);
+		MiuixUI.drawSquircleRect(g, 0, 0, w, h, rr);
+		g.endFill();
+		bmp.draw(sh, null, null, null, null, true);
+		return bmp;
 	}
 
 	public static function fastSeparableFrostedBlur(src:BitmapData, radius:Int, passes:Int, saturation:Float, ?dstBmp:BitmapData):BitmapData
@@ -2104,6 +2176,15 @@ class OnlineTransferBar extends FlxSpriteGroup
 	var _sheen:FlxSprite;
 	var _sheenPhase:Float = 0;
 	var _accentColor:Int;
+	var _innerW:Int;
+	var _innerH:Int;
+	var _fillBmp:BitmapData;
+	var _gradBmp:BitmapData;
+	var _maskBmp:BitmapData;
+	var _lastFilledPx:Int = -1;
+	var _lastRenderedCol:Int = -1;
+	var _zeroPt:openfl.geom.Point = new openfl.geom.Point(0, 0);
+	var _clipRect:openfl.geom.Rectangle = new openfl.geom.Rectangle();
 
 	public function new(x:Float, y:Float, w:Int, h:Int = 14, fillColor:Int = -1, ?cam:FlxCamera)
 	{
@@ -2111,25 +2192,36 @@ class OnlineTransferBar extends FlxSpriteGroup
 		if (fillColor == -1) fillColor = OnlineUiKit.ACCENT_BLUE;
 		this.barW = w;
 		this.barH = h;
+		this._innerW = Std.int(Math.max(4, w - 4));
+		this._innerH = Std.int(Math.max(4, h - 4));
 		this._accentColor = fillColor;
 		var r = h * 0.5;
 
 		_track = OnlineUiKit.makeGlassPanel(0, 0, w, h, OnlineUiKit.BG_INSET, r, OnlineUiKit.BORDER_SUBTLE, 1.0, false);
 		add(_track);
 
-		// white rounded fill graphic tinted dynamically so switching download/upload/optimize colors allocates 0 textures
-		var fillGfx = OnlineUiKit.getPanelGraphic(w - 4, h - 4, 0xFFFFFFFF, Math.max(2, r - 2), 0, 0, false);
-		_fill = OnlineUiKit.safeLoadGraphic(new FlxSprite(2, 2), fillGfx, w - 4, h - 4, 0xFFFFFFFF);
+		// Per-bar pixel-crisp rounded fill masked to exact inner pill shape (never squashes corner radius or overflows track)
+		_maskBmp = new BitmapData(_innerW, _innerH, true, 0x00000000);
+		var maskShape = new Shape();
+		maskShape.graphics.beginFill(0xFFFFFF, 1.0);
+		maskShape.graphics.drawRoundRect(0, 0, _innerW, _innerH, _innerH, _innerH);
+		maskShape.graphics.endFill();
+		_maskBmp.draw(maskShape);
+
+		_gradBmp = new BitmapData(_innerW, _innerH, true, 0x00000000);
+		_fillBmp = new BitmapData(_innerW, _innerH, true, 0x00000000);
+		rebuildFillGradient(fillColor);
+
+		_fill = new FlxSprite(2, 2);
+		_fill.pixels = _fillBmp;
 		_fill.antialiasing = true;
-		_fill.origin.set(0, 0);
-		_fill.color = fillColor;
 		_fill.scrollFactor.set();
 		add(_fill);
 
 		// sliding highlight sheen (cached horizontal soft white gradient)
 		var sheenW = Std.int(Math.min(64, Math.max(24, w * 0.16)));
-		var sheenH = Std.int(Math.max(4, h - 2));
-		_sheen = OnlineUiKit.safeLoadGraphic(new FlxSprite(1, 1), OnlineUiKit.getSheenGraphic(sheenW, sheenH), sheenW, sheenH);
+		var sheenH = _innerH;
+		_sheen = OnlineUiKit.safeLoadGraphic(new FlxSprite(2, 2), OnlineUiKit.getSheenGraphic(sheenW, sheenH), sheenW, sheenH);
 		_sheen.antialiasing = true;
 		_sheen.scrollFactor.set();
 		_sheen.visible = false;
@@ -2140,11 +2232,56 @@ class OnlineTransferBar extends FlxSpriteGroup
 		setImmediate(0);
 	}
 
+	function scaleRgb(col:Int, f:Float):Int
+	{
+		var r = Std.int(Math.max(0, Math.min(255, Math.round(((col >> 16) & 0xFF) * f))));
+		var g = Std.int(Math.max(0, Math.min(255, Math.round(((col >> 8) & 0xFF) * f))));
+		var b = Std.int(Math.max(0, Math.min(255, Math.round((col & 0xFF) * f))));
+		return (r << 16) | (g << 8) | b;
+	}
+
+	function mixRgb(colA:Int, colB:Int, t:Float):Int
+	{
+		var r = Std.int(Math.max(0, Math.min(255, Math.round(((colA >> 16) & 0xFF) * (1 - t) + ((colB >> 16) & 0xFF) * t))));
+		var g = Std.int(Math.max(0, Math.min(255, Math.round(((colA >> 8) & 0xFF) * (1 - t) + ((colB >> 8) & 0xFF) * t))));
+		var b = Std.int(Math.max(0, Math.min(255, Math.round((colA & 0xFF) * (1 - t) + (colB & 0xFF) * t))));
+		return (r << 16) | (g << 8) | b;
+	}
+
+	function rebuildFillGradient(col:Int)
+	{
+		if (_gradBmp == null) return;
+		_lastRenderedCol = col;
+		_gradBmp.fillRect(_gradBmp.rect, 0x00000000);
+		var baseRgb = col & 0xFFFFFF;
+		var darkRgb = scaleRgb(baseRgb, 0.78);
+		var brightRgb = mixRgb(baseRgb, 0xFFFFFF, 0.32);
+
+		var sh = new Shape();
+		var mat = new Matrix();
+		mat.createGradientBox(_innerW, _innerH, 0, 0, 0);
+		sh.graphics.beginGradientFill(GradientType.LINEAR, [darkRgb, baseRgb, brightRgb], [1.0, 1.0, 1.0], [0, 160, 255], mat);
+		sh.graphics.drawRect(0, 0, _innerW, _innerH);
+		sh.graphics.endFill();
+
+		// soft Miuix liquid-glass top specular gloss
+		var glossMat = new Matrix();
+		var glossH = Math.max(2.0, _innerH * 0.48);
+		glossMat.createGradientBox(_innerW, glossH, Math.PI * 0.5, 0, 0);
+		sh.graphics.beginGradientFill(GradientType.LINEAR, [0xFFFFFF, 0xFFFFFF], [0.34, 0.0], [0, 255], glossMat);
+		sh.graphics.drawRect(0, 0, _innerW, glossH);
+		sh.graphics.endFill();
+
+		_gradBmp.draw(sh);
+		_lastFilledPx = -1;
+	}
+
 	public function setAccentColor(col:Int)
 	{
 		if (_accentColor == col) return;
 		_accentColor = col;
-		if (_fill != null) _fill.color = col;
+		rebuildFillGradient(col);
+		syncFillVisual();
 	}
 
 	public function setImmediate(v:Float)
@@ -2164,10 +2301,36 @@ class OnlineTransferBar extends FlxSpriteGroup
 
 	function syncFillVisual()
 	{
-		if (_fill == null) return;
-		var vis = _displayProgress > 0.004;
-		_fill.visible = vis;
-		_fill.scale.x = Math.max(0.015, _displayProgress);
+		if (_fill == null || _fillBmp == null || _gradBmp == null || _maskBmp == null) return;
+		var filledPx = (_displayProgress > 0.004) ? Std.int(Math.max(4, Math.min(_innerW, Math.round(_innerW * _displayProgress)))) : 0;
+		if (filledPx == _lastFilledPx && _lastRenderedCol == _accentColor) return;
+		_lastFilledPx = filledPx;
+
+		if (filledPx <= 0)
+		{
+			_fill.visible = false;
+			return;
+		}
+		_fill.visible = true;
+		_fillBmp.fillRect(_fillBmp.rect, 0x00000000);
+		_clipRect.setTo(0, 0, filledPx, _innerH);
+		if (filledPx >= _innerH && filledPx < _innerW)
+		{
+			// Draw a crisp rounded right end-cap, then clip left edge with inner pill mask so corners stay perfect
+			var cap = new Shape();
+			var capMask = new BitmapData(filledPx, _innerH, true, 0x00000000);
+			cap.graphics.beginFill(0xFFFFFF, 1.0);
+			cap.graphics.drawRoundRect(0, 0, filledPx, _innerH, _innerH, _innerH);
+			cap.graphics.endFill();
+			capMask.draw(cap);
+			_fillBmp.copyPixels(_gradBmp, _clipRect, _zeroPt, capMask, _zeroPt, false);
+			capMask.dispose();
+		}
+		else
+		{
+			_fillBmp.copyPixels(_gradBmp, _clipRect, _zeroPt, _maskBmp, _zeroPt, false);
+		}
+		_fill.dirty = true;
 	}
 
 	override public function update(elapsed:Float)
@@ -2183,21 +2346,29 @@ class OnlineTransferBar extends FlxSpriteGroup
 
 		if (_sheen != null)
 		{
-			var filledPx:Float = (barW - 2) * _displayProgress;
-			if (filledPx > _sheen.width + 8 && _displayProgress < 0.995)
+			var filledPx:Float = _innerW * _displayProgress;
+			if (filledPx > _sheen.width + 10 && _displayProgress < 0.995)
 			{
 				_sheen.visible = true;
 				_sheenPhase = (_sheenPhase + elapsed * 0.85) % 1.0;
 				var maxTravel:Float = filledPx - _sheen.width;
-				_sheen.x = x + 1 + maxTravel * _sheenPhase;
+				_sheen.x = x + 2 + maxTravel * _sheenPhase;
 				var edgeFade = Math.sin(_sheenPhase * Math.PI);
-				_sheen.alpha = edgeFade * 0.9;
+				_sheen.alpha = edgeFade * 0.85;
 			}
 			else
 			{
 				_sheen.visible = false;
 			}
 		}
+	}
+
+	override public function destroy()
+	{
+		if (_fillBmp != null) { try { _fillBmp.dispose(); } catch (_:Dynamic) {} _fillBmp = null; }
+		if (_gradBmp != null) { try { _gradBmp.dispose(); } catch (_:Dynamic) {} _gradBmp = null; }
+		if (_maskBmp != null) { try { _maskBmp.dispose(); } catch (_:Dynamic) {} _maskBmp = null; }
+		super.destroy();
 	}
 }
 

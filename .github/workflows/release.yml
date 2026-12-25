@@ -19,7 +19,7 @@ on:
         type: boolean
         default: true
       create_draft:
-        description: 'Upload finished files as a Draft Release on this repository'
+        description: 'Upload finished files as a Draft Release on this repo'
         required: false
         type: boolean
         default: true
@@ -29,16 +29,15 @@ on:
         type: string
         default: ''
 
-permissions:
-  contents: write
-
 concurrency:
   group: release-build-${{ github.ref }}
   cancel-in-progress: false
 
+permissions:
+  contents: write
+
 env:
   HAXE_VERSION: '4.3.6'
-  PUBLIC_REPO: 'xUsoCarrusoX3/Uli-engine'
   HXCPP_CACHE_MB: '8192'
 
 jobs:
@@ -69,15 +68,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-
       - uses: krdlab/setup-haxe@v1
         with:
           haxe-version: ${{ env.HAXE_VERSION }}
-
       - name: Cache haxelib
         uses: actions/cache@v4
         with:
@@ -85,7 +81,6 @@ jobs:
             ~/haxelib
             C:\haxelib
           key: haxelib-win-${{ env.HAXE_VERSION }}-v1
-
       - name: Cache hxcpp objects
         uses: actions/cache@v4
         with:
@@ -94,7 +89,6 @@ jobs:
           restore-keys: |
             hxcpp-win-${{ hashFiles('Project.xml') }}-
             hxcpp-win-
-
       - name: Install pinned haxelibs
         shell: pwsh
         run: |
@@ -121,7 +115,6 @@ jobs:
           haxelib git grig.audio https://gitlab.com/haxe-grig/grig.audio.git 57f5d47f2533fd0c3dcd025a86cb86c0dfa0b6d2 --quiet --always
           haxelib git linc_luajit https://github.com/superpowers04/linc_luajit 1906c4a96f6bb6df66562b3f4c5bba14a7 --quiet --always
           haxelib list
-
       - name: Compile Windows x64 release
         shell: pwsh
         env:
@@ -133,7 +126,6 @@ jobs:
           python -c "import tools.package_build as pb; pb.patch_exe_stack(pb.BIN_DIR / 'UliEngine.exe')"
           python tools/package_build.py --full
           python tools/package_build.py --patch
-
       - name: Collect Windows artifacts
         shell: pwsh
         run: |
@@ -142,7 +134,6 @@ jobs:
             $_.Name -like '*.tar.xz' -or $_.Name -like '*patch*.zip'
           } | Copy-Item -Destination dist/windows/ -Force
           Get-ChildItem dist/windows | Format-Table Name, Length
-
       - uses: actions/upload-artifact@v4
         with:
           name: release-windows
@@ -159,25 +150,20 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-
       - uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '17'
-
       - uses: krdlab/setup-haxe@v1
         with:
           haxe-version: ${{ env.HAXE_VERSION }}
-
       - name: Install ffmpeg
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends ffmpeg
-
       - name: Install Android SDK 33 & NDK r21e
         shell: bash
         run: |
@@ -189,7 +175,6 @@ jobs:
           yes | "$SDKMGR" --licenses > /dev/null || true
           "$SDKMGR" "platforms;android-33" "build-tools;33.0.2" "ndk;21.4.7075529"
           echo "ANDROID_NDK_ROOT=${SDK_ROOT}/ndk/21.4.7075529" >> "$GITHUB_ENV"
-
       - name: Restore Android keystore & Lime config
         shell: bash
         env:
@@ -210,13 +195,11 @@ jobs:
             <define name="ANDROID_SETUP" value="true" />
           </config>
           EOF
-
       - name: Cache haxelib
         uses: actions/cache@v4
         with:
           path: ~/.haxelib_repo
           key: haxelib-linux-${{ env.HAXE_VERSION }}-v1
-
       - name: Cache Android hxcpp objects & asset transcode cache
         uses: actions/cache@v4
         with:
@@ -227,7 +210,6 @@ jobs:
           restore-keys: |
             hxcpp-android-${{ hashFiles('Project.xml') }}-
             hxcpp-android-
-
       - name: Install pinned haxelibs
         shell: bash
         run: |
@@ -248,7 +230,6 @@ jobs:
           haxelib git grig.audio https://gitlab.com/haxe-grig/grig.audio.git 57f5d47f2533fd0c3dcd025a86cb86c0dfa0b6d2 --quiet --always
           haxelib git linc_luajit https://github.com/superpowers04/linc_luajit 1906c4a96f6bb6df66562b3f4c5bba14a7 --quiet --always
           haxelib list
-
       - name: Compile & optimize Android universal APK
         shell: bash
         env:
@@ -270,7 +251,6 @@ jobs:
           cp -f "$RAW_APK" dist/android/UliEngine.apk
           python3 tools/optimize_apk.py dist/android/UliEngine.apk
           ls -lh dist/android/UliEngine.apk
-
       - uses: actions/upload-artifact@v4
         with:
           name: release-android
@@ -287,11 +267,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
       - uses: krdlab/setup-haxe@v1
         with:
           haxe-version: ${{ env.HAXE_VERSION }}
-
       - name: Install Linux desktop build dependencies
         run: |
           sudo apt-get update -qq
@@ -302,13 +280,11 @@ jobs:
             libxinerama-dev libxext-dev libxss-dev \
             libasound2-dev libpulse-dev libudev-dev libdbus-1-dev \
             xz-utils
-
       - name: Cache haxelib
         uses: actions/cache@v4
         with:
           path: ~/.haxelib_repo
           key: haxelib-linux-${{ env.HAXE_VERSION }}-v1
-
       - name: Cache Linux hxcpp objects
         uses: actions/cache@v4
         with:
@@ -317,7 +293,6 @@ jobs:
           restore-keys: |
             hxcpp-linux-${{ hashFiles('Project.xml') }}-
             hxcpp-linux-
-
       - name: Install pinned haxelibs
         shell: bash
         run: |
@@ -338,7 +313,6 @@ jobs:
           haxelib git grig.audio https://gitlab.com/haxe-grig/grig.audio.git 57f5d47f2533fd0c3dcd025a86cb86c0dfa0b6d2 --quiet --always
           haxelib git linc_luajit https://github.com/superpowers04/linc_luajit 1906c4a96f6bb6df66562b3f4c5bba14a7 --quiet --always
           haxelib list
-
       - name: Compile & package Linux x64 (Ubuntu)
         shell: bash
         run: |
@@ -350,7 +324,6 @@ jobs:
           chmod +x staging/UliEngine/UliEngine
           XZ_OPT="-T0 -6" tar -C staging -cJf dist/linux/UliEngine-linux-x64.tar.xz UliEngine
           ls -lh dist/linux/UliEngine-linux-x64.tar.xz
-
       - uses: actions/upload-artifact@v4
         with:
           name: release-linux
@@ -367,20 +340,18 @@ jobs:
         with:
           path: release-files
           merge-multiple: true
-
-      - name: Upload assets to Draft Release on public repo
+      - name: Upload assets to Draft Release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.meta.outputs.tag }}
-          REPO: ${{ env.PUBLIC_REPO }}
+          REPO: ${{ github.repository }}
         run: |
           ls -lh release-files/
           if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
             IS_DRAFT="$(gh release view "$TAG" --repo "$REPO" --json isDraft --jq '.isDraft')"
             if [ "$IS_DRAFT" != "true" ]; then
               TAG="${TAG}-ci"
-              echo "Tag already published; uploading to draft ${TAG} instead so live release is untouched."
               if ! gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
                 gh release create "$TAG" --repo "$REPO" --draft --title "Uli Engine ${TAG}" --notes "Draft build generated by GitHub Actions (${{ github.sha }})."
               fi

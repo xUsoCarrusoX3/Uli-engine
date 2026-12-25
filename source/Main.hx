@@ -218,6 +218,9 @@ class Main extends Sprite
 
 	public static function main()
 	{
+		#if (cpp && linux && !android)
+		backend.Native.configureLinuxAllocator();
+		#end
 		#if (desktop && sys)
 		ensureDesktopWorkingDirectory();
 		#end

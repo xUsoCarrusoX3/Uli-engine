@@ -286,6 +286,8 @@ class OnlineMenuState extends MusicBeatState
 	var _lastAvatarVer:Int = -1;
 	var hubUserTxt:FlxText;
 	var hubSkinTxt:FlxText;
+	var hubRankTxt:FlxText;
+	var _hubRankFetchedFor:String = '';
 	var hubCodeField:MiuixInputField;
 
 	// unified rooms browser refs (lives inside tabHubGroup)
@@ -1084,8 +1086,19 @@ class OnlineMenuState extends MusicBeatState
 		headerFriendsBadgeTxt.visible = false;
 		headerGroup.add(headerFriendsBadgeTxt);
 
+		var dlW = 112;
+		var dlX:Float = frX - 10 - dlW;
+		var headerModsBtn = styleHubGlassBtn(new MiuixButton(dlX, _oy + 8, dlW, 40, tr('online_mods_btn', 'Mods'), function()
+		{
+			PsychUIInputText.focusOn = null;
+			FlxG.sound.play(Paths.sound('scrollMenu'), 0.55);
+			MusicBeatState.switchState(new online.states.GameBananaBrowserState(true));
+		}, 0xB0141926, 0xD0222B3F, 0xFF7DD3FC, 14, 13, camUI),
+			0xB0141926, 0xD0222B3F, 0x6038BDF8, 0xA87DD3FC, 0xFF7DD3FC, 14);
+		headerGroup.add(headerModsBtn);
+
 		var pillW = 192;
-		var pillX:Float = frX - 12 - pillW;
+		var pillX:Float = dlX - 12 - pillW;
 		headerGroup.add(makeHubGlassCard(pillX, _oy + 10, pillW, 36, 18, 0xA6121723, 0x3CFFFFFF, 1.0, 0.08));
 
 		statusDot = OnlineUiKit.makeDot(pillX + 14, _oy + 24, 8, OnlineUiKit.ACCENT_AMBER, camUI);
@@ -1219,6 +1232,37 @@ class OnlineMenuState extends MusicBeatState
 		return {bmp: null, tag: ''};
 	}
 
+	function refreshHubGlobalRank()
+	{
+		if (hubRankTxt == null) return;
+		if (!OnlineManager.isLoggedIn())
+		{
+			_hubRankFetchedFor = '';
+			hubRankTxt.text = '';
+			return;
+		}
+		var meName = OnlineManager.getNickname().trim();
+		var meLow = meName.toLowerCase();
+		if (meLow.length == 0 || meLow == _hubRankFetchedFor) return;
+		_hubRankFetchedFor = meLow;
+		online.competitive.CompetitiveClient.fetchTopPlayersAsync(1, 'all', function(res:Dynamic, err:String) {
+			if (hubRankTxt == null || !hubRankTxt.exists || err != null || res == null || !Std.isOfType(res.players, Array)) return;
+			var list:Array<Dynamic> = cast res.players;
+			for (i in 0...list.length)
+			{
+				var pl = list[i];
+				if (pl != null && pl.player != null && Std.string(pl.player).toLowerCase() == meLow)
+				{
+					var ord = online.competitive.CompetitiveClient.formatOrdinalRank(i + 1);
+					var fp = pl.points != null ? Std.int(Math.floor(Std.parseFloat(Std.string(pl.points)))) : 0;
+					hubRankTxt.text = '$ord  ·  $fp FP';
+					return;
+				}
+			}
+			hubRankTxt.text = 'Unranked  ·  0 FP';
+		});
+	}
+
 	function rebuildHubProfileAvatar(?force:Bool = false)
 	{
 		if (hubAvatarGroup == null) return;
@@ -1265,6 +1309,7 @@ class OnlineMenuState extends MusicBeatState
 		var targetUser = OnlineManager.isLoggedIn() ? ('@' + nick) : nick;
 		if (hubUserTxt != null && hubUserTxt.text != targetUser)
 			hubUserTxt.text = targetUser;
+		refreshHubGlobalRank();
 		rebuildHubProfileAvatar();
 
 		var reqs:Int = OnlineManager.incomingRequests != null ? OnlineManager.incomingRequests.length : 0;
@@ -1433,12 +1478,16 @@ class OnlineMenuState extends MusicBeatState
 		rebuildHubProfileAvatar(true);
 
 		var initName:String = OnlineManager.isLoggedIn() ? ('@' + OnlineManager.getNickname()) : OnlineManager.getNickname();
-		hubUserTxt = makeHubText(prX + 74, prY + 15, prW - 102, initName, 17, 0xFFF6F9FF, true, LEFT);
+		hubUserTxt = makeHubText(prX + 74, prY + 9, prW - 102, initName, 17, 0xFFF6F9FF, true, LEFT);
 		tabHubGroup.add(hubUserTxt);
 
 		var skInit:String = OnlineManager.getSkin();
-		hubSkinTxt = makeHubText(prX + 74, prY + 41, prW - 102, formatSkinDisplay(skInit), 12, 0xFF7CB8FF, true, LEFT);
+		hubSkinTxt = makeHubText(prX + 74, prY + 34, prW - 102, formatSkinDisplay(skInit), 12, 0xFF7CB8FF, true, LEFT);
 		tabHubGroup.add(hubSkinTxt);
+
+		hubRankTxt = makeHubText(prX + 74, prY + 53, prW - 102, '', 11, 0xFFFACC15, true, LEFT);
+		tabHubGroup.add(hubRankTxt);
+		refreshHubGlobalRank();
 
 		tabHubGroup.add(makeHubText(prX + prW - 26, prY + 23, 20, '›', 22, 0xFF9AA7BD, true, CENTER));
 
@@ -2346,7 +2395,7 @@ class OnlineMenuState extends MusicBeatState
 
 		// equipped Character showcase card
 		var skinCardY:Float = y0 + 150;
-		var skinCardH = 250;
+		var skinCardH = 222;
 		tabSettingsGroup.add(makeHubGlassCard(_ox + 22, skinCardY, lInnerW, skinCardH, 16, 0x20FFFFFF, 0x2CFFFFFF, 1.0, 0.08));
 
 		// framed avatar well
@@ -2377,7 +2426,7 @@ class OnlineMenuState extends MusicBeatState
 		tabSettingsGroup.add(customSkinsSwitch);
 		tabSettingsGroup.add(MiuixUI.makeText(_ox + 38, skinCardY + 150, lInnerW - 96, tr('online_show_skins_sub', "Turn off to keep every song's original characters"), 10, OnlineUiKit.TXT_MUTED, false, LEFT, camUI));
 
-		var chooseSkinBtn = OnlineUiKit.styleMiuixPrimary(new MiuixButton(_ox + 38, skinCardY + skinCardH - 56, lInnerW - 32, 42, tr('online_open_char_studio', 'Customize Character'), openSkinPicker,
+		var chooseSkinBtn = OnlineUiKit.styleMiuixPrimary(new MiuixButton(_ox + 38, skinCardY + skinCardH - 52, lInnerW - 32, 40, tr('online_open_char_studio', 'Customize Character'), openSkinPicker,
 			OnlineUiKit.ACCENT_BLUE, OnlineUiKit.ACCENT_BLUE_HOVER, 0xFFFFFFFF, 14, 14, camUI), 14);
 		tabSettingsGroup.add(chooseSkinBtn);
 
@@ -2510,7 +2559,7 @@ class OnlineMenuState extends MusicBeatState
 
 		var boxH = Std.int(Math.max(82, cacheH - 118));
 		tabSettingsGroup.add(makeHubGlassCard(rx + 22, cacheY + 62, rInnerW, boxH, 14, 0x20FFFFFF, 0x2CFFFFFF, 1.0, 0.07));
-		cacheUsageBigTxt = MiuixUI.makeText(rx + 36, cacheY + 70, rInnerW - 28, '0 B', 22, OnlineUiKit.ACCENT_BLUE, true, LEFT, camUI);
+		cacheUsageBigTxt = MiuixUI.makeText(rx + 36, cacheY + 70, rInnerW - 28, '0 B', 22, 0xFF7DD3FC, true, LEFT, camUI);
 		tabSettingsGroup.add(cacheUsageBigTxt);
 
 		_cacheBarMaxW = rInnerW - 28;
@@ -2666,9 +2715,9 @@ class OnlineMenuState extends MusicBeatState
 		if (headerSettingsBtn != null)
 		{
 			if (idx == 2)
-				headerSettingsBtn.setColors(OnlineUiKit.ACCENT_BLUE, OnlineUiKit.ACCENT_BLUE_HOVER, 0xFFFFFFFF);
+				styleHubGlassBtn(headerSettingsBtn, 0xCC277AF7, 0xE63E8BFF, 0x8093C5FD, 0xAA93C5FD, 0xFFFFFFFF, 14);
 			else
-				headerSettingsBtn.setColors(OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.BTN_SECONDARY_TXT);
+				styleHubGlassBtn(headerSettingsBtn, 0xAE141926, 0xCC222B3F, 0x46FFFFFF, 0x72FFFFFF, 0xFFF2F6FF, 14);
 		}
 		if (tabCreateGroup != null)
 		{
@@ -2879,17 +2928,17 @@ class OnlineMenuState extends MusicBeatState
 			if (nextBtnState == 0)
 			{
 				connectBtn.setText(tr('online_reconnect_btn', 'Reconnect'));
-				connectBtn.setColors(OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.BTN_SECONDARY_TXT);
+				OnlineUiKit.styleMiuixSecondary(connectBtn, 12);
 			}
 			else if (nextBtnState == 1)
 			{
 				connectBtn.setText(tr('online_connecting', 'Connecting...'));
-				connectBtn.setColors(OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.TXT_MUTED);
+				OnlineUiKit.styleModernButton(connectBtn, OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.isDarkMode ? 0x38FFFFFF : OnlineUiKit.BORDER_SUBTLE, OnlineUiKit.TXT_MUTED, 12);
 			}
 			else
 			{
 				connectBtn.setText(tr('online_connect_btn', 'Connect'));
-				connectBtn.setColors(OnlineUiKit.ACCENT_BLUE, OnlineUiKit.ACCENT_BLUE_HOVER, 0xFFFFFFFF);
+				OnlineUiKit.styleMiuixPrimary(connectBtn, 12);
 			}
 		}
 
@@ -3421,6 +3470,7 @@ class OnlineMenuState extends MusicBeatState
 			}
 		}
 
+		online.competitive.CompetitiveClient.pollMainCallbacks();
 		OnlineAvatarManager.poll();
 		if (_lastAvatarVer != OnlineAvatarManager.version)
 		{
@@ -3618,5 +3668,14 @@ class OnlineMenuState extends MusicBeatState
 		OnlineAvatarManager.clearRuntimeCaches();
 		OnlineUiKit.clearCache();
 		MiuixUI.clearCache();
+		#if cpp
+		try
+		{
+			cpp.vm.Gc.run(true);
+			cpp.vm.Gc.compact();
+			backend.Native.trimProcessMemory();
+		}
+		catch (_:Dynamic) {}
+		#end
 	}
 }

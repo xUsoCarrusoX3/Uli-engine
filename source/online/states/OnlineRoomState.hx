@@ -5595,7 +5595,7 @@ class OnlineRoomState extends MusicBeatState
 		add(confirmGroup);
 		confirmGroup.add(OnlineUiKit.makeGlassPanel(cInX, subY, cInW, subH, roomInsetCol(), 14, roomBorderCol(), 1.0, false, camUI));
 
-		var cBadge = OnlineUiKit.makePill(cInX + 16, subY + 14, 108, 22, 'SYNC PAUSED', OnlineUiKit.ACCENT_AMBER_BG, OnlineUiKit.ACCENT_AMBER, OnlineUiKit.ACCENT_AMBER_TXT, 9, camUI);
+		var cBadge = OnlineUiKit.makePill(cInX + 16, subY + 14, 108, 22, 'MOD SYNC', OnlineUiKit.ACCENT_AMBER_BG, OnlineUiKit.ACCENT_AMBER, OnlineUiKit.ACCENT_AMBER_TXT, 9, camUI);
 		confirmGroup.add(cBadge.bg);
 		confirmGroup.add(cBadge.txt);
 
@@ -5608,28 +5608,38 @@ class OnlineRoomState extends MusicBeatState
 		confirmDetailTxt = MiuixUI.makeText(cInX + 16, subY + 68, cInW - 32, '', 11, OnlineUiKit.TXT_SECONDARY, false, LEFT, camUI);
 		confirmGroup.add(confirmDetailTxt);
 
-		confirmDownloadBtn = OnlineUiKit.styleMiuixSuccess(new MiuixButton(cInX + 16, subY + subH - 48, 200, 38, 'Direct P2P', function()
+		confirmDownloadBtn = OnlineUiKit.styleMiuixSuccess(new MiuixButton(cInX + 16, subY + subH - 48, 200, 38, 'Download (P2P)', function()
 		{
 			FlxG.sound.play(Paths.sound('confirmMenu'));
 			OnlineManager.acceptModDownload();
 		}, OnlineUiKit.ACCENT_GREEN, OnlineUiKit.ACCENT_GREEN_HOVER, FlxColor.WHITE, 11, 13, camUI), 12);
 		confirmGroup.add(confirmDownloadBtn);
 
-		confirmMirrorBtn = OnlineUiKit.styleModernButton(new MiuixButton(cInX + 226, subY + subH - 48, 178, 38, 'GameBanana', function()
+		confirmMirrorBtn = OnlineUiKit.styleModernButton(new MiuixButton(cInX + 226, subY + subH - 48, 178, 38, 'Mirror', function()
 		{
 			var pr = OnlineManager.pendingModPrompt;
 			if (pr == null || pr.mirrorUrl == null || pr.mirrorUrl.length == 0) return;
-			var mId = online.mods.GameBananaClient.extractModIdFromUrl(pr.mirrorUrl);
-			if (mId <= 0)
+			var isDrive = online.mods.GameBananaClient.isGoogleDriveUrl(pr.mirrorUrl);
+			var mId = isDrive ? 0 : online.mods.GameBananaClient.extractModIdFromUrl(pr.mirrorUrl);
+			if (!isDrive && mId <= 0)
 			{
-				CoolUtil.browserLoad(pr.mirrorUrl);
+				OnlineManager.triggerDirectFallbackFromMirror('unsupported link');
 				return;
 			}
 			FlxG.sound.play(Paths.sound('confirmMenu'), 0.65);
-			openSubState(new online.substates.ModDownloadFilesSubState(mId, pr.modTitle, pr.mirrorUrl, function(folderName:String) {
-				OnlineManager.requestSongResync(false);
-				refreshUI();
-			}));
+			openSubState(new online.substates.ModDownloadFilesSubState(
+				mId,
+				pr.modTitle,
+				pr.mirrorUrl,
+				function(folderName:String) {
+					OnlineManager.requestSongResync(false);
+					refreshUI();
+				},
+				function(err:String) {
+					OnlineManager.triggerDirectFallbackFromMirror(err);
+					refreshUI();
+				}
+			));
 		}, OnlineUiKit.ACCENT_BLUE_BG, OnlineUiKit.ACCENT_BLUE, OnlineUiKit.ACCENT_BLUE_TXT, 11, 13, camUI),
 			OnlineUiKit.ACCENT_BLUE_BG, OnlineUiKit.ACCENT_BLUE, OnlineUiKit.BORDER_SUBTLE, OnlineUiKit.ACCENT_BLUE_TXT, 11);
 		confirmMirrorBtn.visible = false;
@@ -6446,9 +6456,9 @@ class OnlineRoomState extends MusicBeatState
 		}, 0xFFDC2626, 0xFFEF4444, 0xFFFFFFFF, 10, 11, camUI);
 		settingsDrawerGroup.add(drawerMuteAllBtn);
 
-		// row 5: notes only mode (full width; turn countdown is a gameplay setting auto-synced from host)
+		// row 5: notes only mode + quick access to built-in GameBanana/Drive Downloader
 		var r5Y:Float = r4Y + 38;
-		notesOnlyBtn = new MiuixButton(dx + pad, r5Y, dw - pad * 2, 32, tr('online_drawer_notes_only_off', 'Notes Only: OFF'), function()
+		notesOnlyBtn = new MiuixButton(dx + pad, r5Y, colW, 32, tr('online_drawer_notes_only_off', 'Notes Only: OFF'), function()
 		{
 			if (OnlineManager.room != null)
 			{
@@ -6461,6 +6471,15 @@ class OnlineRoomState extends MusicBeatState
 			}
 		}, roomInsetCol(), roomHoverCol(), OnlineUiKit.TXT_PRIMARY, 10, 11, camUI);
 		settingsDrawerGroup.add(notesOnlyBtn);
+
+		var drawerModsBtn = OnlineUiKit.styleMiuixPrimary(new MiuixButton(dx + pad + colW + halfGap, r5Y, colW, 32, tr('online_drawer_mods_btn', 'Download Mods'), function()
+		{
+			PsychUIInputText.focusOn = null;
+			setSettingsDrawerOpen(false);
+			FlxG.sound.play(Paths.sound('scrollMenu'), 0.55);
+			MusicBeatState.switchState(new online.states.GameBananaBrowserState(true));
+		}, OnlineUiKit.ACCENT_BLUE, OnlineUiKit.ACCENT_BLUE_HOVER, FlxColor.WHITE, 10, 11, camUI), 10);
+		settingsDrawerGroup.add(drawerModsBtn);
 
 		// row 6: live room password
 		settingsDrawerGroup.add(OnlineUiKit.makeDivider(dx + pad, r5Y + 38, dw - pad * 2, OnlineUiKit.BORDER_SUBTLE, camUI));
@@ -8181,6 +8200,25 @@ function spawnIsolatedLobbyChar(
 		return {visible: true, label: lbl, col: 0xFFF87171, bars: 1};
 	}
 
+	static function formatOrdinalRank(n:Int):String
+	{
+		return online.competitive.CompetitiveClient.formatOrdinalRank(n);
+	}
+
+	static function getMemberRankSuffix(playerId:String):String
+	{
+		if (OnlineManager.room == null || OnlineManager.room.members == null) return '';
+		for (rm in OnlineManager.room.members)
+		{
+			if (rm != null && rm.id == playerId && rm.globalRank != null && rm.globalRank > 0)
+			{
+				var fpVal = rm.globalFP != null ? Std.int(Math.floor(rm.globalFP)) : 0;
+				return '  ·  ${formatOrdinalRank(rm.globalRank)} · ${fpVal} FP';
+			}
+		}
+		return '';
+	}
+
 	static function resolveCardPingState(playerId:String):{label:String, col:Int, bars:Int}
 	{
 		var p2p = resolvePlayerPingState(playerId);
@@ -8380,9 +8418,12 @@ function spawnIsolatedLobbyChar(
 		var avSize = 68;
 		var chipW = 74;
 		var chipH = 24;
+		var rankSuffix = getMemberRankSuffix(playerId);
+		var baseMinW = hasAvPhoto ? 286 : 210;
+		var minRankW = rankSuffix.length > 0 ? (hasAvPhoto ? 348 : 268) : baseMinW;
 		var cardW:Int = hasAvPhoto
-			? Std.int(Math.max(286, Math.min(416, 10 + avSize + 15 + measuredW + 14 + chipW + 12)))
-			: Std.int(Math.max(210, Math.min(356, measuredW + chipW + 46)));
+			? Std.int(Math.max(minRankW, Math.min(448, 10 + avSize + 15 + measuredW + 14 + chipW + 12)))
+			: Std.int(Math.max(minRankW, Math.min(392, measuredW + chipW + 46)));
 		var cardX = Math.max(8, Math.min(FlxG.width - cardW - 8, Math.round(screenCenterX - cardW * 0.5)));
 		var cardY = Math.max(24, Math.min(_dockY - cardH - 18, Math.round(screenHeadY - cardH - 22)));
 
@@ -8484,7 +8525,7 @@ function spawnIsolatedLobbyChar(
 		pingIcon.cameras = [camUI];
 		nameplatesGroup.add(pingIcon);
 
-		var pingTxt = new FlxText(infoX + 28, 0, Math.max(96, (cardX + cardW - 14) - (infoX + 28)), pState.label, 14);
+		var pingTxt = new FlxText(infoX + 28, 0, Math.max(96, (cardX + cardW - 14) - (infoX + 28)), pState.label + rankSuffix, 13);
 		pingTxt.setFormat(Paths.font('loadScreen.ttf'), 14, OnlineUiKit.isDarkMode ? 0xFFE6EAF2 : 0xFF334155, LEFT);
 		pingTxt.antialiasing = true;
 		pingTxt.scrollFactor.set();
@@ -10836,7 +10877,9 @@ function spawnIsolatedLobbyChar(
 			sigBuf.addChar(m.lobbyReady ? 82 : 45);
 			sigBuf.add(m.skin); sigBuf.add(':');
 			sigBuf.add(m.modState); sigBuf.add(':');
-			sigBuf.add(m.modPercent); sigBuf.add(';');
+			sigBuf.add(m.modPercent); sigBuf.add(':');
+			sigBuf.add(m.globalRank != null ? m.globalRank : 0); sigBuf.add(':');
+			sigBuf.add(m.globalFP != null ? Std.int(m.globalFP) : 0); sigBuf.add(';');
 		}
 		var sig:String = sigBuf.toString();
 		if (sig == _lastRosterSig) return;
@@ -11502,10 +11545,10 @@ function spawnIsolatedLobbyChar(
 			confirmDetailTxt.text = (pr.alteredSummary != null && pr.alteredSummary.length > 0)
 				? ('Integrity check: ' + pr.alteredSummary)
 				: (hasMirror
-					? 'This mod has a GameBanana link. Download from the mirror or stream directly via P2P.'
+					? 'Download from mirror or directly via P2P.'
 					: (pr.isTemporaryCache
-						? 'Saved temporarily in modsCache/ (auto-cleans after 7 days inactive).'
-						: 'Installs permanently into your mods/ folder.'));
+						? 'Saved in modsCache/ (cleans after 7 days unused).'
+						: 'Installs to your mods/ folder.'));
 		}
 
 		refreshProgressBar();
@@ -11572,7 +11615,8 @@ function spawnIsolatedLobbyChar(
 
 			// keep integrated ping + antenna & lobby status rows inside the floating player card updated in place
 			var pState = resolveCardPingState(actor.playerId);
-			if (pState.label != actor.pingStr || pState.col != actor.pingCol || pState.bars != actor.pingBars)
+			var fullPingLabel = pState.label + getMemberRankSuffix(actor.playerId);
+			if (fullPingLabel != actor.pingStr || pState.col != actor.pingCol || pState.bars != actor.pingBars)
 			{
 				if (actor.pingIcon != null && (pState.bars != actor.pingBars || pState.col != actor.pingCol))
 				{
@@ -11587,9 +11631,9 @@ function spawnIsolatedLobbyChar(
 					actor.pingIcon.antialiasing = true;
 				}
 				actor.pingTxt.wordWrap = false;
-				actor.pingTxt.text = pState.label;
+				actor.pingTxt.text = fullPingLabel;
 				actor.pingTxt.color = OnlineUiKit.isDarkMode ? 0xFFDDE2EC : 0xFF334155;
-				actor.pingStr = pState.label;
+				actor.pingStr = fullPingLabel;
 				actor.pingCol = pState.col;
 				actor.pingBars = pState.bars;
 			}
@@ -15443,7 +15487,13 @@ function spawnIsolatedLobbyChar(
 			objects.Character.clearOnlineCharSfxCache();
 		}
 		#if cpp
-		try { cpp.vm.Gc.run(true); } catch (_:Dynamic) {}
+		try
+		{
+			cpp.vm.Gc.run(true);
+			cpp.vm.Gc.compact();
+			backend.Native.trimProcessMemory();
+		}
+		catch (_:Dynamic) {}
 		#end
 	}
 

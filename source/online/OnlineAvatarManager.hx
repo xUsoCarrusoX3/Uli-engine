@@ -38,8 +38,8 @@ class OnlineAvatarManager
 	public static inline final TARGET_SIZE:Int = 128;
 	public static inline final MAX_UPLOAD_BYTES:Int = 16000;
 	public static inline final MAX_EVIDENCE_UPLOAD_BYTES:Int = 44000; // extreme-compressed report skin preview (<= 43 KB)
-	static inline final MAX_MEM_BITMAPS:Int = 96;
-	static inline final MAX_GFX_CACHE:Int = 160;
+	static inline final MAX_MEM_BITMAPS:Int = 48;
+	static inline final MAX_GFX_CACHE:Int = 80;
 	static inline final MAX_CONCURRENT_FETCH:Int = 4;
 
 	public static var version:Int = 0;

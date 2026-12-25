@@ -129,6 +129,8 @@ private typedef LanRoom =
 	var voiceTrack:String;
 	var portKeys:Int;
 	var overchart:Int;
+	var mirrorUrl:String;
+	var chartHash:String;
 	var manifest:Array<LanManifestItem>;
 	var manifestTotalBytes:Int;
 	var memberOrder:Array<String>;
@@ -573,6 +575,8 @@ class LanLocalServer
 			voiceTrack: room.voiceTrack,
 			portKeys: room.portKeys,
 			overchart: room.overchart,
+			mirrorUrl: room.mirrorUrl != null ? room.mirrorUrl : '',
+			chartHash: room.chartHash != null ? room.chartHash : '',
 			syncMode: room.syncMode,
 			streamOptimized: room.streamOptimized,
 			streamOptExtreme: room.streamOptExtreme,
@@ -1061,6 +1065,8 @@ class LanLocalServer
 					voiceTrack: '',
 					portKeys: 0,
 					overchart: 0,
+					mirrorUrl: '',
+					chartHash: '',
 					manifest: [],
 					manifestTotalBytes: 0,
 					memberOrder: [c.id],
@@ -1471,6 +1477,9 @@ class LanLocalServer
 				room.portKeys = (pkRaw >= 1 && pkRaw <= 9) ? pkRaw : 0;
 				var ocRaw:Int = (msg.overchart != null) ? Std.int(Math.round(OnlineManager.parseFloatField(msg.overchart, 0))) : 0;
 				room.overchart = (ocRaw >= 1 && ocRaw <= 3) ? ocRaw : 0;
+				room.mirrorUrl = msg.mirrorUrl != null ? online.mods.GameBananaClient.sanitizeMirrorUrl(Std.string(msg.mirrorUrl)) : '';
+				var rawCh = msg.chartHash != null ? Std.string(msg.chartHash).trim().toLowerCase() : '';
+				room.chartHash = (~/^[a-f0-9]{64}$/.match(rawCh)) ? rawCh : '';
 				room.hasModchart = msg.hasModchart == true;
 				room.modchartInfo = sanitizeText(msg.modchartInfo != null ? msg.modchartInfo : '', 96);
 				if (msg.syncMode == 'full' || msg.syncMode == 'song') room.syncMode = Std.string(msg.syncMode);

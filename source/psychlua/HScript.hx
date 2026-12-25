@@ -650,7 +650,15 @@ class HScript extends Iris
 			set('close', function():Void vsSub.close());
 			set('openSubState', function(ss:Dynamic):Void {
 				if (ss != null && Std.isOfType(ss, flixel.FlxSubState))
+				{
+					var psGuard = states.PlayState.instance;
+					if (psGuard != null && psGuard.isOnlineMatch() && !psGuard.endingSong
+						&& (Std.isOfType(ss, substates.GameOverSubstate)
+							|| Std.isOfType(ss, backend.VSliceModCompat.VSliceScriptedSubState)
+							|| Std.isOfType(ss, backend.VSliceModCompat.VSliceStickerSubState)))
+						return;
 					vsSub.openSubState(cast ss);
+				}
 			});
 		}
 		else if (Std.isOfType(resolvedParent, backend.VSliceModCompat.VSliceSpriteGroup))
@@ -1199,7 +1207,14 @@ class HScript extends Iris
 			set('Highscore', backend.VSliceModCompat.VSliceHighscore);
 			set('VideoCutscene', backend.VSliceModCompat.VSliceVideoCutscene);
 			set('CutsceneType', { STARTING: 0, ENDING: 1, MIDSONG: 2 });
-			set('PlayStatePlaylist', { isStoryMode: PlayState.isStoryMode, campaignScore: PlayState.campaignScore });
+			set('PlayStatePlaylist', {
+				isStoryMode: PlayState.isStoryMode,
+				campaignScore: PlayState.campaignScore,
+				reset: function():Void {
+					PlayState.isStoryMode = false;
+					PlayState.campaignScore = 0;
+				}
+			});
 			set('CharacterDataParser', backend.VSliceModCompat.VSliceCharacterDataParser);
 			set('CharacterType', { BF: 0, DAD: 1, GF: 2, OTHER: 3 });
 			set('FunkinMemory', { cacheTexture: function(?p:Dynamic) {}, cacheSound: function(?p:Dynamic) {}, permanentCacheTexture: function(?p:Dynamic) {}, permanentCacheSound: function(?p:Dynamic) {} });
@@ -3252,7 +3267,7 @@ class CustomInterp extends crowplexus.hscript.Interp
 				if (f == 'camSubtitles') return states.PlayState.instance != null ? (states.PlayState.instance.camOther != null ? states.PlayState.instance.camOther : states.PlayState.instance.camHUD) : null;
 				if (f == 'subtitles') return backend.VSliceModCompat.getSubtitlesProxy(states.PlayState.instance);
 				if (f == 'isGamePaused') return states.PlayState.instance != null ? states.PlayState.instance.paused : false;
-				if (f == 'isPracticeMode') return states.PlayState.instance != null ? states.PlayState.instance.practiceMode : false;
+				if (f == 'isPracticeMode') return states.PlayState.instance != null ? (states.PlayState.instance.practiceMode || states.PlayState.instance.isOnlineMatch()) : false;
 				if (f == 'deathCounter') return states.PlayState.deathCounter;
 				if (f == 'isPlayerDying')
 				{
@@ -4486,6 +4501,8 @@ class CustomInterp extends crowplexus.hscript.Interp
 				}
 				if (f == 'isPlayerDying')
 				{
+					if (v == true && states.PlayState.instance != null && states.PlayState.instance.isOnlineMatch())
+						return false;
 					if (states.PlayState.instance != null && states.PlayState.instance.variables != null)
 						states.PlayState.instance.variables.set('_vslice_isPlayerDying', v == true);
 					return v;
@@ -4498,6 +4515,8 @@ class CustomInterp extends crowplexus.hscript.Interp
 				}
 				if (f == 'needsReset')
 				{
+					if (v == true && states.PlayState.instance != null && states.PlayState.instance.isOnlineMatch())
+						return false;
 					if (states.PlayState.instance != null && states.PlayState.instance.variables != null)
 						states.PlayState.instance.variables.set('_vslice_needsReset', v == true);
 					if (v == true && states.PlayState.instance != null && !states.PlayState.instance.isOnlineMatch())
@@ -4511,6 +4530,28 @@ class CustomInterp extends crowplexus.hscript.Interp
 					if (states.PlayState.instance != null)
 						states.PlayState.instance.cpuControlled = (v == true);
 					return v;
+				}
+			}
+
+			if (Std.isOfType(o, backend.VSliceModCompat.VSliceScriptedSubState))
+			{
+				var vsSubObj:backend.VSliceModCompat.VSliceScriptedSubState = cast o;
+				if (f == 'camera')
+				{
+					vsSubObj.camera = (v != null && Std.isOfType(v, flixel.FlxCamera)) ? cast v : null;
+					return vsSubObj.camera;
+				}
+				if (f == 'cameras')
+				{
+					if (Std.isOfType(v, Array))
+					{
+						var arr:Array<flixel.FlxCamera> = [];
+						for (c in (cast v : Array<Dynamic>))
+							if (Std.isOfType(c, flixel.FlxCamera))
+								arr.push(cast c);
+						vsSubObj.cameras = arr;
+					}
+					return vsSubObj.cameras;
 				}
 			}
 
@@ -5457,7 +5498,10 @@ class CustomInterp extends crowplexus.hscript.Interp
 				trace('[HScript Online] Blocked script state change ($funcToRun) during Online match');
 				return null;
 			}
-			if (funcToRun == 'openSubState' && args != null && args.length > 0 && Std.isOfType(args[0], substates.GameOverSubstate))
+			if (funcToRun == 'openSubState' && args != null && args.length > 0
+				&& (Std.isOfType(args[0], substates.GameOverSubstate)
+					|| Std.isOfType(args[0], backend.VSliceModCompat.VSliceScriptedSubState)
+					|| Std.isOfType(args[0], backend.VSliceModCompat.VSliceStickerSubState)))
 				return null;
 			if ((o == psGuard || Std.isOfType(o, states.PlayState)) && (funcToRun == 'doDeathCheck' || funcToRun == 'gameOver' || funcToRun == 'restartSong' || funcToRun == 'exitSong'))
 				return false;

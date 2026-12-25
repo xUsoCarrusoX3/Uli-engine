@@ -1,0 +1,701 @@
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const zlib = require('zlib');
+const crypto = require('crypto');
+const {
+  sanitizeMirrorUrl,
+  isValidGameBananaUrl,
+  isValidMirrorUrl,
+  normalizeSha256,
+  canonicalizeChart,
+  computeChartHash,
+  evaluateChartFairness,
+  resimulateReplay
+} = require('./competitive');
+
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
+const COMP_DIR = path.join(DATA_DIR, 'competitive');
+const CHARTS_DIR = path.join(COMP_DIR, 'charts');
+const REPLAYS_DIR = path.join(COMP_DIR, 'replays');
+const STATE_FILE = path.join(COMP_DIR, 'state.json');
+
+const DATABASE_URL = String(process.env.DATABASE_URL || '').trim();
+
+const COMMENT_MAX_LEN = 400;
+const COMMENT_COOLDOWN_MS = 8000;
+const CHART_UPLOAD_COOLDOWN_MS = 5000;
+const REPORT_COOLDOWN_MS = 30000;
+const MAX_OPEN_REPORTS_PER_USER = 5;
+const MAX_STORED_CHARTS = 5000;
+
+let PgPool = null;
+try { PgPool = require('pg').Pool; } catch (_) {}
+
+let pool = null;
+let pgReady = false;
+let saveTimer = null;
+
+// In-memory index (synced to Postgres or local JSON fallback)
+const state = {
+  charts: {},   // chartHash -> { chartHash, song, difficulty, keys, lengthMs, mirrorUrl, audioHash, uploadedBy, createdAt }
+  scores: [],   // [{ id, chartHash, player, playerLower, score, accuracy, misses, sicks, goods, bads, shits, maxCombo, points, ranked, playbackRate, keys, portkeys, opponentMode, modUrl, audioHash, verdict, flags, hasReplay, submittedAt }]
+  comments: [], // [{ id, targetType, targetId, author, authorLower, text, createdAt }]
+  reports: []   // [{ id, targetType, targetId, reporter, reporterLower, reason, status, createdAt, resolvedBy, resolvedAt }]
+};
+
+const userCommentCooldown = new Map();
+const userChartCooldown = new Map();
+const userReportCooldown = new Map();
+const chartCache = new Map();
+let _rankBoardCache = null; // { at: ms, board: Array, byLower: Map }
+
+function invalidateRankCache() {
+  _rankBoardCache = null;
+}
+
+function getAllTimeRankCache() {
+  const now = Date.now();
+  if (_rankBoardCache && (now - _rankBoardCache.at) < 5000) return _rankBoardCache;
+  const board = getRankedTotalsByPlayer(0);
+  const byLower = new Map();
+  for (let i = 0; i < board.length; i++) {
+    byLower.set(board[i].player.toLowerCase(), { rank: i + 1, totalPoints: board[i].points });
+  }
+  _rankBoardCache = { at: now, board, byLower };
+  return _rankBoardCache;
+}
+
+function ensureDirs() {
+  try { fs.mkdirSync(CHARTS_DIR, { recursive: true }); } catch (_) {}
+  try { fs.mkdirSync(REPLAYS_DIR, { recursive: true }); } catch (_) {}
+}
+
+function sanitizePlainText(raw, maxLen) {
+  return String(raw || '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
+
+const BASE_CHARTS_FILE = path.join(__dirname, 'baseCharts.json');
+const BASE_CHART_HASHES = new Set();
+try {
+  if (fs.existsSync(BASE_CHARTS_FILE)) {
+    const parsedBase = JSON.parse(fs.readFileSync(BASE_CHARTS_FILE, 'utf8'));
+    if (parsedBase && typeof parsedBase === 'object') {
+      for (const h of Object.keys(parsedBase)) {
+        const clean = normalizeSha256(h);
+        if (clean) BASE_CHART_HASHES.add(clean);
+      }
+    }
+  }
+} catch (_) {}
+
+function isChartRanked(chartRec, modUrl) {
+  if (!chartRec) return isValidMirrorUrl(modUrl);
+  if (BASE_CHART_HASHES.has(normalizeSha256(chartRec.chartHash))) return true;
+  if (chartRec.fairness && (chartRec.fairness.verdict === 'unfair_spam' || chartRec.fairness.verdict === 'farm_trivial')) {
+    return false;
+  }
+  return isValidMirrorUrl(chartRec.mirrorUrl);
+}
+
+function scheduleSave() {
+  if (saveTimer) return;
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    persistState().catch(() => {});
+  }, 600);
+}
+
+
+
+
+
+
+
+async function persistState() {
+  ensureDirs();
+  const payload = JSON.stringify(state);
+  try {
+    fs.writeFileSync(STATE_FILE, payload, 'utf8');
+  } catch (_) {}
+  if (pgReady && pool) {
+    try {
+      await pool.query(
+        `INSERT INTO uli_competitive_kv (k, v, updated_at) VALUES ('state', $1, NOW())
+         ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v, updated_at = NOW()`,
+        [payload]
+      );
+    } catch (_) {}
+  } else {
+  }
+}
+
+
+
+
+async function init() {
+  ensureDirs();
+  try {
+    if (fs.existsSync(STATE_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+      if (parsed && typeof parsed === 'object') {
+        if (parsed.charts && typeof parsed.charts === 'object') state.charts = parsed.charts;
+        if (Array.isArray(parsed.scores)) state.scores = parsed.scores;
+        if (Array.isArray(parsed.comments)) state.comments = parsed.comments;
+        if (Array.isArray(parsed.reports)) state.reports = parsed.reports;
+      }
+    }
+  } catch (_) {}
+
+  if (DATABASE_URL && PgPool) {
+    try {
+      const isLocal = DATABASE_URL.includes('localhost') || DATABASE_URL.includes('127.0.0.1');
+      pool = new PgPool({
+        connectionString: DATABASE_URL,
+        ssl: isLocal ? false : { rejectUnauthorized: false },
+        max: 4
+      });
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS uli_competitive_kv (
+          k TEXT PRIMARY KEY,
+          v TEXT NOT NULL,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+      `);
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS uli_competitive_replays (
+          score_id TEXT PRIMARY KEY,
+          gz BYTEA NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+      `);
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS uli_competitive_charts (
+          chart_hash TEXT PRIMARY KEY,
+          canonical TEXT NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+      `);
+      const kv = await pool.query(`SELECT v FROM uli_competitive_kv WHERE k = 'state'`);
+      if (kv.rows.length > 0) {
+        const parsed = JSON.parse(kv.rows[0].v);
+        if (parsed && typeof parsed === 'object') {
+          if (parsed.charts && typeof parsed.charts === 'object') state.charts = parsed.charts;
+          if (Array.isArray(parsed.scores)) state.scores = parsed.scores;
+          if (Array.isArray(parsed.comments)) state.comments = parsed.comments;
+          if (Array.isArray(parsed.reports)) state.reports = parsed.reports;
+        }
+      }
+      pgReady = true;
+    } catch (_) {
+      pgReady = false;
+    }
+  }
+}
+
+async function saveCanonicalChart(chartHash, canonicalJson) {
+  ensureDirs();
+  chartCache.set(chartHash, canonicalJson);
+  try { fs.writeFileSync(path.join(CHARTS_DIR, `${chartHash}.json`), canonicalJson, 'utf8'); } catch (_) {}
+  if (pgReady && pool) {
+    try {
+      await pool.query(
+        `INSERT INTO uli_competitive_charts (chart_hash, canonical) VALUES ($1, $2) ON CONFLICT (chart_hash) DO NOTHING`,
+        [chartHash, canonicalJson]
+      );
+    } catch (_) {}
+  }
+}
+
+async function getCanonicalChart(chartHash) {
+  const h = normalizeSha256(chartHash);
+  if (!h) return null;
+  if (chartCache.has(h)) return JSON.parse(chartCache.get(h));
+  const localPath = path.join(CHARTS_DIR, `${h}.json`);
+  if (fs.existsSync(localPath)) {
+    try {
+      const txt = fs.readFileSync(localPath, 'utf8');
+      chartCache.set(h, txt);
+      return JSON.parse(txt);
+    } catch (_) {}
+  }
+  if (pgReady && pool) {
+    try {
+      const r = await pool.query(`SELECT canonical FROM uli_competitive_charts WHERE chart_hash = $1`, [h]);
+      if (r.rows.length > 0) {
+        const txt = r.rows[0].canonical;
+        chartCache.set(h, txt);
+        return JSON.parse(txt);
+      }
+    } catch (_) {}
+  }
+  const ghTxt = '';
+  if (ghTxt) {
+    chartCache.set(h, ghTxt);
+    try { fs.writeFileSync(localPath, ghTxt, 'utf8'); } catch (_) {}
+    return JSON.parse(ghTxt);
+  }
+  return null;
+}
+
+async function saveReplayGz(scoreId, replayObj) {
+  ensureDirs();
+  const gz = zlib.gzipSync(Buffer.from(JSON.stringify(replayObj), 'utf8'));
+  try { fs.writeFileSync(path.join(REPLAYS_DIR, `${scoreId}.json.gz`), gz); } catch (_) {}
+  if (pgReady && pool) {
+    try {
+      await pool.query(
+        `INSERT INTO uli_competitive_replays (score_id, gz) VALUES ($1, $2) ON CONFLICT (score_id) DO NOTHING`,
+        [scoreId, gz]
+      );
+    } catch (_) {}
+  } else {
+  }
+}
+
+async function loadReplayJson(scoreId) {
+  const cleanId = String(scoreId || '').replace(/[^a-f0-9-]/gi, '');
+  if (!cleanId) return null;
+  const localPath = path.join(REPLAYS_DIR, `${cleanId}.json.gz`);
+  if (fs.existsSync(localPath)) {
+    try {
+      return JSON.parse(zlib.gunzipSync(fs.readFileSync(localPath)).toString('utf8'));
+    } catch (_) {}
+  }
+  if (pgReady && pool) {
+    try {
+      const r = await pool.query(`SELECT gz FROM uli_competitive_replays WHERE score_id = $1`, [cleanId]);
+      if (r.rows.length > 0) {
+        return JSON.parse(zlib.gunzipSync(r.rows[0].gz).toString('utf8'));
+      }
+    } catch (_) {}
+  }
+  return null;
+}
+
+function getRankedTotalsByPlayer(sinceMs = 0) {
+  // Best ranked FP per (playerLower, chartHash) so replaying the same chart never farms duplicate FP
+  const bestMap = new Map();
+  for (const s of state.scores) {
+    if (!s || !s.ranked) continue;
+    if (sinceMs > 0 && s.submittedAt < sinceMs) continue;
+    const key = `${s.playerLower}::${s.chartHash}`;
+    const prev = bestMap.get(key);
+    if (!prev || s.points > prev.points || (s.points === prev.points && s.accuracy > prev.accuracy)) {
+      bestMap.set(key, s);
+    }
+  }
+  const totals = new Map();
+  for (const s of bestMap.values()) {
+    const rec = totals.get(s.playerLower) || {
+      player: s.player,
+      playerLower: s.playerLower,
+      points: 0,
+      plays: 0,
+      accSum: 0
+    };
+    rec.points += Math.max(0, Math.floor(s.points || 0));
+    rec.plays += 1;
+    rec.accSum += Number(s.accuracy || 0);
+    totals.set(s.playerLower, rec);
+  }
+  return Array.from(totals.values())
+    .map((r) => ({
+      player: r.player,
+      points: r.points,
+      plays: r.plays,
+      avgAccuracy: r.plays > 0 ? Math.round((r.accSum / r.plays) * 100) / 100 : 0
+    }))
+    .sort((a, b) => b.points - a.points || b.avgAccuracy - a.avgAccuracy);
+}
+
+function getPlayerRankAndTotal(playerLower) {
+  const cache = getAllTimeRankCache();
+  const hit = cache.byLower.get(String(playerLower || '').toLowerCase());
+  if (!hit) return { rank: cache.board.length + 1, totalPoints: 0 };
+  return hit;
+}
+
+function getPlayerPublicRank(playerLower) {
+  const cache = getAllTimeRankCache();
+  const hit = cache.byLower.get(String(playerLower || '').toLowerCase());
+  if (!hit) return { globalRank: 0, globalFP: 0 };
+  return { globalRank: hit.rank, globalFP: hit.totalPoints };
+}
+
+async function submitScore(account, body) {
+  if (!account || !account.username) {
+    return { status: 401, payload: { ok: false, error: 'Authentication required' } };
+  }
+  const userLower = account.usernameLower;
+  const now = Date.now();
+  const lastChartUp = userChartCooldown.get(userLower) || 0;
+
+  let canonicalObj = null;
+  let canonicalStr = '';
+  let chartHash = normalizeSha256(body.chart_hash || body.chartHash || '');
+
+  const rawChart = body.canonical_chart || body.chart || null;
+  if (rawChart && typeof rawChart === 'object') {
+    if (now - lastChartUp < CHART_UPLOAD_COOLDOWN_MS) {
+      return { status: 429, payload: { ok: false, error: 'Submitting too fast, wait a few seconds.' } };
+    }
+    try {
+      const c = canonicalizeChart(rawChart, Number(body.keys || 0), Number(body.length_ms || body.lengthMs || 0));
+      canonicalStr = c.canonical;
+      canonicalObj = c.obj;
+      const computedHash = computeChartHash(canonicalStr);
+      if (chartHash && chartHash !== computedHash) {
+        return { status: 400, payload: { ok: false, error: 'chart_hash does not match canonical chart.' } };
+      }
+      chartHash = computedHash;
+    } catch (e) {
+      return { status: 400, payload: { ok: false, error: e.message || 'Invalid chart JSON' } };
+    }
+  } else if (chartHash) {
+    canonicalObj = await getCanonicalChart(chartHash);
+  }
+
+  if (!chartHash || !canonicalObj) {
+    return { status: 400, payload: { ok: false, error: 'Missing chart JSON or unknown chart_hash.' } };
+  }
+
+  // Deterministic Node.js anti-cheat re-simulation
+  const sim = resimulateReplay(canonicalObj, body);
+  if (!sim.ok) {
+    return {
+      status: 400,
+      payload: {
+        ok: false,
+        verdict: sim.verdict,
+        error: 'Replay rejected by anti-cheat: ' + [...sim.reasons, ...sim.flags].join(', '),
+        reasons: sim.reasons,
+        flags: sim.flags
+      }
+    };
+  }
+
+  userChartCooldown.set(userLower, now);
+
+  const cleanMirror = sanitizeMirrorUrl(body.mod_url || body.modUrl || '');
+  const audioHash = normalizeSha256(body.audio_hash || body.audioHash || '');
+  const existingChart = state.charts[chartHash];
+  const isBaseChart = BASE_CHART_HASHES.has(chartHash);
+  const hasMirrorOrBase = isBaseChart
+    || isValidMirrorUrl(cleanMirror)
+    || (existingChart && isValidMirrorUrl(existingChart.mirrorUrl));
+  if (!hasMirrorOrBase) {
+    return { status: 400, payload: { ok: false, error: 'Mod link required to submit scores.' } };
+  }
+  const playSide = body.opponent_mode === true ? 0 : 1;
+  const playFairness = evaluateChartFairness(canonicalObj, { isBase: isBaseChart, side: playSide });
+  if (!existingChart) {
+    if (Object.keys(state.charts).length >= MAX_STORED_CHARTS) {
+      return { status: 429, payload: { ok: false, error: 'Chart catalog limit reached.' } };
+    }
+    const chartFairness = evaluateChartFairness(canonicalObj, { isBase: isBaseChart });
+    state.charts[chartHash] = {
+      chartHash,
+      song: sanitizePlainText(body.song || 'Unknown', 96),
+      difficulty: sanitizePlainText(body.difficulty || 'Normal', 32),
+      keys: canonicalObj.keys,
+      lengthMs: canonicalObj.lengthMs,
+      mirrorUrl: cleanMirror,
+      audioHash,
+      uploadedBy: account.username,
+      createdAt: now,
+      githubSynced: false,
+      fairness: {
+        verdict: chartFairness.verdict,
+        reasons: chartFairness.reasons,
+        fpMultiplier: chartFairness.fpMultiplier,
+        metrics: chartFairness.metrics
+      }
+    };
+    if (canonicalStr) {
+      await saveCanonicalChart(chartHash, canonicalStr);
+    }
+  } else {
+    if (!existingChart.mirrorUrl && isValidMirrorUrl(cleanMirror)) {
+      existingChart.mirrorUrl = cleanMirror;
+    }
+    if (!existingChart.audioHash && audioHash) existingChart.audioHash = audioHash;
+    if (!existingChart.fairness) {
+      const chartFairness = evaluateChartFairness(canonicalObj, { isBase: isBaseChart });
+      existingChart.fairness = {
+        verdict: chartFairness.verdict,
+        reasons: chartFairness.reasons,
+        fpMultiplier: chartFairness.fpMultiplier,
+        metrics: chartFairness.metrics
+      };
+    }
+  }
+
+  const chartRec = state.charts[chartHash];
+  const adminOverrideRanked = false;
+  const fairnessBlocked = !playFairness.ok && !adminOverrideRanked;
+  const ranked = fairnessBlocked ? false : isChartRanked(chartRec, cleanMirror);
+  const before = getPlayerRankAndTotal(userLower);
+
+  const scoreId = crypto.randomUUID();
+  const simStats = sim.simulated;
+  const effFpMultiplier = adminOverrideRanked ? 1.0 : (playFairness.ok ? playFairness.fpMultiplier : 0);
+  const adjustedPoints = fairnessBlocked
+    ? 0
+    : (effFpMultiplier < 1.0 ? Math.floor(simStats.points * effFpMultiplier) : simStats.points);
+  simStats.rawPoints = simStats.points;
+  simStats.points = adjustedPoints;
+  const entry = {
+    id: scoreId,
+    chartHash,
+    song: chartRec.song,
+    difficulty: chartRec.difficulty,
+    player: account.username,
+    playerLower: userLower,
+    score: simStats.score,
+    accuracy: simStats.accuracy,
+    misses: simStats.misses,
+    sicks: simStats.sicks,
+    goods: simStats.goods,
+    bads: simStats.bads,
+    shits: simStats.shits,
+    maxCombo: simStats.maxCombo,
+    points: adjustedPoints,
+    rawPoints: simStats.rawPoints,
+    ranked,
+    playbackRate: simStats.playbackRate,
+    keys: simStats.effectiveKeys,
+    portkeys: sanitizePlainText(body.portkeys || (body.gameplay_modifiers && body.gameplay_modifiers.portkeys) || 'Off', 16),
+    opponentMode: body.opponent_mode === true,
+    modUrl: cleanMirror || chartRec.mirrorUrl || '',
+    audioHash,
+    verdict: sim.verdict,
+    flags: sim.flags,
+    fairnessVerdict: playFairness.verdict,
+    fairnessReasons: playFairness.reasons,
+    fpMultiplier: effFpMultiplier,
+    hasReplay: true,
+    submittedAt: now
+  };
+
+  state.scores.push(entry);
+  invalidateRankCache();
+  await saveReplayGz(scoreId, {
+    ...body,
+    chart_hash: chartHash,
+    player: account.username,
+    canonical_chart: undefined,
+    chart: undefined,
+    verified_stats: simStats,
+    verdict: sim.verdict,
+    ranked
+  });
+  scheduleSave();
+
+  const after = getPlayerRankAndTotal(userLower);
+  const gainedPoints = ranked ? Math.max(0, after.totalPoints - before.totalPoints) : 0;
+  const climbedRanks = ranked ? Math.max(0, before.rank - after.rank) : 0;
+
+  return {
+    status: 200,
+    payload: {
+      ok: true,
+      scoreId,
+      chartHash,
+      ranked,
+      points: adjustedPoints,
+      rawPoints: simStats.rawPoints,
+      fairnessVerdict: playFairness.verdict,
+      fairnessReasons: playFairness.reasons,
+      fpMultiplier: effFpMultiplier,
+      gainedPoints,
+      totalPoints: after.totalPoints,
+      climbedRanks,
+      verdict: sim.verdict,
+      flags: sim.flags,
+      stats: simStats
+    }
+  };
+}
+
+function sanitizePublicChart(chart) {
+  if (!chart) return null;
+  return {
+    chartHash: chart.chartHash,
+    song: chart.song,
+    difficulty: chart.difficulty,
+    keys: chart.keys,
+    lengthMs: chart.lengthMs,
+    mirrorUrl: chart.mirrorUrl || '',
+    audioHash: chart.audioHash || '',
+    createdAt: chart.createdAt || 0,
+    verified: false,
+    fairness: chart.fairness || null
+  };
+}
+
+function getLeaderboard(chartHash, page = 1, keysFilter = 0) {
+  const h = normalizeSha256(chartHash);
+  if (!h) return { ok: false, error: 'Invalid chartHash' };
+  const pageSize = 20;
+  const p = Math.max(1, parseInt(page, 10) || 1);
+  const k = parseInt(keysFilter, 10) || 0;
+  const chart = state.charts[h] || null;
+  const ranked = chart ? isChartRanked(chart, chart.mirrorUrl) : BASE_CHART_HASHES.has(h);
+
+  const filtered = state.scores
+    .filter((s) => s.chartHash === h && (k <= 0 || s.keys === k))
+    .sort((a, b) => b.points - a.points || b.accuracy - a.accuracy || a.misses - b.misses || b.score - a.score);
+
+  const slice = filtered.slice((p - 1) * pageSize, p * pageSize);
+  return {
+    ok: true,
+    chartHash: h,
+    ranked,
+    chart: sanitizePublicChart(chart),
+    total: filtered.length,
+    page: p,
+    scores: slice
+  };
+}
+
+function getTopPlayers(page = 1, category = 'all') {
+  const pageSize = 25;
+  const p = Math.max(1, parseInt(page, 10) || 1);
+  const sinceMs = category === 'week' ? (Date.now() - 7 * 24 * 60 * 60 * 1000) : 0;
+  const board = getRankedTotalsByPlayer(sinceMs);
+  return {
+    ok: true,
+    category,
+    total: board.length,
+    page: p,
+    players: board.slice((p - 1) * pageSize, p * pageSize)
+  };
+}
+
+function getComments(targetType, targetId, page = 1) {
+  const tt = targetType === 'score' ? 'score' : 'chart';
+  const tid = sanitizePlainText(targetId, 80);
+  const p = Math.max(1, parseInt(page, 10) || 1);
+  const pageSize = 30;
+  const list = state.comments
+    .filter((c) => c.targetType === tt && c.targetId === tid)
+    .sort((a, b) => b.createdAt - a.createdAt);
+  return {
+    ok: true,
+    total: list.length,
+    page: p,
+    comments: list.slice((p - 1) * pageSize, p * pageSize)
+  };
+}
+
+function addComment(account, targetType, targetId, text, atMs = 0) {
+  if (!account || !account.username) return { status: 401, payload: { ok: false, error: 'Authentication required' } };
+  const tt = targetType === 'score' ? 'score' : (targetType === 'chart' ? 'chart' : '');
+  const tid = sanitizePlainText(targetId, 80);
+  const cleanText = sanitizePlainText(text, COMMENT_MAX_LEN);
+  const safeAt = (Number.isFinite(Number(atMs)) && Number(atMs) >= 0) ? Math.min(3600000, Math.round(Number(atMs))) : 0;
+  if (!tt || !tid) return { status: 400, payload: { ok: false, error: 'Invalid comment target' } };
+  if (cleanText.length < 1) return { status: 400, payload: { ok: false, error: 'Comment cannot be empty' } };
+  const now = Date.now();
+  const prev = userCommentCooldown.get(account.usernameLower) || 0;
+  if (now - prev < COMMENT_COOLDOWN_MS) {
+    return { status: 429, payload: { ok: false, error: 'Please wait a few seconds before commenting again.' } };
+  }
+  userCommentCooldown.set(account.usernameLower, now);
+  const item = {
+    id: crypto.randomUUID(),
+    targetType: tt,
+    targetId: tid,
+    author: account.username,
+    authorLower: account.usernameLower,
+    text: cleanText,
+    at: safeAt,
+    createdAt: now
+  };
+  state.comments.push(item);
+  scheduleSave();
+  return { status: 200, payload: { ok: true, comment: item } };
+}
+
+function deleteComment(account, isAdmin, commentId) {
+  if (!account) return { status: 401, payload: { ok: false, error: 'Authentication required' } };
+  const idx = state.comments.findIndex((c) => c.id === commentId);
+  if (idx < 0) return { status: 404, payload: { ok: false, error: 'Comment not found' } };
+  if (!isAdmin && state.comments[idx].authorLower !== account.usernameLower) {
+    return { status: 403, payload: { ok: false, error: 'Forbidden' } };
+  }
+  state.comments.splice(idx, 1);
+  scheduleSave();
+  return { status: 200, payload: { ok: true } };
+}
+
+function addReport(account, targetType, targetId, reason) {
+  if (!account || !account.username) return { status: 401, payload: { ok: false, error: 'Authentication required' } };
+  const tt = (targetType === 'score' || targetType === 'comment') ? targetType : '';
+  const tid = sanitizePlainText(targetId, 80);
+  const cleanReason = sanitizePlainText(reason, 300);
+  if (!tt || !tid || cleanReason.length < 3) {
+    return { status: 400, payload: { ok: false, error: 'Provide targetType, targetId, and a short reason.' } };
+  }
+  const now = Date.now();
+  const prevRep = userReportCooldown.get(account.usernameLower) || 0;
+  if (now - prevRep < REPORT_COOLDOWN_MS) {
+    return { status: 429, payload: { ok: false, error: 'Please wait before submitting another report.' } };
+  }
+  const openCount = state.reports.filter((r) => r.status === 'open' && r.reporterLower === account.usernameLower).length;
+  if (openCount >= MAX_OPEN_REPORTS_PER_USER) {
+    return { status: 429, payload: { ok: false, error: 'Too many open reports pending review.' } };
+  }
+  userReportCooldown.set(account.usernameLower, now);
+  const rep = {
+    id: crypto.randomUUID(),
+    targetType: tt,
+    targetId: tid,
+    reporter: account.username,
+    reporterLower: account.usernameLower,
+    reason: cleanReason,
+    status: 'open',
+    createdAt: now,
+    resolvedBy: '',
+    resolvedAt: 0
+  };
+  state.reports.unshift(rep);
+  if (state.reports.length > 500) {
+    // Evict resolved/dismissed reports first so open reports cannot be pushed out by spam
+    for (let i = state.reports.length - 1; i >= 0 && state.reports.length > 500; i--) {
+      if (state.reports[i].status !== 'open') state.reports.splice(i, 1);
+    }
+    if (state.reports.length > 500) state.reports.length = 500;
+  }
+  scheduleSave();
+  return { status: 200, payload: { ok: true, report: rep } };
+}
+
+
+
+
+module.exports = {
+  init,
+  state,
+  submitScore,
+  getLeaderboard,
+  getTopPlayers,
+  getPlayerPublicRank,
+  getCanonicalChart,
+  loadReplayJson,
+  getComments,
+  addComment,
+  deleteComment,
+  addReport,
+  BASE_CHART_HASHES,
+  isChartRanked,
+  isValidMirrorUrl,
+  sanitizePublicChart
+};

@@ -52,7 +52,6 @@ class OnlineCloudDrop
 		if (low.indexOf('catbox.moe') >= 0) return 'catbox';
 		if (low.indexOf('uguu.se') >= 0) return 'uguu';
 		if (low.indexOf('x0.at') >= 0) return 'x0';
-		if (low.indexOf('ulisegas-online-backup.netlify.app') >= 0) return 'netlify';
 		return '';
 	}
 
@@ -77,8 +76,7 @@ class OnlineCloudDrop
 			|| host == 'uguu.se' || host.endsWith('.uguu.se')
 			|| host == 'tmpfiles.org' || host.endsWith('.tmpfiles.org')
 			|| host == 'x0.at'
-			|| host == '0x0.st'
-			|| host == 'ulisegas-online-backup.netlify.app';
+			|| host == '0x0.st';
 	}
 
 	#if sys
@@ -105,8 +103,7 @@ class OnlineCloudDrop
 			{key: 'catbox', host: 'catbox.moe', path: '/user/api.php', field: 'fileToUpload', extra: ['reqtype' => 'fileupload']},
 			{key: 'litterbox', host: 'litterbox.catbox.moe', path: '/resources/internals/api.php', field: 'fileToUpload', extra: ['reqtype' => 'fileupload', 'time' => '1h']},
 			{key: 'x0', host: 'x0.at', path: '/', field: 'file', extra: null},
-			{key: 'uguu', host: 'uguu.se', path: '/upload?output=text', field: 'files[]', extra: null},
-			{key: 'netlify', host: 'ulisegas-online-backup.netlify.app', path: '/api/drop', field: 'file', extra: null}
+			{key: 'uguu', host: 'uguu.se', path: '/upload?output=text', field: 'files[]', extra: null}
 		];
 
 		// try healthy hosts first; pass 2: retry any cooled-down hosts only if every healthy host failed

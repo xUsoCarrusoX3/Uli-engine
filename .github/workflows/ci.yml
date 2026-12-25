@@ -70,6 +70,8 @@ jobs:
         run: |
           node --check server.js
           node --check accountStore.js
+          node --check competitive.js
+          node --check competitiveStore.js
 
       - name: HTTP and WebSocket smoke test
         run: |

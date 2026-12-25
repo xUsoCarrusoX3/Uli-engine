@@ -405,6 +405,12 @@ class PlayState extends MusicBeatState
 	var _onlineWaitLastTenths:Int = -1;
 	var _camHudArr:Array<FlxCamera> = null;
 	var _onlineRemoteBfMechActive:Bool = false;
+	var _isWatchingReplay:Bool = false;
+	var _replayHeldLanes:Array<Bool> = [];
+	var _replayPendingRelease:Array<Bool> = [];
+	var _replayGhostTap:Bool = true;
+	var _replayBadgeTxt:FlxText = null;
+	var _replayBadgeBG:FlxSprite = null;
 
 	// 4K-to-Multikey runtime compatibility bridge
 	public var isPortedMultikey:Bool = false;
@@ -856,6 +862,12 @@ class PlayState extends MusicBeatState
 	var _onlineCountdownTicksFired:Int = 0;
 	var _onlineSpecialAnimSongPos:Map<Character, Float> = new Map();
 	public var _vsliceUpdateTick:Int = 0;
+	var _vslicePendingReset:Bool = false;
+
+	public inline function canTriggerReset():Bool
+	{
+		return !isOnlineMatch() && !ClientPrefs.data.noReset && canReset && !inCutscene && startedCountdown && !endingSong && !isDead && gameOverTimer == null;
+	}
 
 	public inline function shouldMirrorRemoteBfMechInput():Bool
 	{
@@ -1602,11 +1614,49 @@ class PlayState extends MusicBeatState
 		snapshotClientPrefs();
 
 		PauseSubState.songName = null; //Reset to default
-		playbackRate = isOnlineMatch() ? 1.0 : ClientPrefs.getGameplaySetting('songspeed');
+		online.OnlineUiKit.clearCache();
+		_isWatchingReplay = false;
+		_replayHeldLanes = [];
+		_replayPendingRelease = [];
+		_replayGhostTap = true;
+		online.competitive.CompetitiveReplay.activePlayer = null;
+		if (!isOnlineMatch() && !chartingMode && online.competitive.CompetitiveReplay.pendingPlayMode && online.competitive.CompetitiveReplay.activeReplayData != null)
+		{
+			_isWatchingReplay = true;
+			online.competitive.CompetitiveReplay.pendingPlayMode = false;
+			var repData:Dynamic = online.competitive.CompetitiveReplay.activeReplayData;
+			_replayGhostTap = (repData.ghost_tapping != false);
+			online.competitive.CompetitiveReplay.activePlayer = new online.competitive.CompetitiveReplay.CompetitiveReplayPlayer(repData, ClientPrefs.data.noteOffset);
+			if (repData.gameplay_modifiers != null && repData.gameplay_modifiers.songspeed != null)
+			{
+				var rSpd = Std.parseFloat(Std.string(repData.gameplay_modifiers.songspeed));
+				if (!Math.isNaN(rSpd) && rSpd >= 0.25 && rSpd <= 4.0)
+					playbackRate = rSpd;
+			}
+			else
+				playbackRate = 1.0;
+		}
+		else
+		{
+			playbackRate = isOnlineMatch() ? 1.0 : ClientPrefs.getGameplaySetting('songspeed');
+		}
 
 		var wantPortKeys:Int = isOnlineMatch()
 			? online.OnlineManager.matchPortKeys
 			: (!chartingMode ? backend.ManiaUtil.getConfiguredPortKeys() : 0);
+		var prePortCanonical:String = null;
+		var prePortChartHash:String = null;
+		if (!chartingMode && !_isWatchingReplay && SONG != null)
+		{
+			try
+			{
+				// SONG is already normalized by Song.convert() so 0..keys-1 are player notes
+				var preH = online.competitive.ChartHasher.hashChart(SONG, backend.ManiaUtil.getKeyCount(SONG), 0, true);
+				prePortCanonical = preH.canonical;
+				prePortChartHash = preH.hash;
+			}
+			catch (_:Dynamic) {}
+		}
 		isPortedMultikey = false;
 		if (SONG != null && wantPortKeys >= 1 && wantPortKeys <= 9)
 		{
@@ -2764,6 +2814,66 @@ class PlayState extends MusicBeatState
 		_psMark('stage_scripts_done');
 		generateSong();
 		_psMark('gen_song_done');
+
+		// Initialize competitive replay recorder for solo play (re-simulated server-side against /charts/<hash>.json)
+		online.competitive.CompetitiveReplay.activeRecorder = null;
+		if (_isWatchingReplay && online.competitive.CompetitiveReplay.activeReplayData != null)
+		{
+			var repOwner = Std.string(online.competitive.CompetitiveReplay.activeReplayData.player != null ? online.competitive.CompetitiveReplay.activeReplayData.player : 'Player');
+			var rbGfx = online.OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, 260, 30, 15, 0xB8090D18, 0x8860A5FA, 1.1, 0.18);
+			_replayBadgeBG = new FlxSprite((FlxG.width - 260) * 0.5, 14);
+			_replayBadgeBG.loadGraphic(rbGfx);
+			_replayBadgeBG.antialiasing = true;
+			_replayBadgeBG.scrollFactor.set();
+			_replayBadgeBG.cameras = [camOther];
+			add(_replayBadgeBG);
+			_replayBadgeTxt = new FlxText(_replayBadgeBG.x, 21, 260, 'REPLAY · $repOwner', 12);
+			_replayBadgeTxt.setFormat(Paths.font('vcr.ttf'), 12, 0xFFF8FAFC, CENTER);
+			_replayBadgeTxt.scrollFactor.set();
+			_replayBadgeTxt.cameras = [camOther];
+			add(_replayBadgeTxt);
+		}
+		else if (!chartingMode && SONG != null && (!isOnlineMatch() || (!isNotesOnlyMode() && (online.OnlineManager.room == null || online.OnlineManager.room.overchart == null || online.OnlineManager.room.overchart <= 0))))
+		{
+			try
+			{
+				var compInstPath = '';
+				#if sys
+				var sSlug = Paths.formatToSongPath(SONG.song);
+				var cModDir = Mods.currentModDirectory != null ? Mods.currentModDirectory : '';
+				if (cModDir.length > 0)
+				{
+					var candInst = mobile.StorageUtil.getModsDirectory() + cModDir + '/songs/' + sSlug + '/Inst.ogg';
+					if (sys.FileSystem.exists(candInst)) compInstPath = candInst;
+				}
+				#end
+				var compLenMs = (FlxG.sound.music != null && FlxG.sound.music.length > 0) ? Std.int(FlxG.sound.music.length) : Std.int(songLength);
+				var compOnline = isOnlineMatch();
+				var compOppMode = compOnline ? !onlinePlaysAsBF() : (ClientPrefs.getGameplaySetting('opponentplay') == true);
+				var compMirrorUrl = compOnline ? online.OnlineManager.currentMatchMirrorUrl : '';
+				online.competitive.CompetitiveReplay.activeRecorder = new online.competitive.CompetitiveReplay.CompetitiveRecorder(
+					SONG,
+					SONG.song,
+					Difficulty.getString(),
+					Mods.currentModDirectory != null ? Mods.currentModDirectory : '',
+					getStrumKeyCount(),
+					compOppMode,
+					compInstPath,
+					compLenMs,
+					prePortCanonical,
+					prePortChartHash,
+					compOnline,
+					compMirrorUrl
+				);
+				if (!compOnline && online.competitive.CompetitiveClient.areCommentsEnabled() && online.competitive.CompetitiveReplay.activeRecorder.chartHash.length > 0)
+				{
+					var nico = new online.competitive.NicommentsView(online.competitive.CompetitiveReplay.activeRecorder.chartHash);
+					nico.cameras = [camHUD];
+					add(nico);
+				}
+			}
+			catch (_:Dynamic) {}
+		}
 
 		noteGroup.add(grpNoteSplashes);
 
@@ -7885,6 +7995,31 @@ class PlayState extends MusicBeatState
 		}
 	}
 
+	function resolveCharAnimFallback(char:Character, animName:String):String
+	{
+		if (char == null || animName == null || animName.length == 0) return '';
+		if (char.hasAnimation(animName)) return animName;
+		var cur = animName;
+		while (cur.indexOf('-') > 0)
+		{
+			cur = cur.substr(0, cur.lastIndexOf('-'));
+			if (char.hasAnimation(cur)) return cur;
+		}
+		var low = animName.toLowerCase();
+		for (base in singAnimations)
+		{
+			var bLow = base.toLowerCase();
+			if (low.startsWith(bLow))
+			{
+				if (low.indexOf('miss') >= 0 && char.hasAnimation(base + 'miss'))
+					return base + 'miss';
+				if (char.hasAnimation(base))
+					return base;
+			}
+		}
+		return '';
+	}
+
 	function handleRemoteCharPlay(msg:Dynamic)
 	{
 		if (msg == null || msg.anim == null) return;
@@ -7904,7 +8039,8 @@ class PlayState extends MusicBeatState
 				}
 			}
 		}
-		if (char != null && char.hasAnimation(animName))
+		var resolvedAnim = resolveCharAnimFallback(char, animName);
+		if (char != null && resolvedAnim.length > 0)
 		{
 			var prevTwn:FlxTween = _missRgbTweens.get(char);
 			if (prevTwn != null)
@@ -7913,7 +8049,7 @@ class PlayState extends MusicBeatState
 				_missRgbTweens.remove(char);
 			}
 			char.color = FlxColor.WHITE;
-			char.playAnim(animName, true);
+			char.playAnim(resolvedAnim, true);
 			char.holdTimer = 0;
 			if (msg.special == true) char.specialAnim = true;
 		}
@@ -8134,6 +8270,67 @@ class PlayState extends MusicBeatState
 		return false;
 	}
 
+	// detects when a singleplayer script splits a playable side's lanes far apart to screen edges
+	// (e.g. bite script.lua pushing opponentStrums 0,1 by -500px and 2,3 by +500px)
+	function isFairPlaySideSplit(grp:FlxTypedGroup<StrumNote>, sideActive:Bool):Bool
+	{
+		if (grp == null || !sideActive || grp.length < 2) return false;
+		var mnX:Float = Math.POSITIVE_INFINITY;
+		var mxX:Float = Math.NEGATIVE_INFINITY;
+		var canMnX:Float = Math.POSITIVE_INFINITY;
+		var canMxX:Float = Math.NEGATIVE_INFINITY;
+		var maxAdjGap = 0.0;
+		var prevX:Float = Math.NaN;
+		var cnt = 0;
+		for (s in grp.members)
+		{
+			if (s == null || !s.exists) continue;
+			var c = onlineCanonicalStrums.get(s);
+			if (c == null || c.alpha < 0.2) continue;
+			cnt++;
+			if (s.x < mnX) mnX = s.x;
+			if (s.x > mxX) mxX = s.x;
+			if (c.x < canMnX) canMnX = c.x;
+			if (c.x > canMxX) canMxX = c.x;
+			if (!Math.isNaN(prevX))
+			{
+				var g = Math.abs(s.x - prevX);
+				if (g > maxAdjGap) maxAdjGap = g;
+			}
+			prevX = s.x;
+		}
+		if (cnt < 2) return false;
+		var curSpan:Float = mxX - mnX;
+		var canSpan = Math.max(220.0, canMxX - canMnX);
+		return (curSpan > canSpan + 280.0 && maxAdjGap > 280.0);
+	}
+
+	// checks if either active side had all its lanes collapsed OFF-SCREEN or HIDDEN onto one spot
+	function isFairPlaySideCollapsed(grp:FlxTypedGroup<StrumNote>, sideActive:Bool, minValidX:Float, maxValidX:Float):Bool
+	{
+		if (grp == null || !sideActive || grp.length < 2) return false;
+		var mnX:Float = Math.POSITIVE_INFINITY;
+		var mxX:Float = Math.NEGATIVE_INFINITY;
+		var mnY:Float = Math.POSITIVE_INFINITY;
+		var mxY:Float = Math.NEGATIVE_INFINITY;
+		var cnt = 0;
+		var anyVisOnScreen = false;
+		for (s in grp.members)
+		{
+			if (s == null || !s.exists) continue;
+			var c = onlineCanonicalStrums.get(s);
+			if (c == null || c.alpha < 0.2) continue;
+			cnt++;
+			if (s.x < mnX) mnX = s.x;
+			if (s.x > mxX) mxX = s.x;
+			if (s.y < mnY) mnY = s.y;
+			if (s.y > mxY) mxY = s.y;
+			if (s.visible && s.alpha > 0.20 && s.x + Math.max(24, s.width) >= minValidX - 40 && s.x <= maxValidX + 40 && s.y + Math.max(24, s.height) >= -40 && s.y <= FlxG.height + 40)
+				anyVisOnScreen = true;
+		}
+		return (!anyVisOnScreen && cnt >= 2 && (mxX - mnX) < 32.0 && (mxY - mnY) < 32.0);
+	}
+
 	function updateOnlineFairPlayGuard(elapsed:Float, syncNotes:Bool = true)
 	{
 		if (!isOnlineMatch() || !startedCountdown || endingSong || inCutscene) return;
@@ -8164,41 +8361,7 @@ class PlayState extends MusicBeatState
 			}
 			else
 			{
-				// helper: detects when a singleplayer script splits a playable side's lanes far apart to screen edges
-				// (e.g. bite script.lua pushing opponentStrums 0,1 by -500px and 2,3 by +500px)
-				function isSideSplitToEdges(grp:FlxTypedGroup<StrumNote>, sideActive:Bool):Bool
-				{
-					if (grp == null || !sideActive || grp.length < 2) return false;
-					var mnX:Float = Math.POSITIVE_INFINITY;
-					var mxX:Float = Math.NEGATIVE_INFINITY;
-					var canMnX:Float = Math.POSITIVE_INFINITY;
-					var canMxX:Float = Math.NEGATIVE_INFINITY;
-					var maxAdjGap = 0.0;
-					var prevX:Float = Math.NaN;
-					var cnt = 0;
-					for (s in grp.members)
-					{
-						if (s == null || !s.exists) continue;
-						var c = onlineCanonicalStrums.get(s);
-						if (c == null || c.alpha < 0.2) continue;
-						cnt++;
-						if (s.x < mnX) mnX = s.x;
-						if (s.x > mxX) mxX = s.x;
-						if (c.x < canMnX) canMnX = c.x;
-						if (c.x > canMxX) canMxX = c.x;
-						if (!Math.isNaN(prevX))
-						{
-							var g = Math.abs(s.x - prevX);
-							if (g > maxAdjGap) maxAdjGap = g;
-						}
-						prevX = s.x;
-					}
-					if (cnt < 2) return false;
-					var curSpan:Float = mxX - mnX;
-					var canSpan = Math.max(220.0, canMxX - canMnX);
-					return (curSpan > canSpan + 280.0 && maxAdjGap > 280.0);
-				}
-
+				var localIsBf:Bool = onlinePlaysAsBF();
 				// after onCreatePost finishes static aspect-ratio framing (e.g. 4:3 centered strums)
 				// refresh canonical positions ONCE before onSongStart (songPosition < 0)
 				if (!_onlineCanonicalCapturedPost)
@@ -8210,7 +8373,7 @@ class PlayState extends MusicBeatState
 					}
 					else if (Conductor.songPosition >= -250)
 					{
-						var allCleanFlatRow = !isSideSplitToEdges(opponentStrums, !onlinePlaysAsBF()) && !isSideSplitToEdges(playerStrums, onlinePlaysAsBF());
+						var allCleanFlatRow = !isFairPlaySideSplit(opponentStrums, !localIsBf) && !isFairPlaySideSplit(playerStrums, localIsBf);
 						var oppMinY:Float = Math.POSITIVE_INFINITY;
 						var oppMaxY:Float = Math.NEGATIVE_INFINITY;
 						var plrMinY:Float = Math.POSITIVE_INFINITY;
@@ -8232,7 +8395,7 @@ class PlayState extends MusicBeatState
 									allCleanFlatRow = false;
 									break;
 								}
-								var isPlr:Bool = (playerStrums != null && playerStrums.members.indexOf(strum) >= 0);
+								var isPlr:Bool = localIsBf ? cfg.isLocal : !cfg.isLocal;
 								if (isPlr)
 								{
 									if (strum.y < plrMinY) plrMinY = strum.y;
@@ -8282,8 +8445,8 @@ class PlayState extends MusicBeatState
 				var plrHasLiveNote = false;
 				var oppHasVisibleNotes = false;
 				var plrHasVisibleNotes = false;
-				var sideLookAheadMs = 1600.0;
-				var liveLookAheadMs = 750.0;
+				var sideLookAheadMs = 2600.0;
+				var liveLookAheadMs = 1350.0;
 				if (notes != null)
 				{
 					for (n in notes.members)
@@ -8349,32 +8512,6 @@ class PlayState extends MusicBeatState
 					return;
 				}
 
-				// check if either active side had all its lanes collapsed OFF-SCREEN or HIDDEN onto one spot
-				// intentional on-screen center-stack modcharts (like FNF in the galaxy game) remain visible & playable
-				function isSideCollapsed(grp:FlxTypedGroup<StrumNote>, sideActive:Bool):Bool
-				{
-					if (grp == null || !sideActive || grp.length < 2) return false;
-					var mnX:Float = Math.POSITIVE_INFINITY;
-					var mxX:Float = Math.NEGATIVE_INFINITY;
-					var mnY:Float = Math.POSITIVE_INFINITY;
-					var mxY:Float = Math.NEGATIVE_INFINITY;
-					var cnt = 0;
-					var anyVisOnScreen = false;
-					for (s in grp.members)
-					{
-						if (s == null || !s.exists) continue;
-						var c = onlineCanonicalStrums.get(s);
-						if (c == null || c.alpha < 0.2) continue;
-						cnt++;
-						if (s.x < mnX) mnX = s.x;
-						if (s.x > mxX) mxX = s.x;
-						if (s.y < mnY) mnY = s.y;
-						if (s.y > mxY) mxY = s.y;
-						if (s.visible && s.alpha > 0.20 && s.x + Math.max(24, s.width) >= minValidX - 40 && s.x <= maxValidX + 40 && s.y + Math.max(24, s.height) >= -40 && s.y <= FlxG.height + 40)
-							anyVisOnScreen = true;
-					}
-					return (!anyVisOnScreen && cnt >= 2 && (mxX - mnX) < 32.0 && (mxY - mnY) < 32.0);
-				}
 				// evaluate each side only when it is actually supposed to be active (has notes approaching/live)
 				// this prevents false positives during black-screen intros AND while one player sings before the opponent's turn
 				var checkOppSide = (onlineForcedSingleSide != 1);
@@ -8382,21 +8519,21 @@ class PlayState extends MusicBeatState
 				var checkOppActive = checkOppSide && oppHasNotesSoon;
 				var checkPlrActive = checkPlrSide && plrHasNotesSoon;
 
-				var oppSplit:Bool = isSideSplitToEdges(opponentStrums, checkOppActive);
-				var plrSplit:Bool = isSideSplitToEdges(playerStrums, checkPlrActive);
+				var oppSplit:Bool = isFairPlaySideSplit(opponentStrums, checkOppActive);
+				var plrSplit:Bool = isFairPlaySideSplit(playerStrums, checkPlrActive);
 				if (oppSplit || plrSplit)
 				{
 					anyUnplayable = true;
 					anyExtremeOffscreen = true;
-					if ((oppSplit && !onlinePlaysAsBF() && oppHasLiveNote) || (plrSplit && onlinePlaysAsBF() && plrHasLiveNote))
+					if ((oppSplit && !localIsBf && oppHasLiveNote) || (plrSplit && localIsBf && plrHasLiveNote))
 					{
 						anySevereLocalHidden = true;
 						localSabotagedImmediate = true;
 					}
 				}
 
-				if (isSideCollapsed(opponentStrums, checkOppActive)
-					|| isSideCollapsed(playerStrums, checkPlrActive))
+				if (isFairPlaySideCollapsed(opponentStrums, checkOppActive, minValidX, maxValidX)
+					|| isFairPlaySideCollapsed(playerStrums, checkPlrActive, minValidX, maxValidX))
 				{
 					anyUnplayable = true;
 					anySevereLocalHidden = true;
@@ -8407,7 +8544,7 @@ class PlayState extends MusicBeatState
 				{
 					if (strum == null || !strum.exists || cfg.alpha < 0.2) continue;
 
-					var isPlrStrum:Bool = (playerStrums != null && playerStrums.members.indexOf(strum) >= 0);
+					var isPlrStrum:Bool = localIsBf ? cfg.isLocal : !cfg.isLocal;
 					// skip unused side in duet Right/Left and skip any side whose notes haven't arrived yet
 					if (isPlrStrum ? !checkPlrActive : !checkOppActive) continue;
 					var sideHasLiveNote:Bool = isPlrStrum ? plrHasLiveNote : oppHasLiveNote;
@@ -8456,9 +8593,9 @@ class PlayState extends MusicBeatState
 				else if (anyUnplayable)
 				{
 					_onlineModchartBadTimer += elapsed;
-					// Faster lock (0.85s) when local player's own lanes are hidden/offscreen/collapsed while notes arrive;
-					// gentler 2.2s otherwise so brief sweeps/fades never false-trigger
-					var lockThresh:Float = anySevereLocalHidden ? 0.85 : 2.2;
+					// Faster lock (0.42s) when local player's own lanes are hidden/offscreen/collapsed while notes approach
+					// so the glide animation finishes with time to hit notes; gentler 1.25s otherwise
+					var lockThresh:Float = anySevereLocalHidden ? 0.42 : 1.25;
 					if (_onlineModchartBadTimer >= lockThresh)
 						triggerOnlineFairPlayLock();
 				}
@@ -8489,8 +8626,8 @@ class PlayState extends MusicBeatState
 			}
 		}
 
-		// Hard-lock + smooth backOut glide animation into exact canonical baseline
-		_onlineLockAnimT = Math.min(1.0, _onlineLockAnimT + elapsed / 0.55);
+		// Hard-lock + fast smooth backOut glide (0.28s) so player has margin to read and hit incoming notes
+		_onlineLockAnimT = Math.min(1.0, _onlineLockAnimT + elapsed / 0.28);
 		var ease:Float = FlxEase.backOut(_onlineLockAnimT);
 		var alphaEase:Float = FlxEase.quadOut(_onlineLockAnimT);
 		var popScale:Float = (_onlineLockAnimT < 1.0) ? (1.0 + 0.08 * Math.sin(_onlineLockAnimT * Math.PI)) : 1.0;
@@ -8656,7 +8793,10 @@ class PlayState extends MusicBeatState
 
 	override function openSubState(SubState:FlxSubState)
 	{
-		if (isOnlineMatch() && Std.isOfType(SubState, substates.GameOverSubstate))
+		if (isOnlineMatch() && !endingSong
+			&& (Std.isOfType(SubState, substates.GameOverSubstate)
+				|| Std.isOfType(SubState, backend.VSliceModCompat.VSliceScriptedSubState)
+				|| Std.isOfType(SubState, backend.VSliceModCompat.VSliceStickerSubState)))
 			return;
 		stagesFunc(function(stage:BaseStage) stage.openSubState(SubState));
 		if (paused && !Std.isOfType(SubState, substates.StickerTransitionSubState))
@@ -9751,11 +9891,19 @@ class PlayState extends MusicBeatState
 		FlxG.watch.addQuick("stepShit", curStep);
 		#end
 
-		// RESET = quick game over screen
-		if (!isOnlineMatch() && !ClientPrefs.data.noReset && controls.RESET && canReset && !inCutscene && startedCountdown && !endingSong)
+		// RESET = quick game over screen (defer when V-Slice scripts are active so onUpdate can intercept custom deaths)
+		_vslicePendingReset = false;
+		if (controls.RESET && canTriggerReset())
 		{
-			health = 0;
-			trace("RESET = True");
+			if (backend.VSliceModCompat.isActive() && hasActiveScripts())
+			{
+				_vslicePendingReset = true;
+			}
+			else
+			{
+				health = 0;
+				trace("RESET = True");
+			}
 		}
 		doDeathCheck();
 
@@ -9880,10 +10028,52 @@ class PlayState extends MusicBeatState
 		{
 			if(!inCutscene)
 			{
+				if (_isWatchingReplay && online.competitive.CompetitiveReplay.activePlayer != null && !startingSong && !paused && !endingSong)
+				{
+					var replayClock:Float = (FlxG.sound.music != null && FlxG.sound.music.playing)
+						? (FlxG.sound.music.time + Conductor.offset)
+						: Conductor.songPosition;
+					var pressedThisFrame:Array<Bool> = [];
+					online.competitive.CompetitiveReplay.activePlayer.pollDueEvents(replayClock, function(lane:Int, pressed:Bool, evTime:Float) {
+						if (lane < 0) return;
+						while (_replayHeldLanes.length <= lane) _replayHeldLanes.push(false);
+						while (_replayPendingRelease.length <= lane) _replayPendingRelease.push(false);
+						while (pressedThisFrame.length <= lane) pressedThisFrame.push(false);
+						if (pressed)
+						{
+							pressedThisFrame[lane] = true;
+							_replayPendingRelease[lane] = false;
+							_replayHeldLanes[lane] = true;
+							keyPressed(lane, evTime);
+						}
+						else if (pressedThisFrame[lane])
+						{
+							// Keep hold alive for 1 frame so ultra-short holds still register in keysCheck()
+							_replayPendingRelease[lane] = true;
+						}
+						else
+						{
+							_replayHeldLanes[lane] = false;
+							keyReleased(lane);
+						}
+					});
+				}
 				if(!cpuControlled)
 					keysCheck();
 				else
 					playerDance();
+				if (_isWatchingReplay && _replayPendingRelease.length > 0)
+				{
+					for (ri in 0..._replayPendingRelease.length)
+					{
+						if (_replayPendingRelease[ri])
+						{
+							_replayPendingRelease[ri] = false;
+							if (ri < _replayHeldLanes.length) _replayHeldLanes[ri] = false;
+							keyReleased(ri);
+						}
+					}
+				}
 
 				if(notes.length > 0)
 				{
@@ -10055,6 +10245,17 @@ class PlayState extends MusicBeatState
 			// official funkin dispatches UpdateScriptEvent after super.update (Strumline/notes/sustains updated)
 			callOnHScriptFiltered('onUpdate', _updateArgsScratch, true);
 			if (_portedDirtyStrumX) flushPortedStrumX();
+		}
+		if (_vslicePendingReset)
+		{
+			_vslicePendingReset = false;
+			var vsliceDying:Bool = variables.exists('_vslice_isPlayerDying') && variables.get('_vslice_isPlayerDying') == true;
+			if (!vsliceDying && subState == null && canTriggerReset())
+			{
+				health = 0;
+				trace("RESET = True");
+				doDeathCheck();
+			}
 		}
 		updateOnlineFairPlayGuard(elapsed, true);
 		if (isOnlineMatch() && startedCountdown && !endingSong)
@@ -11926,6 +12127,27 @@ public var transitioning = false;
 				var bads:Int = ratingsData.length > 2 ? ratingsData[2].hits : 0;
 				var shits:Int = ratingsData.length > 3 ? ratingsData[3].hits : 0;
 				online.OnlineManager.sendPlayerEnded(songScore, songMisses, accPct, sicks, goods, bads, shits, onlineMaxCombo, ratingFC);
+				if (online.competitive.CompetitiveReplay.activeRecorder != null)
+				{
+					try
+					{
+						online.competitive.CompetitiveReplay.activeRecorder.finalizeAndSubmit(
+							songScore,
+							ratingPercent,
+							sicks,
+							goods,
+							bads,
+							shits,
+							songMisses,
+							onlineMaxCombo,
+							totalNotesHit,
+							1.0,
+							false
+						);
+					}
+					catch (_:Dynamic) {}
+					online.competitive.CompetitiveReplay.activeRecorder = null;
+				}
 				setOnlineWaitFinished(30);
 			}
 			return true;
@@ -12094,8 +12316,35 @@ public var transitioning = false;
 					}
 				};
 
-				if (resCharKey != null)
+				if (_isWatchingReplay)
 				{
+					online.competitive.CompetitiveReplay.activePlayer = null;
+					online.competitive.CompetitiveReplay.activeReplayData = null;
+					exitFreeplay();
+				}
+				else if (resCharKey != null)
+				{
+					if (online.competitive.CompetitiveReplay.activeRecorder != null)
+					{
+						try
+						{
+							online.competitive.CompetitiveReplay.activeRecorder.finalizeAndSubmit(
+								songScore,
+								ratingPercent,
+								songSicks,
+								songGoods,
+								songBads,
+								songShits,
+								songMisses,
+								onlineMaxCombo,
+								totalNotesHit,
+								playbackRate,
+								false
+							);
+						}
+						catch (_:Dynamic) {}
+						online.competitive.CompetitiveReplay.activeRecorder = null;
+					}
 					var validSongScore = !ClientPrefs.getGameplaySetting('practice') && !ClientPrefs.getGameplaySetting('botplay') && !cpuControlled;
 					var songResultsParams:substates.ResultsSubState.ResultsSubStateParams = {
 						storyMode: false,
@@ -12123,6 +12372,27 @@ public var transitioning = false;
 				}
 				else
 				{
+					if (online.competitive.CompetitiveReplay.activeRecorder != null)
+					{
+						try
+						{
+							online.competitive.CompetitiveReplay.activeRecorder.finalizeAndSubmit(
+								songScore,
+								ratingPercent,
+								songSicks,
+								songGoods,
+								songBads,
+								songShits,
+								songMisses,
+								onlineMaxCombo,
+								totalNotesHit,
+								playbackRate,
+								false
+							);
+						}
+						catch (_:Dynamic) {}
+						online.competitive.CompetitiveReplay.activeRecorder = null;
+					}
 					exitFreeplay();
 				}
 			}
@@ -13088,6 +13358,7 @@ public var transitioning = false;
 	public var strumsBlocked:Array<Bool> = [];
 	private function onKeyPress(event:KeyboardEvent)
 	{
+		if (_isWatchingReplay) return;
 		try
 		{
 			var eventKey:FlxKey = event.keyCode;
@@ -13115,7 +13386,7 @@ public var transitioning = false;
 		}
 	}
 
-	private function keyPressed(key:Int)
+	private function keyPressed(key:Int, ?overrideHitTime:Null<Float> = null)
 	{
 		if (isOnlineMatch() && (subState != null || (onlineChat != null && onlineChat.isInputActive()))) return;
 		var localStrumGrp = getLocalStrums();
@@ -13127,20 +13398,30 @@ public var transitioning = false;
 
 		// more accurate hit time for the ratings?
 		var lastTime:Float = Conductor.songPosition;
-		if (Conductor.songPosition >= 0 && FlxG.sound.music != null && FlxG.sound.music.playing
+		if (overrideHitTime != null)
+		{
+			Conductor.songPosition = overrideHitTime;
+		}
+		else if (Conductor.songPosition >= 0 && FlxG.sound.music != null && FlxG.sound.music.playing
 			&& (FlxG.sound.music.time >= 50 || lastTime < 500))
 			Conductor.songPosition = FlxG.sound.music.time + Conductor.offset;
+
+		if (online.competitive.CompetitiveReplay.activeRecorder != null)
+			online.competitive.CompetitiveReplay.activeRecorder.recordLaneEvent(key, true);
 
 		// obtain notes that the player can hit (no-alloc scratch pass; sort only when 2+ candidates overlap)
 		var plrInputNotes:Array<Note> = _hitNotesScratch;
 		plrInputNotes.resize(0);
+		var evalSafeWin:Float = Conductor.safeZoneOffset;
 		for (n in notes.members)
 		{
-			if (n != null && !n.isSustainNote && n.noteData == key && !strumsBlocked[key]
-				&& n.canBeHit && isLocalNote(n) && !n.tooLate && !n.wasGoodHit && !n.blockHit)
-			{
+			if (n == null || n.isSustainNote || n.noteData != key || strumsBlocked[key]
+				|| !isLocalNote(n) || n.tooLate || n.wasGoodHit || n.blockHit) continue;
+			var hittable = (overrideHitTime != null)
+				? (Math.abs(n.strumTime - overrideHitTime) <= evalSafeWin)
+				: n.canBeHit;
+			if (hittable)
 				plrInputNotes.push(n);
-			}
 		}
 		if (plrInputNotes.length > 1)
 			plrInputNotes.sort(sortHitNotes);
@@ -13166,7 +13447,8 @@ public var transitioning = false;
 		}
 		else
 		{
-			if (ClientPrefs.data.ghostTapping)
+			var allowGhost = _isWatchingReplay ? _replayGhostTap : ClientPrefs.data.ghostTapping;
+			if (allowGhost)
 				callOnScripts('onGhostTap', [key]);
 			else
 				noteMissPress(key);
@@ -13201,6 +13483,7 @@ public var transitioning = false;
 
 	private function onKeyRelease(event:KeyboardEvent)
 	{
+		if (_isWatchingReplay) return;
 		try
 		{
 			var eventKey:FlxKey = event.keyCode;
@@ -13227,6 +13510,9 @@ public var transitioning = false;
 
 		var ret:Dynamic = callOnScripts('onKeyReleasePre', [key]);
 		if(ret == LuaUtils.Function_Stop) return;
+
+		if (online.competitive.CompetitiveReplay.activeRecorder != null)
+			online.competitive.CompetitiveReplay.activeRecorder.recordLaneEvent(key, false);
 
 		var spr:StrumNote = localStrumGrp.members[key];
 		if(spr != null)
@@ -13283,12 +13569,14 @@ public var transitioning = false;
 		for (i in 0...kLen)
 		{
 			var key:String = keysArray[i];
-			var h:Bool = p1UsesPad ? online.LocalCoopManager.isGamepadPressed(p1DedicatedPad, i)
-				: (p1KeyboardOnly ? online.LocalCoopManager.isP1KeyboardPressed(key) : controls.pressed(key));
-			var p:Bool = p1UsesPad ? online.LocalCoopManager.isGamepadJustPressed(p1DedicatedPad, i)
-				: (p1KeyboardOnly ? online.LocalCoopManager.isP1KeyboardJustPressed(key) : controls.justPressed(key));
-			var r:Bool = p1UsesPad ? online.LocalCoopManager.isGamepadJustReleased(p1DedicatedPad, i)
-				: (p1KeyboardOnly ? online.LocalCoopManager.isP1KeyboardJustReleased(key) : controls.justReleased(key));
+			var h:Bool = _isWatchingReplay
+				? (i < _replayHeldLanes.length && _replayHeldLanes[i])
+				: (p1UsesPad ? online.LocalCoopManager.isGamepadPressed(p1DedicatedPad, i)
+					: (p1KeyboardOnly ? online.LocalCoopManager.isP1KeyboardPressed(key) : controls.pressed(key)));
+			var p:Bool = _isWatchingReplay ? false : (p1UsesPad ? online.LocalCoopManager.isGamepadJustPressed(p1DedicatedPad, i)
+				: (p1KeyboardOnly ? online.LocalCoopManager.isP1KeyboardJustPressed(key) : controls.justPressed(key)));
+			var r:Bool = _isWatchingReplay ? false : (p1UsesPad ? online.LocalCoopManager.isGamepadJustReleased(p1DedicatedPad, i)
+				: (p1KeyboardOnly ? online.LocalCoopManager.isP1KeyboardJustReleased(key) : controls.justReleased(key)));
 			holdArray[i] = h;
 			pressArray[i] = p;
 			releaseArray[i] = r;
@@ -13298,8 +13586,8 @@ public var transitioning = false;
 		}
 
 		// TO DO: Find a better way to handle controller inputs, this should work for now
-		var hasTouchHitbox:Bool = (mobile.TouchHitbox.current != null);
-		var allowPadCtrlMode = controls.controllerMode && !p1KeyboardOnly;
+		var hasTouchHitbox:Bool = !_isWatchingReplay && (mobile.TouchHitbox.current != null);
+		var allowPadCtrlMode = !_isWatchingReplay && controls.controllerMode && !p1KeyboardOnly;
 		if((allowPadCtrlMode || hasTouchHitbox || p1UsesPad) && anyPressed)
 			for (i in 0...kLen)
 				if(pressArray[i] && strumsBlocked[i] != true && (p1UsesPad || allowPadCtrlMode || (hasTouchHitbox && mobile.TouchHitbox.current.isJustPressed(keysArray[i]))))
@@ -13358,8 +13646,12 @@ public var transitioning = false;
 		if (p2Char != null && !note.noAnimation)
 		{
 			var animToPlay:String = singAnimations[Std.int(Math.abs(Math.min(singAnimations.length - 1, note.noteData)))] + note.animSuffix;
-			p2Char.playAnim(animToPlay, true);
-			p2Char.holdTimer = 0;
+			var resolvedP2 = resolveCharAnimFallback(p2Char, animToPlay);
+			if (resolvedP2.length > 0)
+			{
+				p2Char.playAnim(resolvedP2, true);
+				p2Char.holdTimer = 0;
+			}
 		}
 		_onlineLastRemoteHitTime = Conductor.songPosition;
 		setRemoteVocalsVolume(1);
@@ -13737,6 +14029,8 @@ public var transitioning = false;
 
 			if(char != null)
 			{
+				var resolvedAnim = resolveCharAnimFallback(char, animToPlay);
+				if (resolvedAnim.length > 0) animToPlay = resolvedAnim;
 				var canPlay = true;
 				if(note.isSustainNote)
 				{
@@ -13851,6 +14145,9 @@ public var transitioning = false;
 
 				if(char != null)
 				{
+					var rawAnimToSend = animToPlay;
+					var resolvedAnim = resolveCharAnimFallback(char, animToPlay);
+					if (resolvedAnim.length > 0) animToPlay = resolvedAnim;
 					var canPlay = true;
 					if(note.isSustainNote)
 					{
@@ -13863,7 +14160,7 @@ public var transitioning = false;
 					if(canPlay)
 					{
 						char.playAnim(animToPlay, true);
-						sentSingAnim = animToPlay;
+						sentSingAnim = rawAnimToSend;
 					}
 					char.holdTimer = 0;
 
@@ -14296,12 +14593,21 @@ public var transitioning = false;
 		backend.VSliceModCompat.onlineForceActive = false;
 		online.OnlineManager.restoreMatchShadersOverride();
 		online.OnlineManager.clearGameplayCallbacks();
+		online.competitive.CompetitiveReplay.clearActive();
 		instance = null;
 		super.destroy();
 		for (fb in orphanBasics)
 		{
 			try { fb.destroy(); } catch (_:Dynamic) {}
 		}
+		_missRgbTweens.clear();
+		_onlineSpecialAnimSongPos.clear();
+		_onlineLockedBfChar = null;
+		_onlineLockedDadChar = null;
+		_onlineBfPosProxy = null;
+		_onlineDadPosProxy = null;
+		_onlineBfProxyStack = [];
+		_onlineDadProxyStack = [];
 		boyfriend = null;
 		dad = null;
 		gf = null;

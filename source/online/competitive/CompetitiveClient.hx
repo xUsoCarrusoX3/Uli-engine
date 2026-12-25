@@ -1,0 +1,500 @@
+package online.competitive;
+
+import haxe.Json;
+import haxe.io.Bytes;
+import haxe.io.BytesBuffer;
+import online.OnlineManager;
+#if sys
+import sys.net.Host;
+import sys.net.Socket as PlainSocket;
+import sys.ssl.Socket as SslSocket;
+import sys.thread.Mutex;
+import sys.thread.Thread;
+#end
+
+using StringTools;
+
+typedef CompetitiveScoreRow =
+{
+	var id:String;
+	var chartHash:String;
+	var song:String;
+	var difficulty:String;
+	var player:String;
+	var score:Float;
+	var accuracy:Float;
+	var misses:Int;
+	var sicks:Int;
+	var goods:Int;
+	var bads:Int;
+	var shits:Int;
+	var maxCombo:Int;
+	var points:Float;
+	var ranked:Bool;
+	var playbackRate:Float;
+	var keys:Int;
+	var portkeys:String;
+	var opponentMode:Bool;
+	var modUrl:String;
+	var audioHash:String;
+	var verdict:String;
+	var hasReplay:Bool;
+	var submittedAt:Float;
+}
+
+typedef CompetitiveComment =
+{
+	var id:String;
+	var targetType:String;
+	var targetId:String;
+	var author:String;
+	var text:String;
+	var at:Float;
+	var createdAt:Float;
+}
+
+typedef PendingRankPopup =
+{
+	var gainedPoints:Float;
+	var totalPoints:Float;
+	var climbedRanks:Int;
+	var ranked:Bool;
+	var pointsEarnedChart:Float;
+	var verdict:String;
+	var scoreId:String;
+	var chartHash:String;
+	var song:String;
+	var difficulty:String;
+	var accuracy:Float;
+	var sicks:Int;
+	var goods:Int;
+	var bads:Int;
+	var shits:Int;
+	var misses:Int;
+	var maxCombo:Int;
+	var score:Int;
+	var submitting:Bool;
+	var errorMsg:String;
+	var updateRev:Int;
+}
+
+/**
+ * Thread-safe HTTP client for Uli-Engine competitive API (/api/competitive/*).
+ * Reuses OnlineManager's server base URL and account token (x-uli-token header).
+ */
+class CompetitiveClient
+{
+	public static var pendingPopup:PendingRankPopup = null;
+
+	#if sys
+	static var _cbMutex:Mutex = new Mutex();
+	static var _pendingCallbacks:Array<Void->Void> = [];
+	#end
+
+	public static function queueMain(fn:Void->Void)
+	{
+		if (fn == null) return;
+		#if sys
+		_cbMutex.acquire();
+		_pendingCallbacks.push(fn);
+		_cbMutex.release();
+		#else
+		fn();
+		#end
+	}
+
+	public static function pollMainCallbacks()
+	{
+		#if sys
+		var batch:Array<Void->Void> = null;
+		_cbMutex.acquire();
+		if (_pendingCallbacks.length > 0)
+		{
+			batch = _pendingCallbacks.copy();
+			_pendingCallbacks.resize(0);
+		}
+		_cbMutex.release();
+		if (batch != null)
+		{
+			for (fn in batch)
+				try { fn(); } catch (_:Dynamic) {}
+		}
+		#end
+	}
+
+	public static inline function areCommentsEnabled():Bool
+	{
+		return false;
+	}
+
+	public static function getBaseUrl():String
+	{
+		return OnlineManager.getConnectedHttpBaseUrl();
+	}
+
+	public static function getCurrentUsername():String
+	{
+		if (OnlineManager.account != null && OnlineManager.account.username != null && OnlineManager.account.username.trim().length > 0)
+			return OnlineManager.account.username.trim();
+		if (backend.ClientPrefs.data != null && backend.ClientPrefs.data.onlineNickname != null)
+			return backend.ClientPrefs.data.onlineNickname.trim();
+		return '';
+	}
+
+	public static function getAuthToken():String
+	{
+		var tok = OnlineManager.getSavedAuthToken();
+		if (tok == null || tok.length == 0)
+			tok = backend.ClientPrefs.data != null && backend.ClientPrefs.data.onlineAuthToken != null
+				? backend.ClientPrefs.data.onlineAuthToken.trim() : '';
+		return tok;
+	}
+
+	#if sys
+	static function parseUrl(url:String):{secure:Bool, host:String, port:Int, path:String}
+	{
+		var s = url.trim();
+		var secure = false;
+		var rest = '';
+		if (s.startsWith('https://')) { secure = true; rest = s.substr(8); }
+		else if (s.startsWith('http://')) { secure = false; rest = s.substr(7); }
+		else return null;
+		var sl = rest.indexOf('/');
+		var hostPort = sl >= 0 ? rest.substr(0, sl) : rest;
+		var path = sl >= 0 ? rest.substr(sl) : '/';
+		if (hostPort.length == 0) return null;
+		var ci = hostPort.indexOf(':');
+		var host = ci >= 0 ? hostPort.substr(0, ci) : hostPort;
+		var port = secure ? 443 : 80;
+		if (ci >= 0)
+		{
+			var p = Std.parseInt(hostPort.substr(ci + 1));
+			if (p != null && p > 0 && p <= 65535) port = p;
+		}
+		return {secure: secure, host: host, port: port, path: path};
+	}
+
+	static function httpRequest(method:String, url:String, ?bodyJson:String, timeoutSec:Float = 10.0):{status:Int, body:String, error:String}
+	{
+		var parsed = parseUrl(url);
+		if (parsed == null) return {status: 0, body: '', error: 'Invalid URL'};
+		var sock:PlainSocket = null;
+		try
+		{
+			if (parsed.secure)
+			{
+				var ssl = new SslSocket();
+				ssl.verifyCert = false;
+				ssl.setHostname(parsed.host);
+				ssl.setTimeout(timeoutSec);
+				ssl.setBlocking(true);
+				ssl.connect(new Host(parsed.host), parsed.port);
+				ssl.handshake();
+				sock = ssl;
+			}
+			else
+			{
+				var plain = new PlainSocket();
+				plain.setTimeout(timeoutSec);
+				plain.setBlocking(true);
+				plain.connect(new Host(parsed.host), parsed.port);
+				sock = plain;
+			}
+
+			var token = getAuthToken();
+			var bodyBytes = bodyJson != null ? Bytes.ofString(bodyJson) : null;
+			var req = '$method ${parsed.path} HTTP/1.1\r\n'
+				+ 'Host: ${parsed.host}\r\n'
+				+ 'User-Agent: UliEngine/5.4\r\n'
+				+ 'Accept: application/json\r\n'
+				+ 'Accept-Encoding: identity\r\n'
+				+ (token.length > 0 ? ('x-uli-token: ' + token + '\r\n') : '')
+				+ (bodyBytes != null ? ('Content-Type: application/json\r\nContent-Length: ${bodyBytes.length}\r\n') : '')
+				+ 'Connection: close\r\n\r\n';
+			var headBytes = Bytes.ofString(req);
+			sock.output.writeFullBytes(headBytes, 0, headBytes.length);
+			if (bodyBytes != null) sock.output.writeFullBytes(bodyBytes, 0, bodyBytes.length);
+			sock.output.flush();
+
+			var raw = new BytesBuffer();
+			var chunk = Bytes.alloc(16384);
+			try
+			{
+				while (raw.length < 4 * 1024 * 1024)
+				{
+					var n = sock.input.readBytes(chunk, 0, chunk.length);
+					if (n <= 0) break;
+					raw.addBytes(chunk, 0, n);
+				}
+			}
+			catch (_:haxe.io.Eof) {}
+			try { sock.close(); } catch (_:Dynamic) {}
+
+			var all = raw.getBytes().toString();
+			var sep = all.indexOf('\r\n\r\n');
+			if (sep < 0) return {status: 0, body: '', error: 'Malformed HTTP response'};
+			var head = all.substr(0, sep);
+			var body = all.substr(sep + 4);
+			var lines = head.split('\r\n');
+			var parts = lines.length > 0 ? lines[0].split(' ') : [];
+			var status = parts.length >= 2 ? Std.parseInt(parts[1]) : 0;
+			if (status == null) status = 0;
+
+			if (head.toLowerCase().indexOf('transfer-encoding: chunked') >= 0)
+				body = decodeChunked(body);
+
+			return {status: status, body: body, error: ''};
+		}
+		catch (e:Dynamic)
+		{
+			if (sock != null) try { sock.close(); } catch (_:Dynamic) {}
+			return {status: 0, body: '', error: Std.string(e)};
+		}
+	}
+
+	static function decodeChunked(raw:String):String
+	{
+		var out = new StringBuf();
+		var pos = 0;
+		while (pos < raw.length)
+		{
+			var eol = raw.indexOf('\r\n', pos);
+			if (eol < 0) break;
+			var lenLine = raw.substr(pos, eol - pos).trim();
+			var semi = lenLine.indexOf(';');
+			if (semi >= 0) lenLine = lenLine.substr(0, semi).trim();
+			var len = Std.parseInt('0x' + lenLine);
+			if (len == null || len <= 0) break;
+			out.add(raw.substr(eol + 2, len));
+			pos = eol + 2 + len + 2;
+		}
+		return out.toString();
+	}
+	#end
+
+	public static function submitReplayAsync(payloadJson:String, onDone:Dynamic->String->Void)
+	{
+		#if sys
+		if (getAuthToken().length == 0)
+		{
+			if (onDone != null) onDone(null, 'Not logged in');
+			return;
+		}
+		var url = getBaseUrl() + '/api/competitive/score/submit';
+		Thread.create(function() {
+			var res = httpRequest('POST', url, payloadJson, 15.0);
+			queueMain(function() {
+				if (res.error.length > 0) { if (onDone != null) onDone(null, res.error); return; }
+				var parsed:Dynamic = try Json.parse(res.body) catch (_:Dynamic) null;
+				if (res.status >= 200 && res.status < 300 && parsed != null && parsed.ok == true)
+				{
+					if (onDone != null) onDone(parsed, null);
+				}
+				else
+				{
+					var msg = parsed != null && parsed.error != null ? Std.string(parsed.error) : ('HTTP ' + res.status);
+					if (onDone != null) onDone(parsed, msg);
+				}
+			});
+		});
+		#else
+		if (onDone != null) onDone(null, 'Unsupported platform');
+		#end
+	}
+
+	public static function resolveVerifiedModUrlAsync(chartHash:String, onDone:String->String->Void)
+	{
+		if (chartHash == null || chartHash.trim().length == 0)
+		{
+			if (onDone != null) onDone('', '');
+			return;
+		}
+		fetchLeaderboardAsync(chartHash, 1, 0, function(res, err) {
+			if (err != null || res == null || res.ranked != true || res.chart == null)
+			{
+				if (onDone != null) onDone('', '');
+				return;
+			}
+			var mirrorRaw:String = res.chart.mirrorUrl != null ? Std.string(res.chart.mirrorUrl).trim() : '';
+			var isVerified:Bool = (res.chart.verified == true);
+			var isVerifiedGb:Bool = online.mods.GameBananaClient.extractModIdFromUrl(mirrorRaw) > 0;
+			var cleanUrl:String = '';
+			if (isVerifiedGb)
+				cleanUrl = online.mods.GameBananaClient.sanitizeModPageUrl(mirrorRaw);
+			else if (isVerified && mirrorRaw.length > 0)
+				cleanUrl = online.mods.GameBananaClient.sanitizeMirrorUrl(mirrorRaw);
+			if (cleanUrl.length == 0)
+			{
+				if (onDone != null) onDone('', '');
+				return;
+			}
+			var srvAudio:String = res.chart.audioHash != null ? Std.string(res.chart.audioHash).trim() : '';
+			if (onDone != null) onDone(cleanUrl, srvAudio);
+		});
+	}
+
+	public static function fetchLeaderboardAsync(chartHash:String, page:Int, keysFilter:Int, onDone:Dynamic->String->Void)
+	{
+		#if sys
+		var url = getBaseUrl() + '/api/competitive/leaderboard?chartHash=' + StringTools.urlEncode(chartHash) + '&page=$page&keys=$keysFilter';
+		Thread.create(function() {
+			var res = httpRequest('GET', url, null, 8.0);
+			queueMain(function() {
+				if (res.error.length > 0) { if (onDone != null) onDone(null, res.error); return; }
+				var parsed:Dynamic = try Json.parse(res.body) catch (_:Dynamic) null;
+				if (res.status == 200 && parsed != null && parsed.ok == true)
+					{ if (onDone != null) onDone(parsed, null); }
+				else
+					{ if (onDone != null) onDone(null, parsed != null && parsed.error != null ? Std.string(parsed.error) : 'HTTP ${res.status}'); }
+			});
+		});
+		#else
+		if (onDone != null) onDone(null, 'Unsupported platform');
+		#end
+	}
+
+	public static function fetchReplayAsync(scoreId:String, onDone:Dynamic->String->Void)
+	{
+		#if sys
+		var url = getBaseUrl() + '/api/competitive/replay/' + StringTools.urlEncode(scoreId);
+		Thread.create(function() {
+			var res = httpRequest('GET', url, null, 10.0);
+			queueMain(function() {
+				if (res.error.length > 0) { if (onDone != null) onDone(null, res.error); return; }
+				var parsed:Dynamic = try Json.parse(res.body) catch (_:Dynamic) null;
+				if (res.status == 200 && parsed != null && parsed.ok == true && parsed.replay != null)
+					{ if (onDone != null) onDone(parsed.replay, null); }
+				else
+					{ if (onDone != null) onDone(null, parsed != null && parsed.error != null ? Std.string(parsed.error) : 'Replay unavailable'); }
+			});
+		});
+		#else
+		if (onDone != null) onDone(null, 'Unsupported platform');
+		#end
+	}
+
+	public static function fetchCommentsPagedAsync(targetType:String, targetId:String, page:Int, onDone:Array<CompetitiveComment>->Int->String->Void)
+	{
+		#if sys
+		var url = getBaseUrl() + '/api/competitive/comments?targetType=' + StringTools.urlEncode(targetType)
+			+ '&targetId=' + StringTools.urlEncode(targetId) + '&page=$page';
+		Thread.create(function() {
+			var res = httpRequest('GET', url, null, 8.0);
+			queueMain(function() {
+				if (res.error.length > 0) { if (onDone != null) onDone(null, 0, res.error); return; }
+				var parsed:Dynamic = try Json.parse(res.body) catch (_:Dynamic) null;
+				if (res.status == 200 && parsed != null && parsed.ok == true && Std.isOfType(parsed.comments, Array))
+				{
+					var total:Int = parsed.total != null ? Std.int(parsed.total) : (cast parsed.comments : Array<Dynamic>).length;
+					if (onDone != null) onDone(cast parsed.comments, total, null);
+				}
+				else
+					{ if (onDone != null) onDone(null, 0, 'Could not load comments'); }
+			});
+		});
+		#else
+		if (onDone != null) onDone(null, 0, 'Unsupported platform');
+		#end
+	}
+
+	public static function fetchCommentsAsync(targetType:String, targetId:String, page:Int, onDone:Array<CompetitiveComment>->String->Void)
+	{
+		fetchCommentsPagedAsync(targetType, targetId, page, function(list, _, err) {
+			if (onDone != null) onDone(list, err);
+		});
+	}
+
+	public static function postCommentAsync(targetType:String, targetId:String, text:String, onDone:CompetitiveComment->String->Void, ?atMs:Float = 0)
+	{
+		#if sys
+		if (getAuthToken().length == 0) { if (onDone != null) onDone(null, 'Login required to comment'); return; }
+		var url = getBaseUrl() + '/api/competitive/comments';
+		var body = Json.stringify({targetType: targetType, targetId: targetId, text: text, at: atMs > 0 ? Math.round(atMs) : 0});
+		Thread.create(function() {
+			var res = httpRequest('POST', url, body, 8.0);
+			queueMain(function() {
+				if (res.error.length > 0) { if (onDone != null) onDone(null, res.error); return; }
+				var parsed:Dynamic = try Json.parse(res.body) catch (_:Dynamic) null;
+				if (res.status == 200 && parsed != null && parsed.ok == true && parsed.comment != null)
+					{ if (onDone != null) onDone(parsed.comment, null); }
+				else
+					{ if (onDone != null) onDone(null, parsed != null && parsed.error != null ? Std.string(parsed.error) : 'Failed to post'); }
+			});
+		});
+		#else
+		if (onDone != null) onDone(null, 'Unsupported platform');
+		#end
+	}
+
+	public static function deleteCommentAsync(commentId:String, onDone:Bool->String->Void)
+	{
+		#if sys
+		var url = getBaseUrl() + '/api/competitive/comments/delete';
+		var body = Json.stringify({commentId: commentId});
+		Thread.create(function() {
+			var res = httpRequest('POST', url, body, 8.0);
+			queueMain(function() {
+				if (res.status == 200) { if (onDone != null) onDone(true, null); }
+				else { if (onDone != null) onDone(false, 'Failed to delete'); }
+			});
+		});
+		#else
+		if (onDone != null) onDone(false, 'Unsupported platform');
+		#end
+	}
+
+	public static function formatOrdinalRank(n:Int):String
+	{
+		if (n <= 0) return '';
+		var mod100 = n % 100;
+		if (mod100 >= 11 && mod100 <= 13) return '${n}th';
+		return switch (n % 10) {
+			case 1: '${n}st';
+			case 2: '${n}nd';
+			case 3: '${n}rd';
+			default: '${n}th';
+		};
+	}
+
+	public static function fetchTopPlayersAsync(page:Int, category:String, onDone:Dynamic->String->Void)
+	{
+		#if sys
+		var cat = (category != null && category.length > 0) ? category : 'all';
+		var url = getBaseUrl() + '/api/competitive/top-players?page=$page&category=' + StringTools.urlEncode(cat);
+		Thread.create(function() {
+			var res = httpRequest('GET', url, null, 8.0);
+			queueMain(function() {
+				if (res.error.length > 0) { if (onDone != null) onDone(null, res.error); return; }
+				var parsed:Dynamic = try Json.parse(res.body) catch (_:Dynamic) null;
+				if (res.status == 200 && parsed != null && parsed.ok == true)
+					{ if (onDone != null) onDone(parsed, null); }
+				else
+					{ if (onDone != null) onDone(null, parsed != null && parsed.error != null ? Std.string(parsed.error) : 'HTTP ${res.status}'); }
+			});
+		});
+		#else
+		if (onDone != null) onDone(null, 'Unsupported platform');
+		#end
+	}
+
+	public static function submitReportAsync(targetType:String, targetId:String, reason:String, onDone:Bool->String->Void)
+	{
+		#if sys
+		if (getAuthToken().length == 0) { if (onDone != null) onDone(false, 'Login required to report'); return; }
+		var url = getBaseUrl() + '/api/competitive/report';
+		var body = Json.stringify({targetType: targetType, targetId: targetId, reason: reason});
+		Thread.create(function() {
+			var res = httpRequest('POST', url, body, 8.0);
+			queueMain(function() {
+				var parsed:Dynamic = try Json.parse(res.body) catch (_:Dynamic) null;
+				if (res.status == 200 && parsed != null && parsed.ok == true)
+					{ if (onDone != null) onDone(true, null); }
+				else
+					{ if (onDone != null) onDone(false, parsed != null && parsed.error != null ? Std.string(parsed.error) : 'Report failed'); }
+			});
+		});
+		#else
+		if (onDone != null) onDone(false, 'Unsupported platform');
+		#end
+	}
+}

@@ -413,6 +413,21 @@ class Native
 		#end
 	}
 
+	public static function configureLinuxAllocator()
+	{
+		#if (cpp && linux && !android)
+		try
+		{
+			// Prevent glibc from spawning dozens of 64 MB per-thread arenas across worker threads
+			untyped __cpp__('
+				mallopt(M_ARENA_MAX, 2);
+				mallopt(M_MMAP_THRESHOLD, 131072);
+			');
+		}
+		catch (_:Dynamic) {}
+		#end
+	}
+
 	public static function trimProcessMemory()
 	{
 		#if (cpp && windows)

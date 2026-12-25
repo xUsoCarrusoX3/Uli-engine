@@ -1,2 +1,1 @@
 wss://ulisegas-online-singapore.onrender.com
-wss://ulisegas-online-backup.netlify.app

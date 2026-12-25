@@ -1,28 +1,33 @@
 package online.mods;
 
+import backend.ClientPrefs;
 import backend.ModImporter;
 import backend.ui.MiuixUI;
 import flixel.FlxG;
 import openfl.Lib;
+import openfl.display.Bitmap;
 import openfl.display.Sprite;
 import openfl.events.Event;
 import openfl.events.MouseEvent;
 import openfl.text.TextField;
 import openfl.text.TextFormat;
 import openfl.text.TextFormatAlign;
+import online.OnlineUiKit;
 import online.mods.GameBananaClient.GBDownloadTask;
 
 using StringTools;
 
 /**
- * Lightweight MIUIX-styled floating download toast stack (inspired by Psych Online's DownloadAlert).
- * Runs above menus/lobbies, auto-hides during PlayState gameplay, and keeps background download callbacks alive.
+ * Flicker-free translucent Miuix glass download notifications rendered via static Bitmaps
+ * (never calls stage.draw() in ENTER_FRAME, preventing GL flicker and letterbox seams).
+ * Forces FlxG.autoPause = false while downloads are active so background downloads never freeze.
  */
 class GameBananaToastOverlay
 {
 	static var _root:Sprite = null;
 	static var _listening:Bool = false;
 	static var _lastUiHash:String = '';
+	static var _forcedNoAutoPause:Bool = false;
 
 	static inline final FINISHED_HOLD_SEC:Float = 4.5;
 	static inline final ERROR_HOLD_SEC:Float = 7.0;
@@ -35,6 +40,26 @@ class GameBananaToastOverlay
 		if (st == null) return;
 		_listening = true;
 		st.addEventListener(Event.ENTER_FRAME, onEnterFrame);
+	}
+
+	static function syncAutoPause()
+	{
+		var hasActive = GameBananaClient.getActiveDownloadCount() > 0;
+		if (hasActive)
+		{
+			if (FlxG.autoPause)
+			{
+				_forcedNoAutoPause = true;
+				FlxG.autoPause = false;
+			}
+		}
+		else if (_forcedNoAutoPause)
+		{
+			_forcedNoAutoPause = false;
+			var inOnlineRoom = (online.OnlineManager.connected && online.OnlineManager.room != null);
+			if (!inOnlineRoom && ClientPrefs.data != null)
+				FlxG.autoPause = ClientPrefs.data.autoPause;
+		}
 	}
 
 	static function stopIfIdle()
@@ -50,6 +75,7 @@ class GameBananaToastOverlay
 		}
 		if (!hasAny)
 		{
+			syncAutoPause();
 			clearLayer();
 			if (_listening)
 			{
@@ -60,10 +86,38 @@ class GameBananaToastOverlay
 		}
 	}
 
+	static function disposeDisplayBitmaps(obj:openfl.display.DisplayObject)
+	{
+		if (obj == null) return;
+		if (Std.isOfType(obj, Bitmap))
+		{
+			var b:Bitmap = cast obj;
+			if (b.bitmapData != null)
+			{
+				try { b.bitmapData.dispose(); } catch (_:Dynamic) {}
+				b.bitmapData = null;
+			}
+			return;
+		}
+		if (Std.isOfType(obj, openfl.display.DisplayObjectContainer))
+		{
+			var c:openfl.display.DisplayObjectContainer = cast obj;
+			var i = c.numChildren - 1;
+			while (i >= 0)
+			{
+				var ch = c.getChildAt(i);
+				disposeDisplayBitmaps(ch);
+				c.removeChildAt(i);
+				i--;
+			}
+		}
+	}
+
 	static function clearLayer()
 	{
 		if (_root != null)
 		{
+			disposeDisplayBitmaps(_root);
 			if (_root.parent != null) _root.parent.removeChild(_root);
 			_root = null;
 		}
@@ -72,40 +126,11 @@ class GameBananaToastOverlay
 
 	static function onEnterFrame(_:Event)
 	{
-		// Keep background HTTP & ModImporter callbacks running across ALL states (even after closing the browser/modal!)
 		GameBananaClient.pollMainCallbacks();
 		ModImporter.pollMainThreadCallbacks();
+		syncAutoPause();
 
 		var now = haxe.Timer.stamp();
-
-		// ALT+1..9 quick cancel/dismiss (matching Psych Online)
-		try
-		{
-			if (FlxG.keys != null && FlxG.keys.pressed.ALT)
-			{
-				var numKeys = [
-					flixel.input.keyboard.FlxKey.ONE,
-					flixel.input.keyboard.FlxKey.TWO,
-					flixel.input.keyboard.FlxKey.THREE,
-					flixel.input.keyboard.FlxKey.FOUR,
-					flixel.input.keyboard.FlxKey.FIVE,
-					flixel.input.keyboard.FlxKey.SIX,
-					flixel.input.keyboard.FlxKey.SEVEN,
-					flixel.input.keyboard.FlxKey.EIGHT,
-					flixel.input.keyboard.FlxKey.NINE
-				];
-				for (i in 0...numKeys.length)
-				{
-					if (FlxG.keys.checkStatus(numKeys[i], flixel.input.FlxInput.FlxInputState.JUST_PRESSED))
-					{
-						var visibleList = getVisibleTasks();
-						if (i < visibleList.length)
-							visibleList[i].cancel();
-					}
-				}
-			}
-		}
-		catch (_:Dynamic) {}
 
 		// Auto-expire finished / error toasts
 		var pruned = false;
@@ -134,12 +159,47 @@ class GameBananaToastOverlay
 			return;
 		}
 
-		// Auto-hide during active PlayState gameplay so nothing overlaps notes/HUD
+		// Auto-hide during PlayState gameplay
 		var inPlayState = (FlxG.state != null && Std.isOfType(FlxG.state, states.PlayState));
 		if (inPlayState)
 		{
 			if (_root != null) _root.visible = false;
 			return;
+		}
+
+		// Show native Miuix confirmation popup when a .rar download needs 7zip-rar / unrar on Linux
+		var rarReq = GameBananaClient.pendingRarPrompt;
+		if (rarReq != null && !rarReq.shown && FlxG.state != null && FlxG.state.subState == null)
+		{
+			rarReq.shown = true;
+			var spec = ModImporter.detectRarInstallCommand();
+			var bodyTxt = spec != null
+				? backend.Language.getPhrase('rar5_prompt_body', '.rar file needs {1} to extract. Install it now? (asks for password)', [spec.label])
+				: backend.Language.getPhrase('rar5_prompt_body_manual', '.rar extraction needs 7zip-rar or unrar. Install one and retry.');
+			FlxG.state.openSubState(new online.substates.OnlineConfirmSubState(
+				backend.Language.getPhrase('rar5_prompt_title', 'Need RAR5 support'),
+				bodyTxt,
+				spec != null ? backend.Language.getPhrase('rar5_btn_install', 'Install') : backend.Language.getPhrase('rar5_btn_ok', 'OK'),
+				function(accepted:Bool) {
+					var req = GameBananaClient.pendingRarPrompt;
+					GameBananaClient.pendingRarPrompt = null;
+					if (req == null) return;
+					if (!accepted || spec == null)
+					{
+						GameBananaClient.failDownloadTask(req.task, req.archivePath, backend.Language.getPhrase('rar5_err_missing', 'Missing RAR5 support (7zip-rar / unrar)'));
+						return;
+					}
+					req.task.phase = backend.Language.getPhrase('rar5_status_installing', 'Installing RAR5 support...');
+					ModImporter.installRarSupportAsync(function(ok:Bool, err:String) {
+						if (ok)
+							GameBananaClient.inspectAndInstallDownloadedArchive(req.task, req.archivePath);
+						else
+							GameBananaClient.failDownloadTask(req.task, req.archivePath, err.length > 0 ? err : backend.Language.getPhrase('rar5_err_failed', 'Could not install RAR5 support'));
+					});
+				},
+				spec != null ? backend.Language.getPhrase('cancel_button', 'Cancel') : backend.Language.getPhrase('rar5_btn_close', 'Close'),
+				false
+			));
 		}
 
 		var st = Lib.current != null ? Lib.current.stage : null;
@@ -170,59 +230,78 @@ class GameBananaToastOverlay
 		}
 		_lastUiHash = hash;
 
-		if (_root != null && _root.parent != null)
-			_root.parent.removeChild(_root);
+		if (_root != null)
+		{
+			disposeDisplayBitmaps(_root);
+			if (_root.parent != null) _root.parent.removeChild(_root);
+		}
 		_root = new Sprite();
 		st.addChild(_root);
 
-		var cardW = 352.0 * uiScale;
-		var cardH = 62.0 * uiScale;
-		var gap = 8.0 * uiScale;
+		var cardW = Std.int(Math.round(350.0 * uiScale));
+		var cardH = Std.int(Math.round(70.0 * uiScale));
+		var gap = 10.0 * uiScale;
+		// Keep anchored inside the rendered game viewport width (avoids black pillarbox bars)
+		var viewScale = Math.min(sw / Math.max(1.0, FlxG.width), sh / Math.max(1.0, FlxG.height));
+		var gameRight = (sw + FlxG.width * viewScale) * 0.5;
 		var rightMargin = 16.0 * uiScale;
-		var y:Float = 68.0 * uiScale;
+		var cardX = Math.max(8.0, gameRight - cardW - rightMargin);
+		var y:Float = 66.0 * uiScale;
 
 		var isDark = MiuixUI.isDarkMode;
-		var bgCol = isDark ? 0x18181B : 0xFFFFFF;
-		var rimCol = isDark ? 0x383846 : 0xD4D4DC;
-		var txtCol = isDark ? 0xF2F2F2 : 0x101014;
-		var subCol = isDark ? 0xA0A0AA : 0x60606A;
-		var trackCol = isDark ? 0x2C2C34 : 0xE6E6EC;
+		var tintCol = isDark ? 0xD2121622 : 0xE6F8FAFC;
+		var rimCol = isDark ? 0x44FFFFFF : 0x2A0F172A;
+		var txtCol = isDark ? 0xF4F6FA : 0x0F172A;
+		var subCol = isDark ? 0xB8C2D2 : 0x475569;
 
 		var limit = visibleTasks.length > MAX_VISIBLE ? MAX_VISIBLE : visibleTasks.length;
 		for (idx in 0...limit)
 		{
 			var task = visibleTasks[idx];
 			var card = new Sprite();
-			card.x = sw - cardW - rightMargin;
+			card.x = cardX;
 			card.y = y;
 
-			var accent = 0x277AF7;
+			var accent = 0xFF277AF7;
+			var accentRgb = 0x277AF7;
 			if (task.done)
-				accent = task.ok ? 0x23A55A : 0xF12522;
-			else if (task.phase.startsWith('Inspecting') || task.phase.startsWith('Installing'))
-				accent = 0xF0B232;
+			{
+				accent = task.ok ? 0xFF22C55E : 0xFFEF4444;
+				accentRgb = task.ok ? 0x22C55E : 0xEF4444;
+			}
+			else if (task.phase.startsWith('Inspecting') || task.phase.startsWith('Installing') || task.phase == backend.Language.getPhrase('rar5_status_installing', 'Installing RAR5 support...') || task.phase == backend.Language.getPhrase('rar5_status_missing', 'Missing RAR5 support') || task.phase.startsWith('Missing RAR5'))
+			{
+				accent = 0xFFF59E0B;
+				accentRgb = 0xF59E0B;
+			}
 
-			var g = card.graphics;
-			g.beginFill(bgCol, isDark ? 0.94 : 0.97);
-			g.lineStyle(Math.max(1.0, 1.0 * uiScale), task.done && task.ok ? 0x23A55A : rimCol, 1.0);
-			g.drawRoundRect(0, 0, cardW, cardH, 10.0 * uiScale, 10.0 * uiScale);
-			g.endFill();
+			// Clean uniform Miuix translucent glass card (zero stage.draw() flicker, zero pillarbox bleed)
+			var rad = 18.0 * uiScale;
+			var cardBorder = task.done ? (0x99000000 | accentRgb) : rimCol;
+			var bgBmp = OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, cardW, cardH, rad, tintCol, cardBorder, 1.2, isDark ? 0.14 : 0.24);
+			var bgView = new Bitmap(bgBmp);
+			bgView.smoothing = true;
+			card.addChild(bgView);
 
-			// Filename / title
+			var dotSize = Std.int(Math.max(6, Math.round(8 * uiScale)));
+			var dotView = new Bitmap(MiuixUI.makeCircleBitmap(dotSize, accent));
+			dotView.x = 15.0 * uiScale;
+			dotView.y = 16.0 * uiScale;
+			card.addChild(dotView);
+
 			var titleStr = task.fileName;
-			if (titleStr.length > 34) titleStr = titleStr.substr(0, 32) + '..';
+			if (titleStr.length > 32) titleStr = titleStr.substr(0, 30) + '..';
 			var nameTf = new TextField();
 			nameTf.selectable = false;
 			nameTf.mouseEnabled = false;
-			nameTf.width = cardW - 88.0 * uiScale;
-			nameTf.height = 20.0 * uiScale;
-			nameTf.x = 12.0 * uiScale;
-			nameTf.y = 8.0 * uiScale;
+			nameTf.width = cardW - 96.0 * uiScale;
+			nameTf.height = 22.0 * uiScale;
+			nameTf.x = 28.0 * uiScale;
+			nameTf.y = 10.0 * uiScale;
 			nameTf.defaultTextFormat = new TextFormat('_sans', Std.int(Math.round(12 * uiScale)), txtCol, true);
 			nameTf.text = titleStr;
 			card.addChild(nameTf);
 
-			// Subtitle (percent + MB + speed + ETA)
 			var subText = task.phase;
 			if (!task.done && task.phase == 'Downloading...')
 			{
@@ -244,54 +323,60 @@ class GameBananaToastOverlay
 			var subTf = new TextField();
 			subTf.selectable = false;
 			subTf.mouseEnabled = false;
-			subTf.width = cardW - 86.0 * uiScale;
+			subTf.width = cardW - 60.0 * uiScale;
 			subTf.height = 18.0 * uiScale;
-			subTf.x = 12.0 * uiScale;
-			subTf.y = 26.0 * uiScale;
-			subTf.defaultTextFormat = new TextFormat('_sans', Std.int(Math.round(10 * uiScale)), task.done ? accent : subCol, task.done);
+			subTf.x = 15.0 * uiScale;
+			subTf.y = 31.0 * uiScale;
+			subTf.defaultTextFormat = new TextFormat('_sans', Std.int(Math.round(10 * uiScale)), task.done ? accentRgb : subCol, task.done);
 			subTf.text = subText;
 			card.addChild(subTf);
 
-			// Slim rounded progress bar
-			var barX = 12.0 * uiScale;
-			var barY = cardH - 11.0 * uiScale;
-			var barW = cardW - 24.0 * uiScale;
-			var barH = 4.5 * uiScale;
-			g.lineStyle();
-			g.beginFill(trackCol, 1.0);
-			g.drawRoundRect(barX, barY, barW, barH, barH, barH);
-			g.endFill();
+			var barX = 15.0 * uiScale;
+			var barY = cardH - 14.0 * uiScale;
+			var barW = Std.int(cardW - 30.0 * uiScale);
+			var barH = Std.int(Math.max(4, Math.round(4.5 * uiScale)));
+			var trackView = new Bitmap(MiuixUI.makeRoundedBitmap(barW, barH, isDark ? 0x2EFFFFFF : 0x1E0F172A, barH * 0.5, 0, 0));
+			trackView.x = barX;
+			trackView.y = barY;
+			card.addChild(trackView);
 
-			var frac = task.done ? 1.0 : Math.max(0.03, Math.min(1.0, task.progress));
-			g.beginFill(accent, 1.0);
-			g.drawRoundRect(barX, barY, barW * frac, barH, barH, barH);
-			g.endFill();
+			var frac = task.done ? 1.0 : Math.max(0.04, Math.min(1.0, task.progress));
+			var fillW = Std.int(Math.max(barH, Math.round(barW * frac)));
+			var fillView = new Bitmap(MiuixUI.makeRoundedBitmap(fillW, barH, accent, barH * 0.5, 0, 0));
+			fillView.x = barX;
+			fillView.y = barY;
+			card.addChild(fillView);
 
-			// Right-side compact ALT+N / X button (clickable to cancel or dismiss)
-			var btnW = 58.0 * uiScale;
-			var btnH = 22.0 * uiScale;
+			// Miuix circular glass X button
+			var btnSize = Std.int(Math.round(24.0 * uiScale));
 			var btn = new Sprite();
-			btn.x = cardW - btnW - 10.0 * uiScale;
+			btn.x = cardW - btnSize - 12.0 * uiScale;
 			btn.y = 10.0 * uiScale;
 			btn.buttonMode = true;
-			btn.graphics.beginFill(isDark ? 0x2C2C36 : 0xECECF2, 1.0);
-			btn.graphics.lineStyle(1, rimCol, 1.0);
-			btn.graphics.drawRoundRect(0, 0, btnW, btnH, 5.0 * uiScale, 5.0 * uiScale);
-			btn.graphics.endFill();
+			var btnBg = new Bitmap(MiuixUI.makeRoundedBitmap(btnSize, btnSize, isDark ? 0x2CFFFFFF : 0x1C0F172A, btnSize * 0.5, rimCol, 1.0));
+			btnBg.smoothing = true;
+			btn.addChild(btnBg);
 			var btnTf = new TextField();
 			btnTf.selectable = false;
 			btnTf.mouseEnabled = false;
-			btnTf.width = btnW;
-			btnTf.height = btnH;
+			btnTf.width = btnSize;
+			btnTf.height = btnSize;
 			btnTf.y = 2.0 * uiScale;
-			var bFmt = new TextFormat('_sans', Std.int(Math.round(9 * uiScale)), subCol, true);
+			var bFmt = new TextFormat('_sans', Std.int(Math.round(12 * uiScale)), txtCol, true);
 			bFmt.align = TextFormatAlign.CENTER;
 			btnTf.defaultTextFormat = bFmt;
-			btnTf.text = task.done ? 'Close' : 'ALT+${idx + 1}';
+			btnTf.text = '×';
 			btn.addChild(btnTf);
 			var capTask = task;
 			btn.addEventListener(MouseEvent.CLICK, function(_:MouseEvent) {
-				capTask.cancel();
+				var req = GameBananaClient.pendingRarPrompt;
+				if (req != null && req.task == capTask)
+				{
+					GameBananaClient.pendingRarPrompt = null;
+					GameBananaClient.failDownloadTask(req.task, req.archivePath, 'cancelled');
+				}
+				else
+					capTask.cancel();
 				_lastUiHash = '';
 			});
 			card.addChild(btn);

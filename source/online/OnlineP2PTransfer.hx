@@ -710,6 +710,7 @@ class OnlineP2PSession
 	public var localPort(default, null):Int = 0;
 	public var peerSupportsBundle(default, null):Bool = false;
 	public var peerSupportsExtSack(default, null):Bool = false;
+	public var peerSupportsLz4(default, null):Bool = false;
 	static inline final EXT_SACK_WORDS:Int = 24; // 24 * 32 = 768 bits (covers full WINDOW_SIZE)
 	var _sackWordsScratch:Array<Int> = [for (_ in 0...24) 0];
 	var _highResTimerHeld:Bool = false;
@@ -1233,10 +1234,10 @@ class OnlineP2PSession
 			var roleByte:Int = isHost ? 1 : 2;
 			var punchPkt = buildHeader(0x01, 2);
 			punchPkt.set(9, roleByte);
-			punchPkt.set(10, 0x03); // caps: bit0 = MAGIC_MOD_BUNDLE (0x03), bit1 = extended 256-bit SACK
+			punchPkt.set(10, 0x07); // caps: bit0 = MAGIC_MOD_BUNDLE (0x03), bit1 = extended SACK, bit2 = LZ4 FastCodec
 			var punchAckPkt = buildHeader(0x02, 2);
 			punchAckPkt.set(9, roleByte);
-			punchAckPkt.set(10, 0x03);
+			punchAckPkt.set(10, 0x07);
 
 			while (!closed && !connected && Sys.time() < punchDeadline)
 			{
@@ -1381,6 +1382,7 @@ class OnlineP2PSession
 							var capsByte:Int = recvBuf.get(10);
 							if ((capsByte & 0x01) != 0) peerSupportsBundle = true;
 							if ((capsByte & 0x02) != 0) peerSupportsExtSack = true;
+							if ((capsByte & 0x04) != 0) peerSupportsLz4 = true;
 						}
 						// reply immediately with PUNCH_ACK to the exact source address (handles NAT port translation)
 						var locked = new Address();

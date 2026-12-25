@@ -309,6 +309,245 @@ Java_com_ulisegas_ulisegasengine_AndroidVoiceCapture_nativeClearFrames(JNIEnv* e
 	uli_voice_and::g_queue.clear();
 }
 ')
+#elseif (cpp && linux)
+@:cppFileCode('
+#include <dlfcn.h>
+#include <pthread.h>
+#include <unistd.h>
+#include <vector>
+#include <deque>
+#include <cmath>
+#include <cstring>
+
+namespace uli_voice_linux {
+	static const int SAMPLE_RATE = 16000;
+	static const int FRAME_SAMPLES = 320; // 20 ms
+	static const int MAX_QUEUE = 10;
+	static const int AL_FORMAT_MONO16 = 0x1101;
+	static const int ALC_CAPTURE_SAMPLES = 0x312;
+
+	static const int IMA_STEP_TABLE[89] = {
+		7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31,
+		34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97, 107, 118, 130, 143,
+		157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658,
+		724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024,
+		3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899,
+		15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767
+	};
+	static const int IMA_INDEX_TABLE[16] = {
+		-1, -1, -1, -1, 2, 4, 6, 8,
+		-1, -1, -1, -1, 2, 4, 6, 8
+	};
+
+	typedef void* (*FnOpen)(const char*, unsigned int, int, int);
+	typedef unsigned char (*FnClose)(void*);
+	typedef void (*FnStart)(void*);
+	typedef void (*FnStop)(void*);
+	typedef void (*FnSamples)(void*, void*, int);
+	typedef void (*FnGetInt)(void*, int, int, int*);
+
+	static void* g_lib = nullptr;
+	static FnOpen p_open = nullptr;
+	static FnClose p_close = nullptr;
+	static FnStart p_start = nullptr;
+	static FnStop p_stop = nullptr;
+	static FnSamples p_samples = nullptr;
+	static FnGetInt p_getInt = nullptr;
+
+	static void* g_dev = nullptr;
+	static pthread_t g_thread;
+	static bool g_threadStarted = false;
+	static pthread_mutex_t g_mtx = PTHREAD_MUTEX_INITIALIZER;
+	static volatile bool g_running = false;
+	static volatile float g_level = 0.0f;
+	static volatile float g_micGain = 1.0f;
+	static int g_stepIdx = 0;
+	static int g_hangover = 0;
+	static std::deque<std::vector<unsigned char>> g_queue;
+
+	static bool loadOpenAL() {
+		if (p_open && p_close && p_start && p_stop && p_samples && p_getInt) return true;
+		if (!g_lib) g_lib = dlopen("libopenal.so.1", RTLD_LAZY);
+		if (!g_lib) g_lib = dlopen("libopenal.so", RTLD_LAZY);
+		if (!g_lib) return false;
+		p_open = reinterpret_cast<FnOpen>(dlsym(g_lib, "alcCaptureOpenDevice"));
+		p_close = reinterpret_cast<FnClose>(dlsym(g_lib, "alcCaptureCloseDevice"));
+		p_start = reinterpret_cast<FnStart>(dlsym(g_lib, "alcCaptureStart"));
+		p_stop = reinterpret_cast<FnStop>(dlsym(g_lib, "alcCaptureStop"));
+		p_samples = reinterpret_cast<FnSamples>(dlsym(g_lib, "alcCaptureSamples"));
+		p_getInt = reinterpret_cast<FnGetInt>(dlsym(g_lib, "alcGetIntegerv"));
+		return p_open && p_close && p_start && p_stop && p_samples && p_getInt;
+	}
+
+	static void setMicGain(float g) {
+		if (!(g == g)) g = 1.0f;
+		if (g < 0.5f) g = 0.5f;
+		else if (g > 3.0f) g = 3.0f;
+		g_micGain = g;
+	}
+
+	static inline short applyMicGainAndLimiter(short raw, float gain) {
+		double x = (raw / 32768.0) * (double)gain;
+		const double knee = 0.52;
+		const double ceilVal = 0.86;
+		double ax = std::fabs(x);
+		if (ax > knee) {
+			double excess = (ax - knee) / (ceilVal - knee);
+			double shaped = knee + (ceilVal - knee) * std::tanh(excess);
+			x = (x < 0.0) ? -shaped : shaped;
+		}
+		int v = (int)std::lround(x * 32767.0);
+		if (v > 32767) v = 32767;
+		else if (v < -32768) v = -32768;
+		return (short)v;
+	}
+
+	static inline int encodeNibble(int sample, int &pred, int &stepIdx) {
+		int step = IMA_STEP_TABLE[stepIdx];
+		int diff = sample - pred;
+		int code = 0;
+		if (diff < 0) { code = 8; diff = -diff; }
+		if (diff >= step) { code |= 4; diff -= step; }
+		if (diff >= (step >> 1)) { code |= 2; diff -= (step >> 1); }
+		if (diff >= (step >> 2)) { code |= 1; }
+		int delta = step >> 3;
+		if (code & 4) delta += step;
+		if (code & 2) delta += (step >> 1);
+		if (code & 1) delta += (step >> 2);
+		pred = (code & 8) ? (pred - delta) : (pred + delta);
+		if (pred > 32767) pred = 32767;
+		else if (pred < -32768) pred = -32768;
+		stepIdx += IMA_INDEX_TABLE[code & 0x0F];
+		if (stepIdx < 0) stepIdx = 0;
+		else if (stepIdx > 88) stepIdx = 88;
+		return code;
+	}
+
+	static void* captureLoop(void*) {
+		short rawPcm[FRAME_SAMPLES];
+		short proc[FRAME_SAMPLES];
+		while (g_running) {
+			int avail = 0;
+			p_getInt(g_dev, ALC_CAPTURE_SAMPLES, 1, &avail);
+			while (avail >= FRAME_SAMPLES && g_running) {
+				p_samples(g_dev, rawPcm, FRAME_SAMPLES);
+				avail -= FRAME_SAMPLES;
+
+				float gain = g_micGain;
+				double sumSq = 0.0;
+				for (int i = 0; i < FRAME_SAMPLES; i++) {
+					short limited = applyMicGainAndLimiter(rawPcm[i], gain);
+					proc[i] = limited;
+					double s = limited / 32768.0;
+					sumSq += s * s;
+				}
+				float rms = (float)std::sqrt(sumSq / FRAME_SAMPLES);
+				float norm = rms * 6.5f;
+				if (norm > 1.0f) norm = 1.0f;
+				g_level = g_level * 0.45f + norm * 0.55f;
+
+				bool sendFrame = false;
+				if (norm >= 0.07f) {
+					g_hangover = 18;
+					sendFrame = true;
+				} else if (g_hangover > 0) {
+					g_hangover--;
+					sendFrame = true;
+				} else {
+					g_level *= 0.65f;
+				}
+
+				if (sendFrame) {
+					std::vector<unsigned char> pkt(4 + FRAME_SAMPLES / 2);
+					int pred = proc[0];
+					int lvlByte = (int)std::lround(g_level * 255.0f);
+					if (lvlByte < 1) lvlByte = 1;
+					if (lvlByte > 255) lvlByte = 255;
+					pkt[0] = (unsigned char)(pred & 0xFF);
+					pkt[1] = (unsigned char)((pred >> 8) & 0xFF);
+					pkt[2] = (unsigned char)(g_stepIdx & 0xFF);
+					pkt[3] = (unsigned char)(lvlByte & 0xFF);
+					int outPos = 4;
+					for (int i = 0; i < FRAME_SAMPLES; i += 2) {
+						int n0 = encodeNibble(proc[i], pred, g_stepIdx);
+						int n1 = encodeNibble(proc[i + 1], pred, g_stepIdx);
+						pkt[outPos++] = (unsigned char)((n0 & 0x0F) | ((n1 & 0x0F) << 4));
+					}
+					pthread_mutex_lock(&g_mtx);
+					while ((int)g_queue.size() >= MAX_QUEUE) g_queue.pop_front();
+					g_queue.push_back(std::move(pkt));
+					pthread_mutex_unlock(&g_mtx);
+				}
+			}
+			usleep(5000);
+		}
+		return nullptr;
+	}
+
+	static bool startCapture() {
+		pthread_mutex_lock(&g_mtx);
+		if (g_running) { pthread_mutex_unlock(&g_mtx); return true; }
+		g_queue.clear();
+		g_level = 0.0f;
+		g_stepIdx = 0;
+		g_hangover = 0;
+		pthread_mutex_unlock(&g_mtx);
+
+		if (!loadOpenAL()) return false;
+		g_dev = p_open(nullptr, SAMPLE_RATE, AL_FORMAT_MONO16, FRAME_SAMPLES * 8);
+		if (!g_dev) return false;
+		p_start(g_dev);
+		g_running = true;
+		if (pthread_create(&g_thread, nullptr, captureLoop, nullptr) != 0) {
+			g_running = false;
+			p_stop(g_dev);
+			p_close(g_dev);
+			g_dev = nullptr;
+			return false;
+		}
+		g_threadStarted = true;
+		return true;
+	}
+
+	static void stopCapture() {
+		if (!g_running && !g_dev && !g_threadStarted) return;
+		g_running = false;
+		g_level = 0.0f;
+		if (g_threadStarted) {
+			pthread_join(g_thread, nullptr);
+			g_threadStarted = false;
+		}
+		if (g_dev) {
+			p_stop(g_dev);
+			p_close(g_dev);
+			g_dev = nullptr;
+		}
+		pthread_mutex_lock(&g_mtx);
+		g_queue.clear();
+		pthread_mutex_unlock(&g_mtx);
+	}
+
+	static int pollFrame(unsigned char* dst, int maxLen) {
+		if (!dst || maxLen < 164) return 0;
+		pthread_mutex_lock(&g_mtx);
+		if (g_queue.empty()) {
+			pthread_mutex_unlock(&g_mtx);
+			return 0;
+		}
+		std::vector<unsigned char> front = std::move(g_queue.front());
+		g_queue.pop_front();
+		pthread_mutex_unlock(&g_mtx);
+		int sz = (int)front.size();
+		if (sz > maxLen) sz = maxLen;
+		if (sz > 0) std::memcpy(dst, front.data(), sz);
+		return sz;
+	}
+
+	static float getLevel() {
+		return g_running ? g_level : 0.0f;
+	}
+}
+')
 #end
 
 @:keep
@@ -358,6 +597,8 @@ class OnlineVoiceChat
 	static var _lobbyDuckVol:Float = -1.0;
 	#if windows
 	static var _winPollScratch:Bytes = null;
+	#elseif (cpp && linux)
+	static var _linPollScratch:Bytes = null;
 	#elseif android
 	static var _andPollScratch:Bytes = null;
 	#end
@@ -512,6 +753,12 @@ class OnlineVoiceChat
 		if (!ok && onVoiceNotice != null)
 			onVoiceNotice(Language.getPhrase('online_voice_mic_err', 'Could not access microphone.'));
 		return ok;
+		#elseif (cpp && linux)
+		var ok:Bool = untyped __cpp__('uli_voice_linux::startCapture()');
+		micEnabled = ok;
+		if (!ok && onVoiceNotice != null)
+			onVoiceNotice(Language.getPhrase('online_voice_mic_err', 'Could not access microphone.'));
+		return ok;
 		#else
 		if (onVoiceNotice != null)
 			onVoiceNotice(Language.getPhrase('online_voice_unsupported', 'Voice capture is not supported on this platform.'));
@@ -529,6 +776,8 @@ class OnlineVoiceChat
 		try { if (_jniStopCap != null) _jniStopCap(); } catch (_:Dynamic) {}
 		#elseif windows
 		untyped __cpp__('uli_voice_win::stopCapture()');
+		#elseif (cpp && linux)
+		untyped __cpp__('uli_voice_linux::stopCapture()');
 		#end
 	}
 
@@ -721,6 +970,9 @@ class OnlineVoiceChat
 		#elseif windows
 		var g32:cpp.Float32 = g;
 		untyped __cpp__('uli_voice_win::setMicGain({0})', g32);
+		#elseif (cpp && linux)
+		var g32:cpp.Float32 = g;
+		untyped __cpp__('uli_voice_linux::setMicGain({0})', g32);
 		#end
 	}
 
@@ -902,6 +1154,20 @@ class OnlineVoiceChat
 				_lastLocalActiveAt = now;
 				sent++;
 			}
+			#elseif (cpp && linux)
+			if (_linPollScratch == null) _linPollScratch = Bytes.alloc(ADPCM_FRAME_BYTES);
+			rawLvl = untyped __cpp__('uli_voice_linux::getLevel()');
+			var sent = 0;
+			while (sent < 4)
+			{
+				var got:Int = untyped __cpp__('uli_voice_linux::pollFrame((unsigned char*){0}->b->getBase(), {1})', _linPollScratch, ADPCM_FRAME_BYTES);
+				if (got != ADPCM_FRAME_BYTES) break;
+				sendVoiceFrame(_linPollScratch);
+				var fl = _linPollScratch.get(3) / 255.0;
+				if (fl > rawLvl) rawLvl = fl;
+				_lastLocalActiveAt = now;
+				sent++;
+			}
 			#end
 
 			if ((now - _lastLocalActiveAt) > 0.35 && rawLvl < 0.06)
@@ -1000,7 +1266,7 @@ class OnlineVoiceChat
 		_txSeq = (_txSeq + 1) & 0xFFFF;
 		var lvlByte:Int = adpcm.get(3);
 
-		// primary path: direct Full-Mesh P2P UDP at 16 kHz (0 bytes through Render/Netlify)
+		// primary path: direct Full-Mesh P2P UDP at 16 kHz (0 bytes through Render)
 		var totalP2pPeers:Int = OnlineP2PVoice.isSupported() ? OnlineP2PVoice.getTotalPeerCount() : 0;
 		if (OnlineP2PVoice.isSupported() && OnlineManager.myId != null && OnlineManager.myId.length > 0 && totalP2pPeers > 0)
 		{

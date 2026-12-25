@@ -8,9 +8,11 @@ const os = require('os');
 const path = require('path');
 const { WebSocketServer } = require('ws');
 const accountStore = require('./accountStore');
+const competitive = require('./competitive');
+const competitiveStore = require('./competitiveStore');
 
-// Ephemeral Tier-3 emergency `.upak` bundle relay (enabled on Netlify backup server or when ENABLE_EMERGENCY_DROP=1)
-const EMERGENCY_DROP_ENABLED = process.env.NETLIFY_SERVER_MODE === '1' || process.env.ENABLE_EMERGENCY_DROP === '1';
+// Ephemeral Tier-3 emergency `.upak` bundle relay (enabled when ENABLE_EMERGENCY_DROP=1)
+const EMERGENCY_DROP_ENABLED = process.env.ENABLE_EMERGENCY_DROP === '1';
 const EMERGENCY_DROP_DIR = path.join(os.tmpdir(), 'uli-emergency-drops');
 const EMERGENCY_DROP_MAX_BYTES = 16 * 1024 * 1024 + 16 * 1024;
 const EMERGENCY_DROP_TOTAL_CAP = 128 * 1024 * 1024;
@@ -99,7 +101,7 @@ function isSupportedClientVersion(rawVersion) {
   const major = parseInt(m[1], 10);
   const minor = parseInt(m[2], 10);
   const patch = m[3] ? parseInt(m[3], 10) : 0;
-  return major > 5 || (major === 5 && minor >= 3);
+  return major > 5 || (major === 5 && minor >= 4);
 }
 
 function matchesDraftBetaAllowlist(rawVersion, rawCommit, rawSourceHash) {
@@ -263,9 +265,10 @@ refreshLatestReleaseManifest(true);
 setInterval(() => refreshLatestReleaseManifest(false), MANIFEST_REFRESH_MS);
 
 function computeExpectedClientSig(ver, commit, sourceHash, platform) {
+  const salt = String(process.env.ULI_BUILD_SIG_SALT || (process.env.CLIENT_SIG_SALT || ''));
   return crypto
     .createHash('sha256')
-    .update(`${ver}:${commit}:${sourceHash}:${platform}:${process.env.CLIENT_SIG_SALT || ''}`, 'utf8')
+    .update(`${ver}:${commit}:${sourceHash}:${platform}:${salt}`, 'utf8')
     .digest('hex')
     .toLowerCase();
 }
@@ -990,11 +993,18 @@ function assignRoomDisplayNames(room) {
 
 function serializeMember(m) {
   let avatarHash = '';
+  let globalRank = 0;
+  let globalFP = 0;
   if (m && m.isAccount) {
     const c = clients.get(m.id);
     const accLower = (c && c.accountLower) ? c.accountLower : String(m.name || '').trim().toLowerCase();
     const acc = accLower ? accountStore.getAccount(accLower) : null;
     if (acc && acc.avatarHash) avatarHash = acc.avatarHash;
+    if (accLower) {
+      const pr = competitiveStore.getPlayerPublicRank(accLower);
+      globalRank = pr.globalRank || 0;
+      globalFP = pr.globalFP || 0;
+    }
   }
   return {
     id: m.id,
@@ -1002,6 +1012,8 @@ function serializeMember(m) {
     displayName: m.displayName || ((m.isAccount ? '@' : '~') + m.name),
     isAccount: !!m.isAccount,
     avatarHash,
+    globalRank,
+    globalFP,
     voiceDeafened: m.voiceEnabled === false,
     mutedPeerIds: Array.isArray(m.mutedPeerIds) ? m.mutedPeerIds : [],
     showCustomSkins: m.showCustomSkins !== false,
@@ -1600,11 +1612,66 @@ function sendManifestToClient(room, client) {
     streamOptimized: room.streamOptimized,
     streamOptExtreme: !!room.streamOptExtreme,
     totalBytes: room.manifestTotalBytes,
+    mirrorUrl: room.mirrorUrl || '',
+    mirrorDlUrl: room.mirrorDlUrl || '',
+    chartHash: room.chartHash || '',
     files: room.manifest
   });
 }
 
 
+
+function sendRecoveryEmailHttps(toEmail, username, code) {
+  return new Promise((resolve) => {
+    const resendKey = String(process.env.RESEND_API_KEY || '').trim();
+    const brevoKey = String(process.env.BREVO_API_KEY || '').trim();
+    const fromRaw = String(process.env.EMAIL_FROM || 'Uli Online <onboarding@resend.dev>').trim();
+    const subject = 'Uli Online — Password Recovery Code';
+    const textBody = `Hi @${username},\n\nYour 6-digit password recovery code is:\n\n    ${code}\n\nThis code expires in 10 minutes. If you did not request this, you can safely ignore this email.`;
+    const htmlBody = `<div style="font-family:system-ui,Segoe UI,Arial,sans-serif;max-width:460px;margin:0 auto;padding:24px;background:#121622;color:#f4f7fc;border-radius:16px">
+      <h2 style="margin:0 0 12px;color:#60a5fa">Uli Online Password Recovery</h2>
+      <p style="margin:0 0 16px;color:#cbd5e1">Hi <b>@${String(username).replace(/[<>&]/g, '')}</b>, use this 6-digit code to reset your password:</p>
+      <div style="font-size:32px;letter-spacing:8px;font-weight:700;text-align:center;padding:16px;background:#1e2638;border-radius:12px;color:#ffffff">${code}</div>
+      <p style="margin:16px 0 0;font-size:12px;color:#94a3b8">Expires in 10 minutes. If you didn't request this, ignore this email.</p>
+    </div>`;
+
+    let hostname = '';
+    let reqPath = '';
+    let headers = { 'Content-Type': 'application/json' };
+    let bodyStr = '';
+
+    if (resendKey) {
+      hostname = 'api.resend.com';
+      reqPath = '/emails';
+      headers.Authorization = `Bearer ${resendKey}`;
+      bodyStr = JSON.stringify({ from: fromRaw, to: [toEmail], subject, text: textBody, html: htmlBody });
+    } else if (brevoKey) {
+      const m = fromRaw.match(/^(.*?)<([^>]+)>$/);
+      const sender = m ? { name: m[1].trim() || 'Uli Online', email: m[2].trim() } : { name: 'Uli Online', email: fromRaw };
+      hostname = 'api.brevo.com';
+      reqPath = '/v3/smtp/email';
+      headers['api-key'] = brevoKey;
+      bodyStr = JSON.stringify({ sender, to: [{ email: toEmail }], subject, textContent: textBody, htmlContent: htmlBody });
+    } else {
+      resolve({ ok: false, error: 'Email service is not configured on the server yet (set RESEND_API_KEY or BREVO_API_KEY).' });
+      return;
+    }
+
+    headers['Content-Length'] = Buffer.byteLength(bodyStr);
+    const req = https.request({ hostname, path: reqPath, method: 'POST', headers, timeout: 10000 }, (res) => {
+      let data = '';
+      res.on('data', (chunk) => { if (data.length < 2048) data += chunk; });
+      res.on('end', () => {
+        if (res.statusCode >= 200 && res.statusCode < 300) resolve({ ok: true });
+        else resolve({ ok: false, error: `Email provider error (HTTP ${res.statusCode}).` });
+      });
+    });
+    req.on('timeout', () => { try { req.destroy(); } catch (_) {} resolve({ ok: false, error: 'Email request timed out.' }); });
+    req.on('error', () => resolve({ ok: false, error: 'Failed to reach email provider.' }));
+    req.write(bodyStr);
+    req.end();
+  });
+}
 
 function handleJsonMessage(client, msg) {
   if (!msg || typeof msg.t !== 'string') return;
@@ -1644,14 +1711,14 @@ function handleJsonMessage(client, msg) {
           }
         }
 
-        // 2. Restrict server to Uli Engine v5.3+ builds
+        // 2. Restrict server to Uli Engine v5.4+ builds
         if (!isSupportedClientVersion(rawVersion)) {
           sendJson(client.ws, {
             t: 'error',
             code: 'OUTDATED_VERSION',
-            message: `Update required! Only Uli Engine v5.3+ can connect to Ulisegas Online (your build: ${rawVersion || 'unknown'}). Please update to v5.3+.`
+            message: `Update required! Only Uli Engine v5.4+ can connect to Ulisegas Online (your build: ${rawVersion || 'unknown'}). Please update to v5.4+.`
           });
-          setTimeout(() => { try { client.ws.close(4001, 'Outdated version (requires v5.3+)'); } catch (_) {} }, 800);
+          setTimeout(() => { try { client.ws.close(4001, 'Outdated version (requires v5.4+)'); } catch (_) {} }, 800);
           return;
         }
 
@@ -1922,6 +1989,63 @@ function handleJsonMessage(client, msg) {
       return;
     }
 
+    case 'authSetEmail': {
+      if (!checkRateLimit(client, 'auth', 8, 600000) || !checkIpRateLimit(client.ip, 'authEmail', 12, 600000)) {
+        sendJson(client.ws, { t: 'authResult', ok: false, mode: 'setEmail', error: 'Too many attempts. Wait a few minutes.' });
+        return;
+      }
+      if (!client.accountLower) {
+        sendJson(client.ws, { t: 'authResult', ok: false, mode: 'setEmail', error: 'Sign in first to update your recovery email.' });
+        return;
+      }
+      const res = accountStore.setRecoveryEmail(client.accountLower, msg.email, msg.currentPassword);
+      if (!res.ok) {
+        sendJson(client.ws, { t: 'authResult', ok: false, mode: 'setEmail', error: res.error || 'Could not save recovery email.' });
+        return;
+      }
+      sendJson(client.ws, { t: 'authResult', ok: true, mode: 'setEmail', account: res.profile });
+      return;
+    }
+
+    case 'authRequestResetCode': {
+      if (!checkRateLimit(client, 'resetReq', 4, 600000) || !checkIpRateLimit(client.ip, 'resetReq', 6, 600000)) {
+        sendJson(client.ws, { t: 'resetCodeResult', ok: false, error: 'Too many recovery attempts. Wait a few minutes.' });
+        return;
+      }
+      const res = accountStore.createPasswordResetCode(msg.identifier);
+      if (!res.ok) {
+        sendJson(client.ws, { t: 'resetCodeResult', ok: false, error: res.error || 'Could not send recovery code.' });
+        return;
+      }
+      sendRecoveryEmailHttps(res.email, res.username, res.code).then((mailRes) => {
+        if (mailRes.ok) {
+          sendJson(client.ws, { t: 'resetCodeResult', ok: true, message: `6-digit code sent to ${res.emailMasked}. Check inbox/spam.` });
+        } else {
+          sendJson(client.ws, { t: 'resetCodeResult', ok: false, error: mailRes.error || 'Failed to send email.' });
+        }
+      });
+      return;
+    }
+
+    case 'authResetPasswordWithCode': {
+      if (!checkRateLimit(client, 'resetConfirm', 8, 600000) || !checkIpRateLimit(client.ip, 'resetConfirm', 12, 600000)) {
+        sendJson(client.ws, { t: 'authResult', ok: false, mode: 'resetPassword', error: 'Too many attempts. Wait a few minutes.' });
+        return;
+      }
+      const res = accountStore.confirmPasswordReset(msg.identifier, msg.code, msg.newPassword);
+      if (!res.ok) {
+        sendJson(client.ws, { t: 'authResult', ok: false, mode: 'resetPassword', error: res.error || 'Could not reset password.' });
+        return;
+      }
+      client.accountLower = res.account.usernameLower;
+      client.accountUsername = res.account.username;
+      client.authToken = res.token || '';
+      client.name = res.account.username;
+      sendJson(client.ws, { t: 'authResult', ok: true, mode: 'resetPassword', token: res.token, account: res.profile });
+      sendJson(client.ws, buildFriendsPayload(res.account.usernameLower));
+      return;
+    }
+
     case 'updateBio': {
       if (!checkRateLimit(client, 'bio', 10, 60000)) {
         sendJson(client.ws, { t: 'authResult', ok: false, mode: 'bio', error: 'Wait a moment before updating your bio again.' });
@@ -2102,6 +2226,8 @@ function handleJsonMessage(client, msg) {
         : '';
 
       // Only accept Extreme-compressed skin evidence when target is genuinely in the reporter's room with a custom skin
+      const reportedSkinLow = reportedSkin.toLowerCase();
+      const isCustomSkinReport = reportedSkinLow.length > 0 && reportedSkinLow !== 'bf' && reportedSkinLow !== 'default';
       let skinEvidenceHash = '';
       const rawEvB64 = typeof msg.skinEvidenceB64 === 'string' ? msg.skinEvidenceB64.trim() : '';
       if (rawEvB64.length > 80 && rawEvB64.length <= 68000 && targetClient && targetClient.skin && targetClient.skin.trim().length > 0) {
@@ -2112,6 +2238,15 @@ function handleJsonMessage(client, msg) {
             skinEvidenceHash = savedEv.hash;
           }
         } catch (_) {}
+      }
+      if (isCustomSkinReport && !skinEvidenceHash) {
+        sendJson(client.ws, {
+          t: 'reportResult',
+          ok: false,
+          kind: 'user',
+          message: 'Skin image could not be attached. Wait for the skin to finish loading and try again.'
+        });
+        return;
       }
 
       accountStore.addUserReport({
@@ -2960,6 +3095,13 @@ function handleJsonMessage(client, msg) {
       room.overchart = (rawOc >= 1 && rawOc <= 3) ? rawOc : 0;
       room.hasModchart = !!msg.hasModchart;
       room.modchartInfo = sanitizeText(msg.modchartInfo || '', 96);
+      room.mirrorUrl = competitive.sanitizeMirrorUrl(msg.mirrorUrl || '');
+      const rawDlUrl = typeof msg.mirrorDlUrl === 'string' ? msg.mirrorDlUrl.trim() : '';
+      const gbDlMatch = /^https?:\/\/(?:www\.)?gamebanana\.com\/dl\/(\d{1,12})(?:[?#].*)?$/i.exec(rawDlUrl);
+      room.mirrorDlUrl = gbDlMatch
+        ? `https://gamebanana.com/dl/${gbDlMatch[1]}`
+        : (rawDlUrl.includes('drive.google.com') ? competitive.sanitizeMirrorUrl(rawDlUrl) : '');
+      room.chartHash = competitive.normalizeSha256(msg.chartHash || '');
       if (msg.syncMode === 'full' || msg.syncMode === 'song') room.syncMode = msg.syncMode;
       if (typeof msg.streamOptimized === 'boolean') room.streamOptimized = msg.streamOptimized;
       if (typeof msg.streamOptExtreme === 'boolean') room.streamOptExtreme = room.streamOptimized && msg.streamOptExtreme;
@@ -3484,8 +3626,9 @@ function handleJsonMessage(client, msg) {
         cleanFiles.push({ p, s, c });
       }
       if (cleanFiles.length === 0) return;
+      const cleanModUrl = competitive.sanitizeMirrorUrl(msg.modUrl || '');
       if (!room.peerSkins) room.peerSkins = new Map();
-      const pkg = { ownerId: client.id, skin, skinKey, files: cleanFiles, totalBytes };
+      const pkg = { ownerId: client.id, skin, skinKey, files: cleanFiles, totalBytes, modUrl: cleanModUrl };
       room.peerSkins.set(client.id, pkg);
       for (const mid of room.members.keys()) {
         if (mid === client.id) continue;
@@ -3496,7 +3639,8 @@ function handleJsonMessage(client, msg) {
             ownerId: client.id,
             skin,
             skinKey,
-            files: cleanFiles
+            files: cleanFiles,
+            modUrl: cleanModUrl
           });
         }
       }
@@ -3559,7 +3703,7 @@ function handleJsonMessage(client, msg) {
       const tr = transfers.get(tid);
       if (!tr || tr.hostId !== client.id) return;
       const url = typeof msg.url === 'string' ? msg.url.trim() : '';
-      if (!/^https:\/\/(([a-z0-9-]+\.)?(uguu\.se|x0\.at|0x0\.st|catbox\.moe|tmpfiles\.org)|ulisegas-online-backup\.netlify\.app)\/[^\s<>"']{1,180}$/i.test(url)) return;
+      if (!/^https:\/\/([a-z0-9-]+\.)?(uguu\.se|x0\.at|0x0\.st|catbox\.moe|tmpfiles\.org)\/[^\s<>"']{1,180}$/i.test(url)) return;
       const guest = clients.get(tr.guestId);
       if (guest && guest.ws && guest.ws.readyState === 1) {
         sendJson(guest.ws, {
@@ -4012,7 +4156,7 @@ function checkBugReportRateLimit(ip) {
 const httpServer = http.createServer((req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-uli-token');
   res.setHeader('Content-Type', 'application/json');
 
   if (req.method === 'OPTIONS') {
@@ -4100,7 +4244,7 @@ const httpServer = http.createServer((req, res) => {
         hits.push(Date.now());
         emergencyDropIpHits.set(ip, hits);
         pruneEmergencyDrops();
-        const pubHost = sanitizeText(String(process.env.EMERGENCY_DROP_HOST || req.headers.host || 'ulisegas-online-backup.netlify.app'), 96);
+        const pubHost = sanitizeText(String(process.env.EMERGENCY_DROP_HOST || req.headers.host || 'ulisegas-online-singapore.onrender.com'), 96);
         res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
         res.end(`https://${pubHost}/api/drop/${id}\n`);
       } catch (_) {
@@ -4137,6 +4281,39 @@ const httpServer = http.createServer((req, res) => {
   if (req.method === 'GET' && req.url && req.url.startsWith('/api/avatar/')) {
     const uObj = new URL(req.url, 'http://localhost');
     const rawUser = decodeURIComponent(uObj.pathname.slice('/api/avatar/'.length)).replace(/^@+/, '').trim().toLowerCase();
+    if (uObj.searchParams.get('pending') === '1') {
+      const tok = String(uObj.searchParams.get('token') || req.headers['x-uli-token'] || '').trim();
+      const viewerAcc = tok ? accountStore.verifyToken(tok) : null;
+      if (!viewerAcc || (viewerAcc.usernameLower !== rawUser && !false)) {
+        res.writeHead(403);
+        res.end('forbidden');
+        return;
+      }
+      const targetAcc = rawUser ? accountStore.getAccount(rawUser) : null;
+      if (!targetAcc || !targetAcc.avatarPendingHash) {
+        res.writeHead(404);
+        res.end('not_found');
+        return;
+      }
+      accountStore.loadAvatarBlob('pend', targetAcc.usernameLower).then((blob) => {
+        if (!blob || !blob.bytes) {
+          res.writeHead(404);
+          res.end('not_found');
+          return;
+        }
+        res.writeHead(200, {
+          'Content-Type': blob.mime || 'image/jpeg',
+          'Content-Length': String(blob.bytes.length),
+          'Cache-Control': 'private, no-store',
+          'X-Content-Type-Options': 'nosniff'
+        });
+        res.end(blob.bytes);
+      }).catch(() => {
+        res.writeHead(500);
+        res.end('error');
+      });
+      return;
+    }
     const acc = rawUser ? accountStore.getAccount(rawUser) : null;
     if (!acc || !acc.avatarHash) {
       res.writeHead(404);
@@ -4273,6 +4450,140 @@ const httpServer = http.createServer((req, res) => {
         res.end(JSON.stringify({ ok: false, error: 'Invalid JSON.' }));
       }
     });
+    return;
+  }
+
+  if (req.url && req.url.startsWith('/api/competitive/')) {
+    const uObj = new URL(req.url, 'http://localhost');
+    const pathname = uObj.pathname;
+    const readJson = (maxBytes) => new Promise((resolve, reject) => {
+      const chunks = [];
+      let total = 0;
+      req.on('data', (chunk) => {
+        total += chunk.length;
+        if (total > maxBytes) { reject(new Error('payload_too_large')); req.destroy(); return; }
+        chunks.push(chunk);
+      });
+      req.on('end', () => {
+        try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')); }
+        catch (_) { reject(new Error('invalid_json')); }
+      });
+      req.on('error', reject);
+    });
+    const clientIp = getClientIp(req);
+    const getAuthAccount = () => {
+      const tok = String(req.headers['x-uli-token'] || '').trim();
+      return tok ? accountStore.verifyToken(tok) : null;
+    };
+    const send = (status, obj) => {
+      res.writeHead(status, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(obj));
+    };
+    const rl = (bucket, max, winMs) => {
+      if (!checkIpRateLimit(clientIp, bucket, max, winMs)) {
+        send(429, { ok: false, error: 'Too many requests' });
+        return false;
+      }
+      return true;
+    };
+
+    if (req.method === 'GET' && pathname.startsWith('/api/competitive/chart/')) {
+      if (!rl('compRead', 60, 60000)) return;
+      const hash = competitive.normalizeSha256(decodeURIComponent(pathname.slice('/api/competitive/chart/'.length)));
+      if (!hash) { send(400, { ok: false, error: 'Invalid chart hash' }); return; }
+      const chart = competitiveStore.state.charts[hash] || null;
+      if (!chart) { send(404, { ok: false, exists: false }); return; }
+      send(200, {
+        ok: true,
+        exists: true,
+        ranked: competitiveStore.isChartRanked(chart, chart.mirrorUrl),
+        chart: competitiveStore.sanitizePublicChart(chart)
+      });
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/competitive/leaderboard') {
+      if (!rl('compRead', 60, 60000)) return;
+      const hash = uObj.searchParams.get('chartHash') || '';
+      const page = uObj.searchParams.get('page') || '1';
+      const keys = uObj.searchParams.get('keys') || '0';
+      const board = competitiveStore.getLeaderboard(hash, page, keys);
+      send(board.ok ? 200 : 400, board);
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/competitive/top-players') {
+      if (!rl('compRead', 60, 60000)) return;
+      const page = uObj.searchParams.get('page') || '1';
+      const category = uObj.searchParams.get('category') === 'week' ? 'week' : 'all';
+      send(200, competitiveStore.getTopPlayers(page, category));
+      return;
+    }
+
+    if (req.method === 'GET' && pathname.startsWith('/api/competitive/replay/')) {
+      if (!rl('compReplay', 20, 60000)) return;
+      const scoreId = decodeURIComponent(pathname.slice('/api/competitive/replay/'.length));
+      competitiveStore.loadReplayJson(scoreId).then((rep) => {
+        if (!rep) { send(404, { ok: false, error: 'Replay not found' }); return; }
+        send(200, { ok: true, replay: rep });
+      }).catch(() => send(500, { ok: false, error: 'Failed to load replay' }));
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/competitive/comments') {
+      if (!rl('compRead', 60, 60000)) return;
+      const targetType = uObj.searchParams.get('targetType') || 'chart';
+      const targetId = uObj.searchParams.get('targetId') || '';
+      const page = uObj.searchParams.get('page') || '1';
+      send(200, competitiveStore.getComments(targetType, targetId, page));
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/competitive/score/submit') {
+      if (!rl('compSubmit', 10, 60000)) return;
+      const acc = getAuthAccount();
+      if (!acc) { send(401, { ok: false, error: 'Authentication required' }); return; }
+      readJson(4 * 1024 * 1024).then(async (body) => {
+        const result = await competitiveStore.submitScore(acc, body);
+        send(result.status, result.payload);
+      }).catch((e) => send(e && e.message === 'payload_too_large' ? 413 : 400, { ok: false, error: e.message || 'Bad request' }));
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/competitive/comments') {
+      if (!rl('compComment', 10, 60000)) return;
+      const acc = getAuthAccount();
+      if (!acc) { send(401, { ok: false, error: 'Authentication required' }); return; }
+      readJson(32 * 1024).then((body) => {
+        const result = competitiveStore.addComment(acc, body.targetType, body.targetId, body.text, body.at);
+        send(result.status, result.payload);
+      }).catch(() => send(400, { ok: false, error: 'Invalid JSON' }));
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/competitive/comments/delete') {
+      if (!rl('compDelComment', 15, 60000)) return;
+      const acc = getAuthAccount();
+      if (!acc) { send(401, { ok: false, error: 'Authentication required' }); return; }
+      readJson(8 * 1024).then((body) => {
+        const result = competitiveStore.deleteComment(acc, false, body.commentId);
+        send(result.status, result.payload);
+      }).catch(() => send(400, { ok: false, error: 'Invalid JSON' }));
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/competitive/report') {
+      if (!rl('compReport', 5, 600000)) return;
+      const acc = getAuthAccount();
+      if (!acc) { send(401, { ok: false, error: 'Authentication required' }); return; }
+      readJson(16 * 1024).then((body) => {
+        const result = competitiveStore.addReport(acc, body.targetType, body.targetId, body.reason);
+        send(result.status, result.payload);
+      }).catch(() => send(400, { ok: false, error: 'Invalid JSON' }));
+      return;
+    }
+
+    send(404, { ok: false, error: 'Unknown competitive endpoint' });
     return;
   }
 
@@ -4422,7 +4733,6 @@ wss.on('connection', (ws, req) => {
   ws.on('error', cleanupClient);
 });
 
-const IS_NETLIFY_SERVER = process.env.NETLIFY_SERVER_MODE === '1';
 let sweepInterval = null;
 
 function runSweepTick() {
@@ -4463,7 +4773,7 @@ function runSweepTick() {
     try { client.ws.ping(); } catch (_) {}
   }
 
-  // Stop background timer when completely idle so scale-to-zero platforms (Netlify Server) sleep cleanly at 0 quota
+  // Stop background timer when completely idle
   if (clients.size === 0 && transfers.size === 0 && sweepInterval) {
     clearInterval(sweepInterval);
     sweepInterval = null;
@@ -4483,25 +4793,26 @@ wss.on('close', () => {
   }
 });
 
-const initPromise = accountStore.init().catch((err) => {
+const initPromise = Promise.all([
+  accountStore.init(),
+  competitiveStore.init()
+]).catch((err) => {
   console.warn('[AccountStore] Startup init warning:', err && err.message ? err.message : err);
 });
 
-if (!IS_NETLIFY_SERVER) {
-  let shuttingDown = false;
-  async function gracefulShutdown(sig) {
-    if (shuttingDown) return;
-    shuttingDown = true;
-    console.log(`[Ulisegas Online Server] ${sig} received, flushing accounts backup...`);
-    try { await Promise.race([accountStore.flushBackup(), new Promise((r) => setTimeout(r, 8000))]); } catch (_) {}
-    process.exit(0);
-  }
-  process.on('SIGTERM', () => { gracefulShutdown('SIGTERM'); });
-  process.on('SIGINT', () => { gracefulShutdown('SIGINT'); });
-
-  httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`[Ulisegas Online Server] Listening on 0.0.0.0:${PORT} (protocol v${PROTOCOL_VERSION}, maxPlayers=${MAX_ROOM_PLAYERS})`);
-  });
+let shuttingDown = false;
+async function gracefulShutdown(sig) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`[Ulisegas Online Server] ${sig} received, flushing accounts backup...`);
+  try { await Promise.race([accountStore.flushBackup(), new Promise((r) => setTimeout(r, 8000))]); } catch (_) {}
+  process.exit(0);
 }
+process.on('SIGTERM', () => { gracefulShutdown('SIGTERM'); });
+process.on('SIGINT', () => { gracefulShutdown('SIGINT'); });
+
+httpServer.listen(PORT, '0.0.0.0', () => {
+  console.log(`[Ulisegas Online Server] Listening on 0.0.0.0:${PORT} (protocol v${PROTOCOL_VERSION}, maxPlayers=${MAX_ROOM_PLAYERS})`);
+});
 
 module.exports = { httpServer, wss, clients, accountStore, initPromise };

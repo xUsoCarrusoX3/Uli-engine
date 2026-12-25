@@ -11,8 +11,7 @@ try {
 }
 
 const os = require('os');
-const IS_NETLIFY_SERVER = process.env.NETLIFY_SERVER_MODE === '1';
-const DATA_DIR = process.env.DATA_DIR || (IS_NETLIFY_SERVER ? path.join(os.tmpdir(), 'uli-online-data') : path.join(__dirname, 'data'));
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const LOCAL_BACKUP_FILE = path.join(DATA_DIR, 'accounts.json');
 const AVATARS_DIR = path.join(DATA_DIR, 'avatars');
 const MAX_AVATAR_BYTES = 16384; // 16 KB hard cap (client sends 128x128 JPEG)
@@ -154,6 +153,12 @@ function sanitizeAccountRecord(rec) {
     avatarPendingAt: Number(rec.avatarPendingAt) || 0,
     avatarRejectReason: sanitizeCleanText(rec.avatarRejectReason || '', 160),
     avatarUpdatedAt: Number(rec.avatarUpdatedAt) || 0,
+    email: typeof rec.email === 'string' ? normalizeEmail(rec.email) : '',
+    emailVerified: !!rec.emailVerified,
+    emailResetHash: typeof rec.emailResetHash === 'string' ? rec.emailResetHash.replace(/[^a-f0-9]/gi, '').slice(0, 64) : '',
+    emailResetExp: Number(rec.emailResetExp) || 0,
+    emailResetTries: Math.max(0, parseInt(rec.emailResetTries || 0, 10) || 0),
+    emailResetSentAt: Number(rec.emailResetSentAt) || 0,
     voiceConsent: (rec.voiceConsent === 1 || rec.voiceConsent === -1) ? rec.voiceConsent : 0,
     role: isAdm ? 'admin' : '',
     banned: isAdm ? false : !!rec.banned,
@@ -511,11 +516,143 @@ function publicProfile(acc) {
   };
 }
 
+function normalizeEmail(raw) {
+  const s = String(raw || '').trim().toLowerCase().slice(0, 120);
+  if (!s) return '';
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(s)) return '';
+  return s;
+}
+
+function maskEmail(email) {
+  const e = normalizeEmail(email);
+  if (!e) return '';
+  const parts = e.split('@');
+  if (parts.length !== 2) return '';
+  const local = parts[0];
+  const dom = parts[1];
+  const dotIdx = dom.lastIndexOf('.');
+  const dName = dotIdx > 0 ? dom.slice(0, dotIdx) : dom;
+  const dTld = dotIdx > 0 ? dom.slice(dotIdx) : '';
+  const lMask = local.length <= 2 ? (local.slice(0, 1) + '*') : (local.slice(0, 2) + '***');
+  const dMask = dName.length <= 2 ? (dName.slice(0, 1) + '*') : (dName.slice(0, 1) + '***');
+  return lMask + '@' + dMask + dTld;
+}
+
+function hashResetCode(usernameLower, code) {
+  return crypto.createHash('sha256').update(String(usernameLower) + '|uli_reset|' + String(code)).digest('hex');
+}
+
+function setRecoveryEmail(usernameLower, rawEmail, currentPassword) {
+  const acc = getAccount(usernameLower);
+  if (!acc) return { ok: false, error: 'Account not found.' };
+  if (acc.banned) return { ok: false, error: 'Account is banned.' };
+  if (typeof currentPassword !== 'string' || !verifyPassword(currentPassword, acc.passHash)) {
+    return { ok: false, error: 'Current password is incorrect.' };
+  }
+  const cleanRaw = String(rawEmail || '').trim();
+  if (!cleanRaw) {
+    acc.email = '';
+    acc.emailVerified = false;
+    acc.emailResetHash = '';
+    acc.emailResetExp = 0;
+    acc.emailResetTries = 0;
+    persistAccount(acc);
+    return { ok: true, profile: selfProfile(acc), email: '' };
+  }
+  const norm = normalizeEmail(cleanRaw);
+  if (!norm) return { ok: false, error: 'Please enter a valid email address.' };
+  acc.email = norm;
+  acc.emailVerified = false;
+  acc.emailResetHash = '';
+  acc.emailResetExp = 0;
+  acc.emailResetTries = 0;
+  persistAccount(acc);
+  if (githubSyncTimer) { clearTimeout(githubSyncTimer); githubSyncTimer = null; }
+  return { ok: true, profile: selfProfile(acc), email: norm };
+}
+
+function findAccountByIdentifier(rawIdentifier) {
+  const s = String(rawIdentifier || '').trim().toLowerCase().replace(/^@+/, '');
+  if (!s) return null;
+  if (s.includes('@')) {
+    for (const acc of accounts.values()) {
+      if (acc && acc.email && acc.email.toLowerCase() === s) return acc;
+    }
+    return null;
+  }
+  return getAccount(s);
+}
+
+function createPasswordResetCode(rawIdentifier) {
+  const acc = findAccountByIdentifier(rawIdentifier);
+  if (!acc) return { ok: false, error: 'Account not found.' };
+  if (acc.banned) return { ok: false, error: 'Account is banned.' };
+  if (!acc.email) return { ok: false, error: 'No recovery email is linked to this account.' };
+  const now = Date.now();
+  if (acc.emailResetSentAt && (now - acc.emailResetSentAt) < 60000) {
+    const waitS = Math.ceil((60000 - (now - acc.emailResetSentAt)) / 1000);
+    return { ok: false, error: `Please wait ${waitS}s before requesting another code.` };
+  }
+  const code = String(crypto.randomInt(100000, 1000000));
+  acc.emailResetHash = hashResetCode(acc.usernameLower, code);
+  acc.emailResetExp = now + 10 * 60 * 1000;
+  acc.emailResetTries = 0;
+  acc.emailResetSentAt = now;
+  persistAccount(acc);
+  return { ok: true, username: acc.username, usernameLower: acc.usernameLower, email: acc.email, emailMasked: maskEmail(acc.email), code };
+}
+
+function confirmPasswordReset(rawIdentifier, rawCode, newPassword) {
+  const acc = findAccountByIdentifier(rawIdentifier);
+  if (!acc) return { ok: false, error: 'Account not found.' };
+  if (acc.banned) return { ok: false, error: 'Account is banned.' };
+  const code = String(rawCode || '').replace(/\D+/g, '').slice(0, 6);
+  if (code.length !== 6) return { ok: false, error: 'Enter the 6-digit recovery code.' };
+  const now = Date.now();
+  if (!acc.emailResetHash || !acc.emailResetExp || now > acc.emailResetExp) {
+    return { ok: false, error: 'Recovery code expired. Request a new one.' };
+  }
+  if (acc.emailResetTries >= 5) {
+    acc.emailResetHash = '';
+    acc.emailResetExp = 0;
+    persistAccount(acc);
+    return { ok: false, error: 'Too many wrong attempts. Request a new code.' };
+  }
+  const expected = Buffer.from(acc.emailResetHash, 'hex');
+  const got = Buffer.from(hashResetCode(acc.usernameLower, code), 'hex');
+  if (expected.length !== got.length || !crypto.timingSafeEqual(expected, got)) {
+    acc.emailResetTries = (acc.emailResetTries || 0) + 1;
+    persistAccount(acc);
+    return { ok: false, error: 'Invalid recovery code.' };
+  }
+  const vp = validatePassword(newPassword);
+  if (!vp.ok) return vp;
+
+  acc.passHash = hashPassword(vp.password);
+  acc.emailVerified = true;
+  acc.emailResetHash = '';
+  acc.emailResetExp = 0;
+  acc.emailResetTries = 0;
+  if (Array.isArray(acc.tokens)) {
+    for (const tk of acc.tokens) {
+      if (tk && tk.h) tokenIndex.delete(tk.h);
+    }
+  }
+  acc.tokens = [];
+  const newToken = issueToken(acc);
+  persistAccount(acc);
+  if (githubSyncTimer) { clearTimeout(githubSyncTimer); githubSyncTimer = null; }
+  return { ok: true, token: newToken, account: acc, profile: selfProfile(acc) };
+}
+
 function selfProfile(acc) {
   if (!acc) return null;
+  const em = acc.email ? normalizeEmail(acc.email) : '';
   return Object.assign(publicProfile(acc), {
     avatarPendingHash: acc.avatarPendingHash || '',
-    avatarRejectReason: acc.avatarRejectReason || ''
+    avatarRejectReason: acc.avatarRejectReason || '',
+    hasEmail: em.length > 0,
+    emailMasked: em ? maskEmail(em) : ''
   });
 }
 
@@ -1192,6 +1329,9 @@ module.exports = {
   register,
   login,
   changePassword,
+  setRecoveryEmail,
+  createPasswordResetCode,
+  confirmPasswordReset,
   verifyToken,
   verifyTokenDetailed,
   logoutToken,

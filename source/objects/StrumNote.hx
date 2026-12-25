@@ -133,6 +133,11 @@ class StrumNote extends FlxSprite
 				useRGBShader = false;
 				if (rgbShader != null) rgbShader.enabled = false;
 			}
+			else if (isDefaultPix && nsPix == null && texLowPix == Note.defaultNoteSkin.toLowerCase()
+				&& !(PlayState.SONG != null && PlayState.SONG.disableNoteRGB))
+			{
+				useRGBShader = true;
+			}
 			if(pixelGraphic == null) pixelGraphic = Paths.image('pixelUI/' + Note.defaultNoteSkin, null, false);
 			if(pixelGraphic == null) pixelGraphic = Paths.image('pixelUI/NOTE_assets', null, false);
 			if (pixelGraphic != null && pixelGraphic.width >= 4 && pixelGraphic.height >= 5)

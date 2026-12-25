@@ -1276,6 +1276,12 @@ class ResultsSubState extends MusicBeatSubstate
 			}
 		}
 
+		if (subState != null)
+		{
+			super.update(elapsed);
+			return;
+		}
+
 		if (!_exiting && _elapsedOpen >= 0.65)
 		{
 			var pressedExit:Bool = controls.ACCEPT || controls.BACK || FlxG.keys.justPressed.ENTER || FlxG.keys.justPressed.SPACE #if android || FlxG.android.justReleased.BACK #end;

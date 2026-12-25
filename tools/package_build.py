@@ -126,7 +126,7 @@ def read_git_short_sha() -> str:
         return ""
 
 
-EXCLUDED_TOP_LEVEL = {"mods", "modsBackup", "modsCache", "crash", "logs", "starRatingsCache.json", "modsList.txt", ".update_stage", "ulisegasengine", "uliengine"}
+EXCLUDED_TOP_LEVEL = {"mods", "mods2", "modsBackup", "modsCache", "backups", "crash", "logs", "starRatingsCache.json", "changelog_cache.md", "modsList.txt", ".update_stage", "ulisegasengine", "uliengine"}
 EXCLUDED_SUFFIXES = {".pdb", ".exp", ".lib", ".rar", ".7z", ".zip", ".xz", ".tmp"}
 
 # Static runtime DLLs unchanged across normal engine updates (kept intact locally during delta patches)
@@ -483,7 +483,7 @@ def package_build(full: bool = True, patch: bool = False) -> int:
     file_count = 0
 
     if patch:
-        with zipfile.ZipFile(tmp_file, mode="w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+        with zipfile.ZipFile(tmp_file, mode="w", compression=zipfile.ZIP_DEFLATED, compresslevel=9, strict_timestamps=False) as zf:
             for rel_path, full_path in entries:
                 if full_path is None:
                     continue

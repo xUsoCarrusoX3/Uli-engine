@@ -223,9 +223,9 @@ class ModsMenuState extends MusicBeatState
 		buttonImportMod.focusChangeCallback = function(focus:Bool) if(!focus) buttonImportMod.bg.color = 0xFF3B82F6;
 		add(buttonImportMod);
 
-		buttonGameBanana = new MenuButton(buttonX + halfWidth + 10, importY, halfWidth, 48, 'GAMEBANANA', function() {
+		buttonGameBanana = new MenuButton(buttonX + halfWidth + 10, importY, halfWidth, 48, 'DOWNLOADER', function() {
 			FlxG.sound.play(Paths.sound('scrollMenu'), 0.6);
-			openSubState(new online.substates.OnlineErrorSubState('GameBanana', 'This will be ready for 5.4.1'));
+			MusicBeatState.switchState(new online.states.GameBananaBrowserState(false));
 		});
 		buttonGameBanana.bg.color = 0xFFD99B26;
 		buttonGameBanana.focusChangeCallback = function(focus:Bool) if(!focus) buttonGameBanana.bg.color = 0xFFD99B26;
@@ -1400,7 +1400,65 @@ class ModItem extends FlxSpriteGroup
 	public var selectBg:FlxSprite;
 	public var icon:FlxSprite;
 	public var text:FlxText;
+	public var linkBadge:FlxSprite;
+	public var hasLink:Bool = false;
 	public var totalFrames:Int = 0;
+
+	static var _cachedLinkedGfx:FlxGraphic = null;
+	static var _cachedUnlinkedGfx:FlxGraphic = null;
+
+	static function getLinkIconGraphic(linked:Bool):FlxGraphic
+	{
+		if (linked && _cachedLinkedGfx != null && _cachedLinkedGfx.bitmap != null) return _cachedLinkedGfx;
+		if (!linked && _cachedUnlinkedGfx != null && _cachedUnlinkedGfx.bitmap != null) return _cachedUnlinkedGfx;
+
+		var sz = 26;
+		var bmp = new BitmapData(sz, sz, true, 0x00000000);
+		var strokeCol = linked ? 0x67E8F9 : 0x94A3B8;
+		var strokeAlpha = linked ? 1.0 : 0.45;
+		// Draw background pill unrotated, then rotated chain glyph
+		var bgSh = new openfl.display.Shape();
+		if (linked)
+		{
+			bgSh.graphics.beginFill(0x0D9488, 0.30);
+			bgSh.graphics.lineStyle(1.4, 0x38BDF8, 0.88);
+		}
+		else
+		{
+			bgSh.graphics.beginFill(0x000000, 0.24);
+			bgSh.graphics.lineStyle(1.0, 0xFFFFFF, 0.16);
+		}
+		bgSh.graphics.drawRoundRect(1, 1, sz - 2, sz - 2, 8, 8);
+		bgSh.graphics.endFill();
+		bmp.draw(bgSh);
+
+		var linkSh = new openfl.display.Shape();
+		linkSh.graphics.lineStyle(2.0, strokeCol, strokeAlpha);
+		if (linked)
+		{
+			linkSh.graphics.drawRoundRect(-6.2, -3.0, 9.5, 6.0, 4.5, 4.5);
+			linkSh.graphics.drawRoundRect(-3.3, -3.0, 9.5, 6.0, 4.5, 4.5);
+		}
+		else
+		{
+			linkSh.graphics.drawRoundRect(-6.8, -3.0, 7.6, 6.0, 4.2, 4.2);
+			linkSh.graphics.drawRoundRect(-0.4, -3.0, 7.6, 6.0, 4.2, 4.2);
+			linkSh.graphics.lineStyle(1.6, 0xEF4444, 0.45);
+			linkSh.graphics.moveTo(-4.0, 5.2);
+			linkSh.graphics.lineTo(4.0, -5.2);
+		}
+		var rMat = new openfl.geom.Matrix();
+		rMat.rotate(-Math.PI * 0.25);
+		rMat.translate(sz * 0.5, sz * 0.5);
+		bmp.draw(linkSh, rMat, null, null, null, true);
+
+		var key = linked ? 'mods_menu_link_on' : 'mods_menu_link_off';
+		var gfx = FlxG.bitmap.add(bmp, false, key);
+		if (gfx != null) gfx.persist = true;
+		if (linked) _cachedLinkedGfx = gfx;
+		else _cachedUnlinkedGfx = gfx;
+		return gfx;
+	}
 
 	// options
 	public var name:String = 'Unknown Mod';
@@ -1484,11 +1542,18 @@ class ModItem extends FlxSpriteGroup
 		icon.antialiasing = ClientPrefs.data.antialiasing;
 		add(icon);
 
-		text = new FlxText(95, 38, 230, "", 16);
+		text = new FlxText(95, 38, 200, "", 16);
 		text.setFormat(Paths.font("vcr.ttf"), 16, FlxColor.WHITE, LEFT, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
 		text.borderSize = 2;
 		text.y -= Std.int(text.height / 2);
 		add(text);
+
+		this.hasLink = online.mods.GameBananaClient.getLocalModUrl(folder).length > 0;
+		var linkGfx = getLinkIconGraphic(this.hasLink);
+		linkBadge = new FlxSprite(304, 29);
+		if (linkGfx != null) linkBadge.loadGraphic(linkGfx);
+		linkBadge.antialiasing = true;
+		add(linkBadge);
 
 		var isPixel = false;
 		var file:String = Paths.mods('$folder/pack.png');

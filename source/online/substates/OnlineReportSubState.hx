@@ -112,7 +112,7 @@ class OnlineReportSubState extends MusicBeatSubstate
 			? (_targetSkin.length > 0
 				? tr('online_report_user_skin_note', 'Includes a compressed preview of their equipped custom skin. False reports are rate-limited.')
 				: tr('online_report_user_note', 'Abusing false reports may trigger rate limits.'))
-			: tr('online_report_bug_note', 'Automatically includes engine version and platform.');
+			: tr('online_report_bug_note', 'Includes engine version and platform.');
 		add(MiuixUI.makeText(mx + 28, curY, innerW, noteStr, 11, OnlineUiKit.TXT_MUTED, false, LEFT, _camModal));
 		curY += 24;
 

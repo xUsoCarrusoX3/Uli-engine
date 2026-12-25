@@ -12570,6 +12570,8 @@ class VSliceControlsProxy
 	public var BACK_P(get, never):Bool;
 	public var PAUSE(get, never):Bool;
 	public var PAUSE_P(get, never):Bool;
+	public var RESET(get, never):Bool;
+	public var RESET_P(get, never):Bool;
 	public var CUTSCENE_ADVANCE(get, never):Bool;
 	public var UI_UP(get, never):Bool;
 	public var UI_DOWN(get, never):Bool;
@@ -12589,6 +12591,14 @@ class VSliceControlsProxy
 	function get_BACK_P():Bool return get_BACK();
 	function get_PAUSE():Bool return _c() != null ? _c().PAUSE : flixel.FlxG.keys.justPressed.ENTER;
 	function get_PAUSE_P():Bool return get_PAUSE();
+	function get_RESET():Bool {
+		var ps = states.PlayState.instance;
+		if (ps != null && flixel.FlxG.state == ps && !ps.canTriggerReset())
+			return false;
+		var c = _c();
+		return c != null ? c.RESET : flixel.FlxG.keys.justPressed.R;
+	}
+	function get_RESET_P():Bool return get_RESET();
 	function get_CUTSCENE_ADVANCE():Bool {
 		var c = _c();
 		return (c != null && (c.ACCEPT || c.PAUSE)) || flixel.FlxG.keys.justPressed.ENTER || flixel.FlxG.keys.justPressed.SPACE;
@@ -14724,6 +14734,15 @@ class VSliceScriptedSubState extends backend.MusicBeatSubstate
 	public var vsliceScript:Dynamic = null;
 	var _inScriptUpdate:Bool = false;
 
+	override function get_camera():flixel.FlxCamera
+		return (cameras != null && cameras.length > 0) ? cameras[0] : null;
+
+	override function set_camera(v:flixel.FlxCamera):flixel.FlxCamera
+	{
+		cameras = (v != null) ? [v] : [];
+		return v;
+	}
+
 	public function new()
 	{
 		super();
@@ -14784,6 +14803,20 @@ class VSliceScriptedSubState extends backend.MusicBeatSubstate
 
 	override public function destroy()
 	{
+		#if HSCRIPT_ALLOWED
+		if (Std.isOfType(vsliceScript, psychlua.HScript))
+		{
+			var hs:psychlua.HScript = cast vsliceScript;
+			if (hs.exists('deadMusic'))
+			{
+				var dm:Dynamic = hs.get('deadMusic');
+				if (Std.isOfType(dm, flixel.sound.FlxSound))
+				{
+					try { (cast dm : flixel.sound.FlxSound).stop(); } catch (_:Dynamic) {}
+				}
+			}
+		}
+		#end
 		vsliceScript = null;
 		super.destroy();
 	}

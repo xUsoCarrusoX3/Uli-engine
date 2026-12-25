@@ -1,0 +1,678 @@
+{
+  "0276ec444ff51b40dabd214a1e828fd6a20b90c12029d4437725c7c3cee84cd0": {
+    "song": "philly-nice",
+    "file": "assets/full_game/shared/data/philly-nice/philly-nice-erect.json"
+  },
+  "03cd019dcc02790c323049c57dd62bc28df6050382b908924b2b2d7038136b23": {
+    "song": "satin-panties",
+    "file": "assets/full_game/shared/data/satin-panties/satin-panties-nightmare.json"
+  },
+  "05fec07820f27b09029a0d9a67d5d2bfbd1d1350bcb18e5e953325be174be125": {
+    "song": "pico",
+    "file": "assets/full_game/shared/data/pico/pico-nightmare.json"
+  },
+  "0822410167f7f617545204d4d9223b700fd50ca918a720f6390d1c5e779dff4e": {
+    "song": "Bopeebo",
+    "file": "assets/full_game/shared/data/bopeebo/bopeebo.json"
+  },
+  "08a684b0f2fa2a3931b9ae2f6e5d9bb142be28dff2abe6c1014cb384ab446cf1": {
+    "song": "Roses",
+    "file": "assets/full_game/shared/data/roses/roses.json"
+  },
+  "08cf2e2cbd5d1e4c85a0f19906fe45ba0fd660c41947ebf01b34677d5bbe3987": {
+    "song": "Bopeebo",
+    "file": "assets/full_game/shared/data/bopeebo/bopeebo-pico.json"
+  },
+  "0a724e6a985c1d7c2e458cd11d4c8d2978a1cca0b8ad5bb62626a4fbf6141cc8": {
+    "song": "Stress",
+    "file": "assets/full_game/shared/data/stress/stress-pico-easy.json"
+  },
+  "0aaa784ded36b0f4428cdc7ffdb55c55cfe8807f70b2a17ba83002d3f80491e2": {
+    "song": "Dad Battle",
+    "file": "assets/full_game/shared/data/dad-battle/dad-battle-pico-easy.json"
+  },
+  "0c442224b082db011b7da6ad460452127a2c671f60c82451943df663da8441f8": {
+    "song": "Monster",
+    "file": "assets/full_game/shared/data/monster/monster.json"
+  },
+  "0cd77db68b912b6e8749b08ab29181f1bc027a139e794b6a8586e62bbe4b3ef8": {
+    "song": "blammed",
+    "file": "assets/full_game/shared/data/blammed/blammed-nightmare.json"
+  },
+  "0e06ef8152b20ceecb9550b958ece419246c7c4be3bb4573a359d7af694a4ef9": {
+    "song": "Blammed",
+    "file": "assets/full_game/shared/data/blammed/blammed-pico-hard.json"
+  },
+  "14903e4aafd7c38cfc470a9b15b7acd3faf8a1cff14d5389d85a76d004671af6": {
+    "song": "Ugh",
+    "file": "assets/full_game/shared/data/ugh/ugh-pico.json"
+  },
+  "14d83e8452ce3b8f6628d9902c6d3c7b0dad4c51609a635f64ea4039e59d3c1d": {
+    "song": "Dad Battle",
+    "file": "assets/full_game/shared/data/dad-battle/dad-battle-nightmare.json"
+  },
+  "15e51dd659b9b5a75b8f5b5c75983d6b34214a44a98d6ae027f182bfa531a423": {
+    "song": "eggnog",
+    "file": "assets/full_game/shared/data/eggnog/eggnog-erect.json"
+  },
+  "16ddbbc9c6b4fbb0a04135d6bb1ceb8af146db1513c604ea01af67e66da417ac": {
+    "song": "Guns",
+    "file": "assets/full_game/shared/data/guns/guns.json"
+  },
+  "193f49969c6b4a8e4d1ff64ecd596a309f93b3dd5d692a51552910228bc43d15": {
+    "song": "pico",
+    "file": "assets/full_game/shared/data/pico/pico-erect.json"
+  },
+  "1ad475439eadb7500a64841bcf48a6387ea4b6c3ce0e66db9762870ba96e16f5": {
+    "song": "Eggnog",
+    "file": "assets/full_game/shared/data/eggnog/eggnog-easy.json"
+  },
+  "1be2e8209da44cb1fffe5cbf1e1690d2849e702c38c5c6a7e2c6218aa291705a": {
+    "song": "senpai",
+    "file": "assets/full_game/shared/data/senpai/senpai-nightmare.json"
+  },
+  "1c89df9c4fe72e4c8b6734a2bfad0a614591f6f525ecdc571b2a1f207340b822": {
+    "song": "Blammed",
+    "file": "assets/full_game/shared/data/blammed/blammed-pico-easy.json"
+  },
+  "1eaad43f2fdb23b77c665148f7856ea73fe18f659e1a4ede40746ff924139b3f": {
+    "song": "Dad Battle",
+    "file": "assets/full_game/shared/data/dad-battle/dad-battle.json"
+  },
+  "1ed8be33bd98e38709e6018b444eb50e401cdecd47016a2b4e2d5f0c652bbefb": {
+    "song": "bopeebo",
+    "file": "assets/full_game/shared/data/bopeebo/bopeebo-erect.json"
+  },
+  "20b153bca2783b809a2b98760617a235085daa24b9d3b1ad04279ab15df30abc": {
+    "song": "Blammed",
+    "file": "assets/full_game/shared/data/blammed/blammed.json"
+  },
+  "20bafeef3cd8e59d562a94ef4ff56fd8b9ad761f6d811d6d0cae1a4edb7c33af": {
+    "song": "Pico",
+    "file": "assets/full_game/shared/data/pico/pico-pico-hard.json"
+  },
+  "20e9721097b09a910be238597aba5b2c4bb145daf3c0f43c2dc4f27dbebab594": {
+    "song": "Eggnog",
+    "file": "assets/full_game/shared/data/eggnog/eggnog-hard.json"
+  },
+  "2286abb74d50ee5274fe9faac33549c0707ea07adc3beedfee613c21a7326d55": {
+    "song": "Stress",
+    "file": "assets/full_game/shared/data/stress/stress-pico.json"
+  },
+  "23e4fe0e6a094201e69bce4d78bc3021dcc59eec97d22d8d603b3b7cd4f1b994": {
+    "song": "Spookeez",
+    "file": "assets/full_game/shared/data/spookeez/spookeez-hard.json"
+  },
+  "2466436be30f5124bea5bea31e6253f52fc47db4d26f3bdb8195c04e791a3394": {
+    "song": "Blazin'",
+    "file": "assets/full_game/shared/data/blazin/blazin.json"
+  },
+  "25680b6ce5a890cd01c14e940b72c89eae1b8a30393bd847dc21ff96a2b8e866": {
+    "song": "Pico",
+    "file": "assets/full_game/shared/data/pico/pico.json"
+  },
+  "258520b7bbd67f5d41ebbe2771e5435c304ccdb585989132ea9986bf82828ec5": {
+    "song": "Ridge",
+    "file": "assets/full_game/shared/data/ridge/ridge.json"
+  },
+  "2605b93a0debb76eb2804d1f6e52889f2a1e3282bced7fcea8ca3db3b03527cc": {
+    "song": "South",
+    "file": "assets/full_game/shared/data/south/south-hard.json"
+  },
+  "2810ff9a43a2977e01cc770e40afaa7e884c41a77532fff01e976b6bd74ce146": {
+    "song": "Senpai",
+    "file": "assets/full_game/shared/data/senpai/senpai-pico.json"
+  },
+  "2989fabdc7ef2198889c52235f4b387ef172fbb107c068708245385c7da07ebd": {
+    "song": "Blazin'",
+    "file": "assets/full_game/shared/data/blazin/blazin-hard.json"
+  },
+  "2ec51f57ac2a4fc4293e04356449af6a4a212ec60b36958aef46a6bf1210a972": {
+    "song": "Darnell",
+    "file": "assets/full_game/shared/data/darnell/darnell-hard.json"
+  },
+  "2f64af572845930e8773a88ac0797a16dd83efffa72c1c14a55dd6954aafc5c2": {
+    "song": "Philly Nice",
+    "file": "assets/full_game/shared/data/philly-nice/philly-nice-pico.json"
+  },
+  "2faba5708079737d237c6e070e2ea478ab2970e6dedd5d6e7ab6912fda7f0ca5": {
+    "song": "Tutorial",
+    "file": "assets/full_game/shared/data/tutorial/tutorial.json"
+  },
+  "31ec97b349fb20fe6e4205e0d0dbaa5cf7d3f72ca728f1f7f3e173f1388f0730": {
+    "song": "cocoa",
+    "file": "assets/full_game/shared/data/cocoa/cocoa-nightmare.json"
+  },
+  "324da48e86cb314976f66fb54a5ce86e4dfca430b61ea93facb722b01354b746": {
+    "song": "Tutorial",
+    "file": "assets/full_game/shared/data/tutorial/tutorial-hard.json"
+  },
+  "326e6563eec54310c24016de8b89bd4ee3129b0964ad3a76dc335143c0f93618": {
+    "song": "ugh",
+    "file": "assets/full_game/shared/data/ugh/ugh-nightmare.json"
+  },
+  "33843c1369938491e342977885d89e659833fa01ed5f8edc87e42340b8858994": {
+    "song": "Cocoa",
+    "file": "assets/full_game/shared/data/cocoa/cocoa-pico-hard.json"
+  },
+  "341e661c58e3339506dea024103032cf6f51657b5b703312c9455b6cc58dfc84": {
+    "song": "Cocoa",
+    "file": "assets/full_game/shared/data/cocoa/cocoa.json"
+  },
+  "38f14a778519bd6c0737e49ccb5cc036cfd7a4c4dc166be698487cc169e3a978": {
+    "song": "Milf",
+    "file": "assets/full_game/shared/data/milf/milf-easy.json"
+  },
+  "39d005374b45dd19e542c2f828db3c379d55c2d0faca47545cc6a7514a0cdf52": {
+    "song": "Winter Horrorland",
+    "file": "assets/full_game/shared/data/winter-horrorland/winter-horrorland-easy.json"
+  },
+  "3ae1a718f8a0053eaefb30c890e646525d8125ec0dfa3620d0942b745c33c273": {
+    "song": "Pico",
+    "file": "assets/full_game/shared/data/pico/pico-hard.json"
+  },
+  "3b3a50c89bb8bb3ca939e9c5c3230def6ed4b3803dd5343d38e8fdbc36e2d790": {
+    "song": "Cocoa",
+    "file": "assets/full_game/shared/data/cocoa/cocoa-pico.json"
+  },
+  "3c8f1210ca7341d0d29dfb6044032ae00c23e089832375f47d0295ea9453f934": {
+    "song": "2Hot",
+    "file": "assets/full_game/shared/data/2hot/2hot-hard.json"
+  },
+  "3e5c738e1ad9fd6709471b070007847cf0b332f22fc034e835787b7dc771e949": {
+    "song": "Guns",
+    "file": "assets/full_game/shared/data/guns/guns-pico-easy.json"
+  },
+  "3fa9b97897809aeba1f101323ee13060acf01f11120465f6572688ad748a73c1": {
+    "song": "Ugh",
+    "file": "assets/full_game/shared/data/ugh/ugh-hard.json"
+  },
+  "42e7d9ec38113e27e4144619e484c70dbb3f1dd89a33502d7051bd566e095f17": {
+    "song": "Ugh",
+    "file": "assets/full_game/shared/data/ugh/ugh.json"
+  },
+  "43cf0570906287909ad0de02289cfc2c483e3d01feb63e9615267bf5c1905961": {
+    "song": "Senpai",
+    "file": "assets/full_game/shared/data/senpai/senpai-easy.json"
+  },
+  "440e6523cd0079af339118caf1bdfe884bccaf75a81127e2c75ef4a1019ef088": {
+    "song": "Lit Up",
+    "file": "assets/full_game/shared/data/lit-up/lit-up.json"
+  },
+  "4564748321cf9ad382575d295163ee2fb9682f42887a001d7f6284f37ff984a5": {
+    "song": "Lit Up",
+    "file": "assets/full_game/shared/data/lit-up/lit-up-bf-easy.json"
+  },
+  "45b6535451ae14663ff1754e6f413be526095db548ea192b272455e7d559d648": {
+    "song": "Stress",
+    "file": "assets/full_game/shared/data/stress/stress-pico-hard.json"
+  },
+  "465e9fa9deb7a48f8cd5165562fa1c720768a8587c9cca7dc42b2348866a51b3": {
+    "song": "Fresh",
+    "file": "assets/full_game/shared/data/fresh/fresh.json"
+  },
+  "478f63506ffb7e60ad3b1d0d6185be2b527f275ec32d0f808387472fe03a1b13": {
+    "song": "Thorns",
+    "file": "assets/full_game/shared/data/thorns/thorns-hard.json"
+  },
+  "47feeeca5dcd9705f2e6e48945dc5be6fff1da37ee44f9119994d8ee909a5874": {
+    "song": "South",
+    "file": "assets/full_game/shared/data/south/south-easy.json"
+  },
+  "4bb348f40c097b57efef308da7d432240c406213d458cbd8869dcaa6b760f9e2": {
+    "song": "Blammed",
+    "file": "assets/full_game/shared/data/blammed/blammed-easy.json"
+  },
+  "506dee115f2249d5fce7cf94f13c3e1da9a5f102422ab27b9c1424785eff0621": {
+    "song": "fresh",
+    "file": "assets/full_game/shared/data/fresh/fresh-erect.json"
+  },
+  "52f5a95496b4eabf0a5d763d0d72403b5772b5219ec85020be3ae70c16a0d1e3": {
+    "song": "Thorns",
+    "file": "assets/full_game/shared/data/thorns/thorns.json"
+  },
+  "58f4d60b7644ac20c04ad01c6dcc6880a000e244c5c7220b0bb385382bc407ae": {
+    "song": "south",
+    "file": "assets/full_game/shared/data/south/south-nightmare.json"
+  },
+  "59c8ae78be7cb2d890557517f7914ef0abedea1eb23d2a9ef3af2014e14d90f3": {
+    "song": "Guns",
+    "file": "assets/full_game/shared/data/guns/guns-easy.json"
+  },
+  "5a2b51a368776ebf97caee0b2b985d13d06f056b62a91471ffb9f805ddcfadcc": {
+    "song": "High",
+    "file": "assets/full_game/shared/data/high/high-easy.json"
+  },
+  "5a70a84033c33380e5b719c4f26ef8f940e905fbfcda6f35ec5d8abc68cd9794": {
+    "song": "Dad Battle",
+    "file": "assets/full_game/shared/data/dad-battle/dad-battle-hard.json"
+  },
+  "5b3ea1165ec18f63624bf5c060b9e13d20352269a7c4341480d01d41abc4b5f2": {
+    "song": "Ugh",
+    "file": "assets/full_game/shared/data/ugh/ugh-pico-hard.json"
+  },
+  "5d791afcf2ea377ee46e94e191e836996fffcd32d5885c53df4e56221e9fd987": {
+    "song": "Eggnog",
+    "file": "assets/full_game/shared/data/eggnog/eggnog-pico-easy.json"
+  },
+  "5f3f7a676df3917fc29f59eee09a8ea1f892bbd021eeec93ac458d60f39c4a91": {
+    "song": "cocoa",
+    "file": "assets/full_game/shared/data/cocoa/cocoa-erect.json"
+  },
+  "606d8957b4e1aa01a67705368695e1a71a55358709297270d272af45045e4aa1": {
+    "song": "philly-nice",
+    "file": "assets/full_game/shared/data/philly-nice/philly-nice-nightmare.json"
+  },
+  "62bb476f8a8b4a3a1d59c859ddc2b1a087249edcda12979d60bb39624639b513": {
+    "song": "roses",
+    "file": "assets/full_game/shared/data/roses/roses-erect.json"
+  },
+  "675292f3cb6ddbd98d76a01a7247b7d7060377cbfce0096ef74f9730557583d5": {
+    "song": "Stress",
+    "file": "assets/full_game/shared/data/stress/stress-hard.json"
+  },
+  "682c7729db0267468a96cdbb066046abf5c21f2721c96e3a0d455711ed586d02": {
+    "song": "Philly Nice",
+    "file": "assets/full_game/shared/data/philly-nice/philly-nice.json"
+  },
+  "6b7ca8f496f1fc70902a3ed8a6ab6f79d2ad3b8eeef653af634a317e161ff25e": {
+    "song": "Spaghetti",
+    "file": "assets/full_game/shared/data/spaghetti/spaghetti-easy.json"
+  },
+  "6db99a303d606ef8669235a3898d25baadc13edc7d9de41fb61b938584a4741a": {
+    "song": "Eggnog",
+    "file": "assets/full_game/shared/data/eggnog/eggnog-pico-hard.json"
+  },
+  "6fbc54e9fbe8adf3286e1318989927871def15516179178412afac4ae0d50bb3": {
+    "song": "Guns",
+    "file": "assets/full_game/shared/data/guns/guns-pico.json"
+  },
+  "70d02165aa723996fc910b03c0897ce80cef16f4b42a81885f85b5dec976e9d8": {
+    "song": "Guns",
+    "file": "assets/full_game/shared/data/guns/guns-hard.json"
+  },
+  "71f8c982e9accfe13cf1b0ff98b3ed45af0283e5d8f48e0ce7b2e52a9790ebfc": {
+    "song": "Pico",
+    "file": "assets/full_game/shared/data/pico/pico-pico-easy.json"
+  },
+  "75691de39387bc7adc34413bb1ba0aa96d84ebe67004a20663ba3a93ebc5467e": {
+    "song": "Roses",
+    "file": "assets/full_game/shared/data/roses/roses-pico-hard.json"
+  },
+  "76a9ecc22099dd3a62d5e4a3aabc220a9158f4f7a166bcf47a6dcc2d0a737509": {
+    "song": "Spookeez",
+    "file": "assets/full_game/shared/data/spookeez/spookeez-pico.json"
+  },
+  "7746af7d8e622997fcb8fa6c120ece2c18a7edaf1db4965b7a2e6386efda47a1": {
+    "song": "darnell",
+    "file": "assets/full_game/shared/data/darnell/darnell-nightmare.json"
+  },
+  "7a1c98e9a590f06f25556f958f99498901b7c4eeded9d4a54700efce067f465e": {
+    "song": "Roses",
+    "file": "assets/full_game/shared/data/roses/roses-pico-easy.json"
+  },
+  "7d2f39117ba2c6667c8cac3709c4d1d75af9c9a2c06df0b501367323b2c38ffa": {
+    "song": "Winter Horrorland",
+    "file": "assets/full_game/shared/data/winter-horrorland/winter-horrorland.json"
+  },
+  "7d8517cc0f0fe8e11cd556d22c96936656859b499b214a96baee545fe7e26f96": {
+    "song": "Spaghetti",
+    "file": "assets/full_game/shared/data/spaghetti/spaghetti.json"
+  },
+  "80aea94e1569fc05a474812fc3b142bb4bdd8a11956aa3b07c2caa6bdfbb1bdb": {
+    "song": "Blazin'",
+    "file": "assets/full_game/shared/data/blazin/blazin-easy.json"
+  },
+  "810249f5332db8516a81864ba7c54bfafbe1d04ee26bcf776e4b0d44fb6b7d72": {
+    "song": "Senpai",
+    "file": "assets/full_game/shared/data/senpai/senpai-pico-hard.json"
+  },
+  "834ceb23800b00932170d3876e3764ae6e0e280868751910ace4fb0cd5b2f966": {
+    "song": "Satin Panties",
+    "file": "assets/full_game/shared/data/satin-panties/satin-panties-easy.json"
+  },
+  "8486d8d7b150e03306246d2264f6e351f1d4275cf3b6860314ecbe89566e2061": {
+    "song": "blammed",
+    "file": "assets/full_game/shared/data/blammed/blammed-erect.json"
+  },
+  "84c4e23f5709c883617fb43c4faa90067bb98a10c956ab8ace4875186f55aad3": {
+    "song": "Winter Horrorland",
+    "file": "assets/full_game/shared/data/winter-horrorland/winter-horrorland-hard.json"
+  },
+  "84ed4825ef1ef96eb6ac5fb9b33a2b8bbe93cd8c4622f3cfc8fb53b656575ba5": {
+    "song": "Fresh",
+    "file": "assets/full_game/shared/data/fresh/fresh-hard.json"
+  },
+  "8557b6e68e552ae48b063d5b25626a0c65071a0009c7922e4d1500f17d693ece": {
+    "song": "Philly Nice",
+    "file": "assets/full_game/shared/data/philly-nice/philly-nice-pico-hard.json"
+  },
+  "85e3c872ce303ad886361dc266f2888e33fadbf1dc7d7dfc0bdd613bad295aeb": {
+    "song": "bopeebo",
+    "file": "assets/full_game/shared/data/bopeebo/bopeebo-nightmare.json"
+  },
+  "85e419c53d20287c2da46c735797e75020bc0d7f3f570442d7c0130240fecb42": {
+    "song": "eggnog",
+    "file": "assets/full_game/shared/data/eggnog/eggnog-nightmare.json"
+  },
+  "869038f453dfd3e934341c3d09ab3c914edc4846f4d2184eea04a99a143b9763": {
+    "song": "2Hot",
+    "file": "assets/full_game/shared/data/2hot/2hot.json"
+  },
+  "889bde799fdd83888cc0c516fc9bf5b3a5e7b23e58734e3a12b0463d9fb5c3d1": {
+    "song": "Monster",
+    "file": "assets/full_game/shared/data/monster/monster-hard.json"
+  },
+  "895e4c66dc8a9d78ef6a3023f336e4c3856b20b7421283542af07858f866ddce": {
+    "song": "Philly Nice",
+    "file": "assets/full_game/shared/data/philly-nice/philly-nice-easy.json"
+  },
+  "8a935a4a2733a19d58ba51aca0cbc702e39f66fc48c898d85ef8e3a839801ba4": {
+    "song": "Spookeez",
+    "file": "assets/full_game/shared/data/spookeez/spookeez-pico-easy.json"
+  },
+  "8b62fb7ba6f930f08d05bf9207e17c652e64b8567efce3770b4d9486a984a5ed": {
+    "song": "Dad Battle",
+    "file": "assets/full_game/shared/data/dad-battle/dad-battle-pico.json"
+  },
+  "8b6ff50649991c335238ec6163a90dc83d85b4792f52834bccb6376a21acf44e": {
+    "song": "satin-panties",
+    "file": "assets/full_game/shared/data/satin-panties/satin-panties-erect.json"
+  },
+  "8c225187bf4ee46c491856afa733491616cb6792eb8f5c0d2cfd347d69f5890a": {
+    "song": "Darnell",
+    "file": "assets/full_game/shared/data/darnell/darnell-bf-easy.json"
+  },
+  "8e3b359e2852f4118470b938bd79e7bfc8c750e117f6383afdecec4461df56ad": {
+    "song": "ugh",
+    "file": "assets/full_game/shared/data/ugh/ugh-erect.json"
+  },
+  "9018b8a236a3caab582d43a8149bb2d459b00f835dc12cd6465cfeb4466a1fa2": {
+    "song": "Milf",
+    "file": "assets/full_game/shared/data/milf/milf.json"
+  },
+  "92fbc2d04940b6e1eaa5c2c193362b8e8b861b8de452baba3cbfa2596308352c": {
+    "song": "Pico",
+    "file": "assets/full_game/shared/data/pico/pico-pico.json"
+  },
+  "93197582710e58966e79ac165b1d8e47c2a3d5a263ae719ed404ffef23f650de": {
+    "song": "Darnell",
+    "file": "assets/full_game/shared/data/darnell/darnell-bf-hard.json"
+  },
+  "93496237df561867439aed03ac43361ebed007502376cb7405c9b2cdd60c3401": {
+    "song": "Roses",
+    "file": "assets/full_game/shared/data/roses/roses-hard.json"
+  },
+  "95c75ef8cf4e4d6ea21590d7c891dd51049a769b4abb83335a5296a527b1a406": {
+    "song": "Spookeez",
+    "file": "assets/full_game/shared/data/spookeez/spookeez-easy.json"
+  },
+  "9662e3db2682a0f8585de00c656d85686358443ece8bd1815ccef352b600d82e": {
+    "song": "Satin Panties",
+    "file": "assets/full_game/shared/data/satin-panties/satin-panties.json"
+  },
+  "9ac53e8d7f43bd53edb110f7545a6747f84b383e9c9d60fc48cce0dde9425a10": {
+    "song": "Milf",
+    "file": "assets/full_game/shared/data/milf/milf-hard.json"
+  },
+  "9b26af1cd52bbf1dbaff8fb4777ed4e321ce3240ba06dbb8291165caba7d6877": {
+    "song": "Ugh",
+    "file": "assets/full_game/shared/data/ugh/ugh-easy.json"
+  },
+  "9be7cd7a3bd76788c1f9e01bb4b7069735dd939f39380eada0c8ecd55eeab62d": {
+    "song": "high",
+    "file": "assets/full_game/shared/data/high/high-nightmare.json"
+  },
+  "9cadeeba88447e5913874c479132f7127b55a3470d1243ab5613b9df51afe7b8": {
+    "song": "Cocoa",
+    "file": "assets/full_game/shared/data/cocoa/cocoa-pico-easy.json"
+  },
+  "9e192244900201c6d9dddc5c43136509d1848f7a5e46ce161687e2515d930eae": {
+    "song": "Guns",
+    "file": "assets/full_game/shared/data/guns/guns-pico-hard.json"
+  },
+  "a244de25a8ab2ebf998f4946ce0ddbba8fc1fce7422cc17384606624cd7992c4": {
+    "song": "Dad Battle",
+    "file": "assets/full_game/shared/data/dad-battle/dad-battle-easy.json"
+  },
+  "a339209e9392347868e96a47d6875a9a141f2f4f1d198a02617441fd21665701": {
+    "song": "Darnell",
+    "file": "assets/full_game/shared/data/darnell/darnell-bf.json"
+  },
+  "a59ad49b85e27853b27247981ba7b03abd092a78300dae68e3e407d97839a2f1": {
+    "song": "Darnell",
+    "file": "assets/full_game/shared/data/darnell/darnell-easy.json"
+  },
+  "a67674c39aee14274ee3d4e9d2c0101b79179e48fe49e986a3bf827bf30ea399": {
+    "song": "South",
+    "file": "assets/full_game/shared/data/south/south-pico-easy.json"
+  },
+  "a726dc136cd2f274fb5c78ed581c5631bdd87ae269f03feda519b3eee4f6051b": {
+    "song": "Pico",
+    "file": "assets/full_game/shared/data/pico/pico-easy.json"
+  },
+  "a75a9f376573b07bbad418b6c869f45525fdfa68069a2b1c1be03e9f274383de": {
+    "song": "2Hot",
+    "file": "assets/full_game/shared/data/2hot/2hot-easy.json"
+  },
+  "aae63e566d83eefcbca0fc123c58c1a8922ebb7d4cc0538e29cc473285cdbf73": {
+    "song": "Roses",
+    "file": "assets/full_game/shared/data/roses/roses-pico.json"
+  },
+  "abc63a564e81ec6f860236c9be94a66cbfc0c953e0bef6f0b58f115373dbce4a": {
+    "song": "High",
+    "file": "assets/full_game/shared/data/high/high.json"
+  },
+  "ae13b052c8c4ddd9c2ce6dee60d6f033126df633b253867b1d924bb749773f05": {
+    "song": "Cocoa",
+    "file": "assets/full_game/shared/data/cocoa/cocoa-hard.json"
+  },
+  "b2079afdd4fa939e6bf1882296d43b37611619362f12a0ca273b1792bff70f39": {
+    "song": "high",
+    "file": "assets/full_game/shared/data/high/high-erect.json"
+  },
+  "b289ccd7ec0fe804d715dd9265c919a9a07f56b861ad8bf70fb60c2869a7d150": {
+    "song": "Lit Up",
+    "file": "assets/full_game/shared/data/lit-up/lit-up-hard.json"
+  },
+  "b3679a3d897c11a099d543e0d524c5482447993168f7d4d11303bc69a87d7770": {
+    "song": "Bopeebo",
+    "file": "assets/full_game/shared/data/bopeebo/bopeebo-pico-easy.json"
+  },
+  "b8ba7deaf864445f9e92d4c668eb45346054a874f25c17b233a405eafe0f5ed0": {
+    "song": "Blammed",
+    "file": "assets/full_game/shared/data/blammed/blammed-pico.json"
+  },
+  "b8c25e2c8844bf4b5026447fbb9393e177a628060a88f5e99ed812ef57adcd21": {
+    "song": "South",
+    "file": "assets/full_game/shared/data/south/south.json"
+  },
+  "ba586e6921e019fada4f5bc400f2e6d0139bf12eeb6e216e649f497a5fd5e4c1": {
+    "song": "Stress",
+    "file": "assets/full_game/shared/data/stress/picospeaker.json"
+  },
+  "ba916c5106887bb5bcf9a415f45b9b8433d70d93384951391e3559a27d14e410": {
+    "song": "Eggnog",
+    "file": "assets/full_game/shared/data/eggnog/eggnog-pico.json"
+  },
+  "bf05c4c099b6b55b820b34a816661c7c8e2bff8b80b0ca13041a15020b907eab": {
+    "song": "Bopeebo",
+    "file": "assets/full_game/shared/data/bopeebo/bopeebo-pico-hard.json"
+  },
+  "c01bb9cdca6e0bc530d8db6edc55b6548364908d93ba4c5786ec4f2b08043da5": {
+    "song": "Fresh",
+    "file": "assets/full_game/shared/data/fresh/fresh-easy.json"
+  },
+  "c04e188c3c2d5c228e4c4444c37a729215fff387dc5208922b188a5754bf8123": {
+    "song": "Cocoa",
+    "file": "assets/full_game/shared/data/cocoa/cocoa-easy.json"
+  },
+  "c0f6775414be9c1cbc610087b577aa12eeb66077bab57223ea2f41970d7045ea": {
+    "song": "Bopeebo",
+    "file": "assets/full_game/shared/data/bopeebo/bopeebo-easy.json"
+  },
+  "c332ebbaf4fbddb8f39c07cee78c28c233e2a35f400e57e28f79af52e777d5c3": {
+    "song": "Blammed",
+    "file": "assets/full_game/shared/data/blammed/blammed-hard.json"
+  },
+  "c519cd700a0d236006f318fe9247c0d9891e434f3e67dc436b0f6351d18f81e3": {
+    "song": "Smash",
+    "file": "assets/full_game/shared/data/smash/smash.json"
+  },
+  "c54689bc9e12bded3276f0e233937a011957cc69ac66754636bb8277cccf1255": {
+    "song": "thorns",
+    "file": "assets/full_game/shared/data/thorns/thorns-erect.json"
+  },
+  "c551866cb8cf674b3f5c6ef3c70764b8cf3a6fc841771aa798258fbf54feb62c": {
+    "song": "Thorns",
+    "file": "assets/full_game/shared/data/thorns/thorns-easy.json"
+  },
+  "c94e7c464a93976a7d05da82ff5c137bd1f6ec745f582da3b1e2f96859b63725": {
+    "song": "Dad Battle",
+    "file": "assets/full_game/shared/data/dad-battle/dad-battle-pico-hard.json"
+  },
+  "d0e538bf60c5c02f51b531f9e95356ebaa9f0deadb586fdd95cec640405b83e9": {
+    "song": "fresh",
+    "file": "assets/full_game/shared/data/fresh/fresh-nightmare.json"
+  },
+  "d1398dcf75679fe2c7f43334f56bd22f6cba0fc42b31db1ba2196ee6f04a92d2": {
+    "song": "Philly Nice",
+    "file": "assets/full_game/shared/data/philly-nice/philly-nice-pico-easy.json"
+  },
+  "d26df73458023438a199d8634ec5ebda8ae3b2bcae2a7a667a07670ed1c219eb": {
+    "song": "Dad Battle",
+    "file": "assets/full_game/shared/data/dad-battle/dad-battle-erect.json"
+  },
+  "d34d3cc6d6920bd5ea1be0ec75d0a47f85aa1b6d6616d20e595b25177e498763": {
+    "song": "Lit Up",
+    "file": "assets/full_game/shared/data/lit-up/lit-up-bf.json"
+  },
+  "d3cba0098fb5ad030b8b062de274b6e5fae01892f88dc56abcc5f5ef8ab8670b": {
+    "song": "High",
+    "file": "assets/full_game/shared/data/high/high-hard.json"
+  },
+  "d45fdcb7421375ed65b0bf7c68e77eefd4a235e054d579ede66860544c734f7b": {
+    "song": "Bopeebo",
+    "file": "assets/full_game/shared/data/bopeebo/bopeebo-hard.json"
+  },
+  "d567749265587c7e155fe870b1dcded34c5116b1f740d87e7b519d6a74edc6e8": {
+    "song": "Philly Nice",
+    "file": "assets/full_game/shared/data/philly-nice/philly-nice-hard.json"
+  },
+  "d5dba94efced23390b020a42c96ec134a90d5057f11b08bbcc815f066344a983": {
+    "song": "Fresh",
+    "file": "assets/full_game/shared/data/fresh/fresh-pico-easy.json"
+  },
+  "d75883132f365e5ca2cfa2a27056b4a9bd0bcc6f1a5922aacee0101c488f5ce3": {
+    "song": "Spookeez",
+    "file": "assets/full_game/shared/data/spookeez/spookeez.json"
+  },
+  "d915761449b8e6c324a14017aaed6bbdf3d1e3c8ee8c64aeec3a0141dd11602c": {
+    "song": "Satin Panties",
+    "file": "assets/full_game/shared/data/satin-panties/satin-panties-hard.json"
+  },
+  "dd8fc9d03f28b73ed2af73570518311f9dbf49b4e4a2ae51dfb235c07c2bb674": {
+    "song": "spookeez",
+    "file": "assets/full_game/shared/data/spookeez/spookeez-erect.json"
+  },
+  "de08cb975ace0bab0cb159f9c5774703b589e55663698b1d072e2b895a327fa3": {
+    "song": "Fresh",
+    "file": "assets/full_game/shared/data/fresh/fresh-pico.json"
+  },
+  "de7e189c31b4344911d41bed713f47473d5a4d10b53c62a7d25318b84e008e63": {
+    "song": "Fresh",
+    "file": "assets/full_game/shared/data/fresh/fresh-pico-hard.json"
+  },
+  "e291fc5b7fac7f386f4108711701f35deaca34f15b5a8c16653348f2d7a6657b": {
+    "song": "roses",
+    "file": "assets/full_game/shared/data/roses/roses-nightmare.json"
+  },
+  "e2aa32e1ae58206875089bf1ebd00cbe60a49056d03fdde141b7c632d4568aed": {
+    "song": "Stress",
+    "file": "assets/full_game/shared/data/stress/stress-easy.json"
+  },
+  "e2add0e9fd8b13da66441976f54e0e55ec6fdfe5a58713cb0342922744176476": {
+    "song": "Senpai",
+    "file": "assets/full_game/shared/data/senpai/senpai-pico-easy.json"
+  },
+  "e3ac8413bdc7a4d3e77b1c27aee01dd1c669d9b45b83db12fb0e7c56214649be": {
+    "song": "Roses",
+    "file": "assets/full_game/shared/data/roses/roses-easy.json"
+  },
+  "e74365d79fc22cc5fa4f6003b93a1139ee7a7baa1d48d356b013688daf8e9125": {
+    "song": "South",
+    "file": "assets/full_game/shared/data/south/south-pico.json"
+  },
+  "e777a693435011e42a4535fb146711ce4010c49aaf6599aa4e965dcce2f9224d": {
+    "song": "Senpai",
+    "file": "assets/full_game/shared/data/senpai/senpai-hard.json"
+  },
+  "e862c59c32be87b83ad5742fc839fa67b88ef0c3b253070fafda462f90a83c6b": {
+    "song": "Darnell",
+    "file": "assets/full_game/shared/data/darnell/darnell.json"
+  },
+  "e957eb84289fd01c2c2c4d4bb3a3f5129ec8fa4fb438d900c758ad9bbafe579a": {
+    "song": "Spaghetti",
+    "file": "assets/full_game/shared/data/spaghetti/spaghetti-hard.json"
+  },
+  "ed1112494ad9c6040fd1e6a70c061147276551877b6bc6b7866562ebca8d4349": {
+    "song": "senpai",
+    "file": "assets/full_game/shared/data/senpai/senpai-erect.json"
+  },
+  "ef58be896059b389243d7fabad5ac41550dc8ec4cca4b8368b1d4f0b199e2b67": {
+    "song": "spookeez",
+    "file": "assets/full_game/shared/data/spookeez/spookeez-nightmare.json"
+  },
+  "f06808ca63812518b2aa15609b02c86421d0222da9becb850b4d19833aa77a8c": {
+    "song": "Spookeez",
+    "file": "assets/full_game/shared/data/spookeez/spookeez-pico-hard.json"
+  },
+  "f096b908666d615d2bbff7dde002690814e6d8a565e0557d1602986baf850916": {
+    "song": "thorns",
+    "file": "assets/full_game/shared/data/thorns/thorns-nightmare.json"
+  },
+  "f0a41435f00b335420c3a36ee166fe0f06be8a725333c00b7876655ee6d88f58": {
+    "song": "Senpai",
+    "file": "assets/full_game/shared/data/senpai/senpai.json"
+  },
+  "f1b9a2ffdf57624da342e24cece7d5d1fd122b9347507c94ce386adb1771e3c8": {
+    "song": "Ugh",
+    "file": "assets/full_game/shared/data/ugh/ugh-pico-easy.json"
+  },
+  "f1d4c7a73c727e458b3470c4424d823c2cff7f0d625a0f83fab59a65591671e5": {
+    "song": "south",
+    "file": "assets/full_game/shared/data/south/south-erect.json"
+  },
+  "f2a42c7d93fd0ee3426120d21ac1a4146a9c91b2e6546334d305047a0b7369cb": {
+    "song": "Test",
+    "file": "assets/full_game/shared/data/test/test.json"
+  },
+  "f3c6bb96d1ce7d8ac55df03c4a716f191e445ab1537d11bdd15ea5a1352c5c35": {
+    "song": "darnell",
+    "file": "assets/full_game/shared/data/darnell/darnell-erect.json"
+  },
+  "f519b57ee1fce01d9dee6d2f315f6902698928f95d899b13caa4d249a5674804": {
+    "song": "Eggnog",
+    "file": "assets/full_game/shared/data/eggnog/eggnog.json"
+  },
+  "f868acfc375506e805bbd8a15d5c239fc0b05e38e6c723d002973317a2fe10d9": {
+    "song": "Lit Up",
+    "file": "assets/full_game/shared/data/lit-up/lit-up-easy.json"
+  },
+  "fb0d719e0cb06276ad67dd60d0254a422e15c41b3262b0af7b3dea3a899974bf": {
+    "song": "Stress",
+    "file": "assets/full_game/shared/data/stress/stress.json"
+  },
+  "fbda967c67a17df3062fad88f9ce513d013ae39397ebd6704e9fbe27ff356c18": {
+    "song": "Monster",
+    "file": "assets/full_game/shared/data/monster/monster-easy.json"
+  },
+  "fccab5cf11f5f07d4714aca87e7607aee7da8d0d40ea42cf48a3d34577f76f9b": {
+    "song": "South",
+    "file": "assets/full_game/shared/data/south/south-pico-hard.json"
+  },
+  "fd4b89c6e2636ebb46d4b788cdeaf93cf2ef4c1a953c24188a581c1c86897bbb": {
+    "song": "Lit Up",
+    "file": "assets/full_game/shared/data/lit-up/lit-up-bf-hard.json"
+  }
+}

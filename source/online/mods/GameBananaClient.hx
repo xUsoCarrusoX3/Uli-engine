@@ -80,8 +80,9 @@ class GBDownloadTask
 	public var finishStamp:Float = 0;
 
 	public var onInstalled:String->Void = null;
+	public var onFailed:String->Void = null;
 
-	public function new(url:String, fileName:String, modTitle:String, modUrl:String, ?onInstalled:String->Void)
+	public function new(url:String, fileName:String, modTitle:String, modUrl:String, ?onInstalled:String->Void, ?onFailed:String->Void)
 	{
 		this.id = url + '_' + Std.int(haxe.Timer.stamp() * 1000);
 		this.url = url;
@@ -89,6 +90,7 @@ class GBDownloadTask
 		this.modTitle = (modTitle != null && modTitle.trim().length > 0) ? modTitle.trim() : this.fileName;
 		this.modUrl = modUrl != null ? modUrl : '';
 		this.onInstalled = onInstalled;
+		this.onFailed = onFailed;
 	}
 
 	public function cancel()
@@ -131,14 +133,32 @@ class GameBananaClient
 	];
 
 	public static var activeDownloads:Array<GBDownloadTask> = [];
+	public static var pendingRarPrompt:{task:GBDownloadTask, archivePath:String, shown:Bool} = null;
 
 	#if sys
 	static var _cbMutex:Mutex = new Mutex();
 	static var _pendingCallbacks:Array<Void->Void> = [];
 	static var _thumbMutex:Mutex = new Mutex();
 	static var _thumbCache:Map<String, BitmapData> = new Map();
+	static var _thumbOrder:Array<String> = [];
 	static var _thumbLoading:Map<String, Bool> = new Map();
+	static inline final MAX_THUMB_CACHE:Int = 32;
 	#end
+
+	public static function clearThumbCache()
+	{
+		#if sys
+		_thumbMutex.acquire();
+		for (bmp in _thumbCache)
+		{
+			if (bmp != null)
+				try { bmp.dispose(); } catch (_:Dynamic) {}
+		}
+		_thumbCache.clear();
+		_thumbOrder = [];
+		_thumbMutex.release();
+		#end
+	}
 
 	public static function getActiveDownloadCount():Int
 	{
@@ -208,6 +228,58 @@ class GameBananaClient
 		return MOD_URL_PREFIX + idStr;
 	}
 
+	/** Extracts a Google Drive single-file ID from supported share/download URLs. */
+	public static function extractGoogleDriveFileId(raw:String):String
+	{
+		if (raw == null) return '';
+		var s = raw.trim();
+		if (!s.startsWith('https://') && !s.startsWith('http://')) return '';
+		var fileRe = ~/^https?:\/\/drive\.google\.com\/file\/d\/([A-Za-z0-9_-]{10,128})(?:[\/?#].*)?$/;
+		if (fileRe.match(s)) return fileRe.matched(1);
+		var openRe = ~/^https?:\/\/(?:drive\.google\.com\/(?:open|uc)|drive\.usercontent\.google\.com\/download)\?([^#]+)$/;
+		if (openRe.match(s))
+		{
+			var query = openRe.matched(1);
+			for (part in query.split('&'))
+			{
+				var eq = part.indexOf('=');
+				if (eq <= 0) continue;
+				var k = part.substr(0, eq).toLowerCase();
+				var v = part.substr(eq + 1);
+				if (k == 'id')
+				{
+					var idRe = ~/^[A-Za-z0-9_-]{10,128}$/;
+					if (idRe.match(v)) return v;
+				}
+			}
+		}
+		return '';
+	}
+
+	public static function isGoogleDriveUrl(raw:String):Bool
+	{
+		return extractGoogleDriveFileId(raw).length > 0;
+	}
+
+	public static function sanitizeGoogleDriveUrl(raw:String):String
+	{
+		var id = extractGoogleDriveFileId(raw);
+		if (id.length == 0) return '';
+		return 'https://drive.google.com/file/d/' + id + '/view';
+	}
+
+	public static function sanitizeMirrorUrl(raw:String):String
+	{
+		var gb = sanitizeModPageUrl(raw);
+		if (gb.length > 0) return gb;
+		return sanitizeGoogleDriveUrl(raw);
+	}
+
+	public static function buildGoogleDriveDownloadUrl(fileId:String):String
+	{
+		return 'https://drive.google.com/uc?export=download&id=' + fileId;
+	}
+
 	public static function extractModIdFromUrl(raw:String):Int
 	{
 		var clean = sanitizeModPageUrl(raw);
@@ -237,17 +309,60 @@ class GameBananaClient
 		try
 		{
 			if (FileSystem.exists(path) && !FileSystem.isDirectory(path))
-				return sanitizeModPageUrl(File.getContent(path));
+				return sanitizeMirrorUrl(File.getContent(path));
 		}
 		catch (_:Dynamic) {}
 		#end
 		return '';
 	}
 
+	public static function sanitizeDlUrl(raw:String):String
+	{
+		if (raw == null) return '';
+		var s = raw.trim();
+		var re = ~/^https?:\/\/(?:www\.)?gamebanana\.com\/dl\/(\d{1,12})(?:[?#].*)?$/i;
+		if (re.match(s)) return 'https://gamebanana.com/dl/' + re.matched(1);
+		var drvId = extractGoogleDriveFileId(s);
+		if (drvId.length > 0) return buildGoogleDriveDownloadUrl(drvId);
+		return '';
+	}
+
+	public static function getLocalModDlUrl(modFolder:String):String
+	{
+		#if sys
+		if (modFolder == null || modFolder.trim().length == 0) return '';
+		var path = mobile.StorageUtil.getModsDirectory() + modFolder + '/mod_dl.txt';
+		try
+		{
+			if (FileSystem.exists(path) && !FileSystem.isDirectory(path))
+				return sanitizeDlUrl(File.getContent(path));
+		}
+		catch (_:Dynamic) {}
+		#end
+		return '';
+	}
+
+	public static function saveLocalModDlUrl(modFolder:String, url:String):Bool
+	{
+		#if sys
+		var clean = sanitizeDlUrl(url);
+		if (clean.length == 0 || modFolder == null || modFolder.trim().length == 0) return false;
+		try
+		{
+			var dir = mobile.StorageUtil.getModsDirectory() + modFolder;
+			if (!FileSystem.exists(dir) || !FileSystem.isDirectory(dir)) return false;
+			File.saveContent(dir + '/mod_dl.txt', clean);
+			return true;
+		}
+		catch (_:Dynamic) {}
+		#end
+		return false;
+	}
+
 	public static function saveLocalModUrl(modFolder:String, url:String):Bool
 	{
 		#if sys
-		var clean = sanitizeModPageUrl(url);
+		var clean = sanitizeMirrorUrl(url);
 		if (clean.length == 0 || modFolder == null || modFolder.trim().length == 0) return false;
 		try
 		{
@@ -521,11 +636,37 @@ class GameBananaClient
 			_thumbMutex.acquire();
 			_thumbLoading.remove(url);
 			if (bmp != null)
+			{
 				_thumbCache.set(url, bmp);
+				_thumbOrder.remove(url);
+				_thumbOrder.push(url);
+				while (_thumbOrder.length > MAX_THUMB_CACHE)
+				{
+					var oldKey = _thumbOrder.shift();
+					var oldBmp = _thumbCache.get(oldKey);
+					_thumbCache.remove(oldKey);
+					if (oldBmp != null)
+						try { oldBmp.dispose(); } catch (_:Dynamic) {}
+				}
+			}
 			_thumbMutex.release();
 			if (bmp != null)
 				queueMain(function() onDone(bmp));
 		});
+		#end
+	}
+
+	static function deleteTempArchive(path:String)
+	{
+		#if sys
+		if (path == null || path.length == 0) return;
+		try
+		{
+			if (FileSystem.exists(path) && !FileSystem.isDirectory(path))
+				FileSystem.deleteFile(path);
+		}
+		catch (_:Dynamic) {}
+		backend.ModImporter.cleanupCachedArchive(path);
 		#end
 	}
 
@@ -535,18 +676,25 @@ class GameBananaClient
 		fileName:String,
 		modTitle:String,
 		modPageUrl:String,
-		?onInstalled:String->Void
+		?onInstalled:String->Void,
+		?onFailed:String->Void
 	):GBDownloadTask
 	{
-		var existing = findTaskByUrl(downloadUrl);
+		var effectiveUrl = downloadUrl;
+		var driveId = extractGoogleDriveFileId(downloadUrl);
+		if (driveId.length > 0)
+			effectiveUrl = buildGoogleDriveDownloadUrl(driveId);
+
+		var existing = findTaskByUrl(effectiveUrl);
 		if (existing != null)
 		{
 			if (onInstalled != null) existing.onInstalled = onInstalled;
+			if (onFailed != null) existing.onFailed = onFailed;
 			GameBananaToastOverlay.ensureActive();
 			return existing;
 		}
 
-		var task = new GBDownloadTask(downloadUrl, fileName, modTitle, modPageUrl, onInstalled);
+		var task = new GBDownloadTask(effectiveUrl, fileName, modTitle, modPageUrl, onInstalled, onFailed);
 		activeDownloads.push(task);
 		// Prune stale dismissed entries so the array stays small
 		var kept:Array<GBDownloadTask> = [];
@@ -578,7 +726,7 @@ class GameBananaClient
 				task.progress = 0.03;
 			});
 
-			var dl = httpGetBytes(downloadUrl, 30.0, destPath, function() return task.cancelled, function(got:Float, total:Float) {
+			var dl = httpGetBytes(effectiveUrl, 30.0, destPath, function() return task.cancelled, function(got:Float, total:Float) {
 				var now = Sys.time();
 				var dt = now - lastTick;
 				if (dt >= 0.12 || (total > 0 && got >= total))
@@ -596,11 +744,18 @@ class GameBananaClient
 						task.phase = 'Downloading...';
 					});
 				}
+			}, function(detectedName:String) {
+				if (detectedName != null && detectedName.trim().length > 0)
+				{
+					queueMain(function() {
+						task.fileName = detectedName.trim();
+					});
+				}
 			});
 
 			if (!dl.ok)
 			{
-				try { if (FileSystem.exists(destPath)) FileSystem.deleteFile(destPath); } catch (_:Dynamic) {}
+				deleteTempArchive(destPath);
 				queueMain(function() {
 					task.done = true;
 					task.ok = false;
@@ -609,69 +764,41 @@ class GameBananaClient
 					task.finishStamp = haxe.Timer.stamp();
 					task.speedBps = 0;
 					task.etaSec = -1;
+					var failCb = task.onFailed;
+					task.onFailed = null;
+					if (failCb != null && dl.error != 'cancelled') failCb(dl.error);
 				});
 				return;
 			}
 
+			// Rename temp file if Content-Disposition revealed a supported extension (needed by ModImporter)
+			if (dl.fileName != null && dl.fileName.length > 0)
+			{
+				var extSafe = sanitizeTempFileName(dl.fileName);
+				if (extSafe != safeName && isArchiveSupported(extSafe))
+				{
+					var newDest = tmpDir + '/' + Std.int(Sys.time() * 1000) + '_' + extSafe;
+					try
+					{
+						FileSystem.rename(destPath, newDest);
+						destPath = newDest;
+					}
+					catch (_:Dynamic) {}
+				}
+			}
+
 			queueMain(function() {
-				task.phase = 'Inspecting archive...';
-				task.progress = 1.0;
-				task.speedBps = 0;
-				task.etaSec = -1;
-				backend.ModImporter.inspectAsync(destPath, function(info) {
-					if (task.cancelled)
-					{
-						backend.ModImporter.cleanupPreview(info);
-						backend.ModImporter.cleanupCachedArchive(destPath);
-						task.done = true;
-						task.ok = false;
-						task.error = 'cancelled';
-						task.phase = 'Cancelled';
-						task.finishStamp = haxe.Timer.stamp();
-						return;
-					}
-					if (info == null || !info.valid)
-					{
-						var err = (info != null && info.error != null && info.error.length > 0) ? info.error : 'Invalid mod archive';
-						backend.ModImporter.cleanupPreview(info);
-						backend.ModImporter.cleanupCachedArchive(destPath);
-						task.done = true;
-						task.ok = false;
-						task.error = err;
-						task.phase = 'Error: ' + err;
-						task.finishStamp = haxe.Timer.stamp();
-						return;
-					}
-					var targetFolder = info.folderName;
-					task.phase = 'Installing "$targetFolder"...';
-					backend.ModImporter.extractAsync(info, function(ok:Bool, err:String) {
-						if (ok)
-						{
-							var cleanPage = sanitizeModPageUrl(task.modUrl);
-							if (cleanPage.length > 0)
-								saveLocalModUrl(targetFolder, cleanPage);
-							task.done = true;
-							task.ok = true;
-							task.folderName = targetFolder;
-							task.phase = 'Installed: $targetFolder';
-							task.finishStamp = haxe.Timer.stamp();
-							try { flixel.FlxG.sound.play(backend.Paths.sound('confirmMenu'), 0.6); } catch (_:Dynamic) {}
-							var cb = task.onInstalled;
-							task.onInstalled = null;
-							if (cb != null) cb(targetFolder);
-						}
-						else
-						{
-							var msg = (err != null && err.length > 0) ? err : 'Extraction failed';
-							task.done = true;
-							task.ok = false;
-							task.error = msg;
-							task.phase = 'Error: ' + msg;
-							task.finishStamp = haxe.Timer.stamp();
-							try { flixel.FlxG.sound.play(backend.Paths.sound('cancelMenu'), 0.55); } catch (_:Dynamic) {}
-						}
-					});
-				});
+				// On Linux, prompt user before extracting a .rar if RAR5 support (7zip-rar / unrar) is missing
+				if (destPath.toLowerCase().endsWith('.rar') && !backend.ModImporter.hasRar5Support())
+				{
+					task.phase = backend.Language.getPhrase('rar5_status_missing', 'Missing RAR5 support');
+					task.progress = 1.0;
+					task.speedBps = 0;
+					task.etaSec = -1;
+					pendingRarPrompt = {task: task, archivePath: destPath, shown: false};
+					return;
+				}
+				inspectAndInstallDownloadedArchive(task, destPath);
 			});
 		});
 		#else
@@ -680,8 +807,108 @@ class GameBananaClient
 		task.error = 'Not supported on this platform';
 		task.phase = 'Error: Not supported';
 		task.finishStamp = haxe.Timer.stamp();
+		if (onFailed != null) onFailed(task.error);
 		#end
 		return task;
+	}
+
+	public static function failDownloadTask(task:GBDownloadTask, destPath:String, err:String)
+	{
+		deleteTempArchive(destPath);
+		if (task == null) return;
+		task.done = true;
+		task.ok = false;
+		task.error = err;
+		task.phase = (err == 'cancelled') ? 'Cancelled' : ('Error: ' + err);
+		task.finishStamp = haxe.Timer.stamp();
+		task.speedBps = 0;
+		task.etaSec = -1;
+		var failCb = task.onFailed;
+		task.onFailed = null;
+		if (failCb != null && err != 'cancelled') failCb(err);
+	}
+
+	public static function inspectAndInstallDownloadedArchive(task:GBDownloadTask, destPath:String)
+	{
+		task.phase = 'Inspecting archive...';
+		task.progress = 1.0;
+		task.speedBps = 0;
+		task.etaSec = -1;
+		backend.ModImporter.inspectAsync(destPath, function(info) {
+			if (task.cancelled)
+			{
+				backend.ModImporter.cleanupPreview(info);
+				failDownloadTask(task, destPath, 'cancelled');
+				return;
+			}
+			if (info == null || !info.valid)
+			{
+				var err = (info != null && info.error != null && info.error.length > 0) ? info.error : 'Invalid mod archive';
+				backend.ModImporter.cleanupPreview(info);
+				failDownloadTask(task, destPath, err);
+				return;
+			}
+			var targetFolder = info.folderName;
+			task.phase = 'Installing "$targetFolder"...';
+			backend.ModImporter.extractAsync(info, function(ok:Bool, err:String) {
+				if (!ok && err != null && err.indexOf('RAR5 requires') >= 0 && !backend.ModImporter.hasRar5Support())
+				{
+					task.phase = backend.Language.getPhrase('rar5_status_missing', 'Missing RAR5 support');
+					pendingRarPrompt = {task: task, archivePath: destPath, shown: false};
+					return;
+				}
+				deleteTempArchive(destPath);
+				if (ok)
+				{
+					var cleanPage = sanitizeMirrorUrl(task.modUrl);
+					if (cleanPage.length > 0)
+						saveLocalModUrl(targetFolder, cleanPage);
+					var cleanDl = sanitizeDlUrl(task.url);
+					if (cleanDl.length > 0)
+						saveLocalModDlUrl(targetFolder, cleanDl);
+					task.done = true;
+					task.ok = true;
+					task.folderName = targetFolder;
+					task.phase = 'Installed: $targetFolder';
+					task.finishStamp = haxe.Timer.stamp();
+					try { flixel.FlxG.sound.play(backend.Paths.sound('confirmMenu'), 0.6); } catch (_:Dynamic) {}
+					var cb = task.onInstalled;
+					task.onInstalled = null;
+					if (cb != null) cb(targetFolder);
+				}
+				else
+				{
+					var msg = (err != null && err.length > 0) ? err : 'Extraction failed';
+					failDownloadTask(task, destPath, msg);
+					try { flixel.FlxG.sound.play(backend.Paths.sound('cancelMenu'), 0.55); } catch (_:Dynamic) {}
+				}
+			});
+		});
+	}
+
+	/** Starts a Google Drive single-file download directly from any supported Drive URL. */
+	public static function startGoogleDriveDownload(
+		driveUrl:String,
+		?modTitle:String = '',
+		?onInstalled:String->Void,
+		?onFailed:String->Void
+	):GBDownloadTask
+	{
+		var cleanUrl = sanitizeGoogleDriveUrl(driveUrl);
+		var fileId = extractGoogleDriveFileId(driveUrl);
+		if (cleanUrl.length == 0 || fileId.length == 0)
+		{
+			var bad = new GBDownloadTask(driveUrl != null ? driveUrl : '', 'drive_mod.zip', modTitle, '');
+			bad.done = true;
+			bad.ok = false;
+			bad.error = 'Invalid Google Drive file URL';
+			bad.phase = 'Error: Invalid Google Drive URL';
+			bad.finishStamp = haxe.Timer.stamp();
+			if (onFailed != null) onFailed(bad.error);
+			return bad;
+		}
+		var title = (modTitle != null && modTitle.trim().length > 0) ? modTitle.trim() : ('Drive ' + fileId.substr(0, 8));
+		return startBackgroundDownload(buildGoogleDriveDownloadUrl(fileId), title + '.zip', title, cleanUrl, onInstalled, onFailed);
 	}
 
 	static function sanitizeTempFileName(raw:String):String
@@ -785,22 +1012,66 @@ class GameBananaClient
 		}
 	}
 
+	static function parseContentDispositionFilename(val:String):String
+	{
+		if (val == null || val.length == 0) return '';
+		var starRe = ~/filename\*\s*=\s*(?:UTF-8''|utf-8'')([^;\r\n]+)/i;
+		if (starRe.match(val))
+		{
+			try { return StringTools.urlDecode(starRe.matched(1).trim().replace('"', '')); } catch (_:Dynamic) {}
+		}
+		var fnRe = ~/filename\s*=\s*"([^"]+)"/i;
+		if (fnRe.match(val)) return fnRe.matched(1).trim();
+		var fnBareRe = ~/filename\s*=\s*([^;\r\n]+)/i;
+		if (fnBareRe.match(val)) return fnBareRe.matched(1).trim().replace('"', '');
+		return '';
+	}
+
+	static function extractDriveConfirmUrl(html:String):String
+	{
+		if (html == null || html.length == 0) return '';
+		var formRe = ~/<form[^>]*id=["']download-form["'][^>]*action=["']([^"']+)["'][^>]*>/i;
+		var actionUrl = 'https://drive.usercontent.google.com/download';
+		if (formRe.match(html))
+			actionUrl = StringTools.htmlUnescape(formRe.matched(1).trim());
+		else if (html.indexOf('download-form') < 0 && html.indexOf('Virus scan warning') < 0)
+			return '';
+
+		var params:Array<String> = [];
+		var inputRe = ~/<input[^>]*name=["']([^"']+)["'][^>]*value=["']([^"']*)["'][^>]*>/ig;
+		var pos = 0;
+		while (inputRe.matchSub(html, pos))
+		{
+			var k = inputRe.matched(1).trim();
+			var v = StringTools.htmlUnescape(inputRe.matched(2));
+			params.push(StringTools.urlEncode(k) + '=' + StringTools.urlEncode(v));
+			var pInfo = inputRe.matchedPos();
+			pos = pInfo.pos + pInfo.len;
+		}
+		if (params.length == 0) return '';
+		return actionUrl + (actionUrl.indexOf('?') >= 0 ? '&' : '?') + params.join('&');
+	}
+
 	static function httpGetBytes(
 		startUrl:String,
 		timeoutSec:Float,
 		saveToPath:String,
 		isCancelled:Void->Bool,
-		onProgress:Float->Float->Void
-	):{ok:Bool, bytes:Bytes, error:String}
+		onProgress:Float->Float->Void,
+		?onFileName:String->Void
+	):{ok:Bool, bytes:Bytes, error:String, fileName:String}
 	{
 		var curUrl = startUrl;
+		var detectedFileName = '';
+		var driveConfirmed = false;
+		var cookieHeader = '';
 		for (_ in 0...10)
 		{
 			if (isCancelled != null && isCancelled())
-				return {ok: false, bytes: null, error: 'cancelled'};
+				return {ok: false, bytes: null, error: 'cancelled', fileName: detectedFileName};
 			var parsed = parseHttpUrl(curUrl);
 			if (parsed == null)
-				return {ok: false, bytes: null, error: 'Unsupported URL: ' + curUrl};
+				return {ok: false, bytes: null, error: 'Unsupported URL: ' + curUrl, fileName: detectedFileName};
 
 			var sock:PlainSocket = null;
 			try
@@ -825,10 +1096,14 @@ class GameBananaClient
 					sock = plain;
 				}
 
+				var hostLow = parsed.host.toLowerCase();
+				var isDriveHost = (hostLow.indexOf('drive.google.com') >= 0 || hostLow.indexOf('drive.usercontent.google.com') >= 0 || hostLow.indexOf('googleusercontent.com') >= 0);
+				var referer = isDriveHost ? 'https://drive.google.com/' : 'https://gamebanana.com/';
 				var req = 'GET ${parsed.path} HTTP/1.1\r\n'
 					+ 'Host: ${parsed.host}\r\n'
-					+ 'User-Agent: UliEngine/5.3\r\n'
-					+ 'Referer: https://gamebanana.com/\r\n'
+					+ 'User-Agent: UliEngine/5.4\r\n'
+					+ 'Referer: $referer\r\n'
+					+ (cookieHeader.length > 0 && isDriveHost ? ('Cookie: ' + cookieHeader + '\r\n') : '')
 					+ 'Accept: */*\r\n'
 					+ 'Accept-Encoding: identity\r\n'
 					+ 'Connection: close\r\n\r\n';
@@ -852,14 +1127,16 @@ class GameBananaClient
 				if (lines.length == 0)
 				{
 					try { sock.close(); } catch (_:Dynamic) {}
-					return {ok: false, bytes: null, error: 'Empty response'};
+					return {ok: false, bytes: null, error: 'Empty response', fileName: detectedFileName};
 				}
 
 				var statusParts = lines[0].split(' ');
 				var statusCode = statusParts.length >= 2 ? Std.parseInt(statusParts[1]) : 0;
 				var location = '';
 				var contentLength:Float = 0;
+				var contentType = '';
 				var isChunked = false;
+				var cookieParts:Array<String> = [];
 
 				for (i in 1...lines.length)
 				{
@@ -869,6 +1146,22 @@ class GameBananaClient
 					var key = ln.substr(0, ci).trim().toLowerCase();
 					var val = ln.substr(ci + 1).trim();
 					if (key == 'location') location = val;
+					else if (key == 'content-type') contentType = val.toLowerCase();
+					else if (key == 'content-disposition')
+					{
+						var cdName = parseContentDispositionFilename(val);
+						if (cdName.length > 0)
+						{
+							detectedFileName = cdName;
+							if (onFileName != null) onFileName(cdName);
+						}
+					}
+					else if (key == 'set-cookie')
+					{
+						var semi = val.indexOf(';');
+						var pair = (semi >= 0 ? val.substr(0, semi) : val).trim();
+						if (pair.length > 0) cookieParts.push(pair);
+					}
 					else if (key == 'content-length')
 					{
 						var cl = Std.parseFloat(val);
@@ -877,12 +1170,14 @@ class GameBananaClient
 					else if (key == 'transfer-encoding' && val.toLowerCase().indexOf('chunked') >= 0)
 						isChunked = true;
 				}
+				if (cookieParts.length > 0)
+					cookieHeader = cookieParts.join('; ');
 
 				if (statusCode == 301 || statusCode == 302 || statusCode == 303 || statusCode == 307 || statusCode == 308)
 				{
 					try { sock.close(); } catch (_:Dynamic) {}
 					if (location.length == 0)
-						return {ok: false, bytes: null, error: 'Redirect missing Location'};
+						return {ok: false, bytes: null, error: 'Redirect missing Location', fileName: detectedFileName};
 					if (location.startsWith('/'))
 						curUrl = (parsed.secure ? 'https://' : 'http://') + parsed.host + location;
 					else
@@ -893,7 +1188,46 @@ class GameBananaClient
 				if (statusCode < 200 || statusCode >= 300)
 				{
 					try { sock.close(); } catch (_:Dynamic) {}
-					return {ok: false, bytes: null, error: 'HTTP $statusCode'};
+					return {ok: false, bytes: null, error: 'HTTP $statusCode', fileName: detectedFileName};
+				}
+
+				// If saving an archive from Google Drive and server sent an HTML virus-scan warning page,
+				// parse the public confirmation form once (never bypass login or CAPTCHA).
+				if (saveToPath != null && isDriveHost && contentType.indexOf('text/html') >= 0)
+				{
+					var htmlBuf = new BytesBuffer();
+					var hChunk = Bytes.alloc(16384);
+					try
+					{
+						while (htmlBuf.length < 524288)
+						{
+							var hn = readBytesWithRetry(sock.input, hChunk, 0, hChunk.length, isCancelled, timeoutSec);
+							if (hn <= 0) break;
+							htmlBuf.addBytes(hChunk, 0, hn);
+							if (contentLength > 0 && htmlBuf.length >= contentLength) break;
+						}
+					}
+					catch (e:haxe.io.Eof) {}
+					try { sock.close(); } catch (_:Dynamic) {}
+					var htmlStr = htmlBuf.getBytes().toString();
+					if (!driveConfirmed)
+					{
+						var nextDriveUrl = extractDriveConfirmUrl(htmlStr);
+						if (nextDriveUrl.length > 0)
+						{
+							driveConfirmed = true;
+							curUrl = nextDriveUrl;
+							continue;
+						}
+					}
+					var hLow = htmlStr.toLowerCase();
+					if (hLow.indexOf('quota exceeded') >= 0 || hLow.indexOf('too many users') >= 0)
+						return {ok: false, bytes: null, error: 'Google Drive quota exceeded', fileName: detectedFileName};
+					if (hLow.indexOf('servicelogin') >= 0 || hLow.indexOf('accounts.google.com') >= 0)
+						return {ok: false, bytes: null, error: 'Google Drive file requires sign-in', fileName: detectedFileName};
+					if (hLow.indexOf('class="g-recaptcha"') >= 0 || hLow.indexOf('data-sitekey=') >= 0)
+						return {ok: false, bytes: null, error: 'Google Drive requested manual verification', fileName: detectedFileName};
+					return {ok: false, bytes: null, error: 'Google Drive returned HTML instead of a file', fileName: detectedFileName};
 				}
 
 				var outFile:sys.io.FileOutput = null;
@@ -913,7 +1247,7 @@ class GameBananaClient
 						{
 							if (outFile != null) outFile.close();
 							try { sock.close(); } catch (_:Dynamic) {}
-							return {ok: false, bytes: null, error: 'cancelled'};
+							return {ok: false, bytes: null, error: 'cancelled', fileName: detectedFileName};
 						}
 						var lenLine = readLineCRLF(sock.input, isCancelled, timeoutSec).trim();
 						if (lenLine.length == 0) continue;
@@ -956,19 +1290,19 @@ class GameBananaClient
 
 				if (outFile != null) outFile.close();
 				try { sock.close(); } catch (_:Dynamic) {}
-				return {ok: true, bytes: memBuf != null ? memBuf.getBytes() : null, error: ''};
+				return {ok: true, bytes: memBuf != null ? memBuf.getBytes() : null, error: '', fileName: detectedFileName};
 			}
 			catch (e:Dynamic)
 			{
 				if (sock != null) try { sock.close(); } catch (_:Dynamic) {}
 				if (isCancelled != null && isCancelled())
-					return {ok: false, bytes: null, error: 'cancelled'};
+					return {ok: false, bytes: null, error: 'cancelled', fileName: detectedFileName};
 				var msg = Std.string(e);
-				if (msg == 'cancelled') return {ok: false, bytes: null, error: 'cancelled'};
-				return {ok: false, bytes: null, error: msg};
+				if (msg == 'cancelled') return {ok: false, bytes: null, error: 'cancelled', fileName: detectedFileName};
+				return {ok: false, bytes: null, error: msg, fileName: detectedFileName};
 			}
 		}
-		return {ok: false, bytes: null, error: 'Too many redirects'};
+		return {ok: false, bytes: null, error: 'Too many redirects', fileName: detectedFileName};
 	}
 
 	static function readLineCRLF(inp:haxe.io.Input, isCancelled:Void->Bool, idleTimeoutSec:Float):String

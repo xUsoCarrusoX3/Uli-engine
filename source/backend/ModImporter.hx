@@ -200,10 +200,109 @@ class ModImporter
 		}
 	}
 
+	public static function hasRar5Support():Bool
+	{
+		#if (linux && sys)
+		try
+		{
+			var rarCodecs = [
+				'/usr/lib/7zip/Codecs/Rar.so',
+				'/usr/lib/p7zip/Codecs/Rar.so',
+				'/usr/libexec/7zip/Codecs/Rar.so',
+				'/usr/lib/x86_64-linux-gnu/7zip/Codecs/Rar.so'
+			];
+			for (p in rarCodecs)
+				if (FileSystem.exists(p)) return true;
+			var u = runProcessNoWindow('which', ['unrar']);
+			if (u.code == 0 && u.stdout.trim().length > 0) return true;
+		}
+		catch (_:Dynamic) {}
+		return false;
+		#else
+		return true;
+		#end
+	}
+
+	public static function detectRarInstallCommand():{cmd:String, args:Array<String>, label:String}
+	{
+		#if (linux && sys)
+		try
+		{
+			var pk = runProcessNoWindow('which', ['pkexec']);
+			if (pk.code != 0 || pk.stdout.trim().length == 0) return null;
+			if (runProcessNoWindow('which', ['apt-get']).code == 0)
+				return {cmd: 'pkexec', args: ['apt-get', 'install', '-y', '7zip-rar', 'unrar'], label: '7zip-rar / unrar'};
+			if (runProcessNoWindow('which', ['dnf']).code == 0)
+				return {cmd: 'pkexec', args: ['dnf', 'install', '-y', 'unrar'], label: 'unrar'};
+			if (runProcessNoWindow('which', ['pacman']).code == 0)
+				return {cmd: 'pkexec', args: ['pacman', '-S', '--noconfirm', 'unrar'], label: 'unrar'};
+			if (runProcessNoWindow('which', ['zypper']).code == 0)
+				return {cmd: 'pkexec', args: ['zypper', 'install', '-y', 'unrar'], label: 'unrar'};
+		}
+		catch (_:Dynamic) {}
+		#end
+		return null;
+	}
+
+	public static function installRarSupportAsync(onDone:Bool->String->Void)
+	{
+		#if (linux && sys)
+		var spec = detectRarInstallCommand();
+		if (spec == null)
+		{
+			queueMainThread(function() {
+				if (onDone != null) onDone(false, 'No se encontró pkexec ni gestor de paquetes compatible.');
+			});
+			return;
+		}
+		Thread.create(function() {
+			var ok = false;
+			var errMsg = '';
+			try
+			{
+				var proc = new sys.io.Process(spec.cmd, spec.args);
+				var errBuf = new haxe.io.BytesOutput();
+				var doneErr = new sys.thread.Lock();
+				Thread.create(function() {
+					try { var b = proc.stderr.readAll(); errBuf.writeBytes(b, 0, b.length); } catch (_:Dynamic) {}
+					doneErr.release();
+				});
+				var exitCode = proc.exitCode();
+				doneErr.wait(3.0);
+				proc.close();
+				errMsg = errBuf.getBytes().toString().trim();
+				ok = (exitCode == 0) && hasRar5Support();
+				if (!ok && errMsg.length == 0)
+					errMsg = exitCode == 126 || exitCode == 127 ? 'Instalación cancelada.' : 'No se pudo instalar (${exitCode}).';
+			}
+			catch (e:Dynamic)
+			{
+				ok = false;
+				errMsg = Std.string(e);
+			}
+			queueMainThread(function() {
+				if (onDone != null) onDone(ok, errMsg);
+			});
+		});
+		#else
+		if (onDone != null) onDone(true, '');
+		#end
+	}
+
 	public static function inspectAsync(archivePath:String, onDone:ModImportInfo->Void)
 	{
 		Thread.create(function() {
-			var info:ModImportInfo = inspectArchive(archivePath);
+			var info:ModImportInfo = null;
+			try
+			{
+				info = inspectArchive(archivePath);
+			}
+			catch (e:Dynamic)
+			{
+				info = makeInvalidInfo(archivePath, Std.string(e));
+			}
+			if (info == null)
+				info = makeInvalidInfo(archivePath, 'Failed to inspect archive.');
 			queueMainThread(function() {
 				if (onDone != null) onDone(info);
 			});
@@ -348,11 +447,12 @@ class ModImporter
 					var buf = new StringBuf();
 					for (l in res.stdout.replace('\r', '').split('\n'))
 						if (l.startsWith('Path = ') && l.length > 7)
-							buf.add(l.substr(7) + '\n');
-					var listed = buf.toString();
-					var firstNl = listed.indexOf('\n');
-					if (firstNl >= 0) listed = listed.substr(firstNl + 1);
-					out = listed;
+						{
+							var entryPath = l.substr(7);
+							if (entryPath != archivePath)
+								buf.add(entryPath + '\n');
+						}
+					out = buf.toString();
 					errOut = res.stderr;
 					code = 0;
 				}
@@ -893,8 +993,11 @@ class ModImporter
 				else if (lowArc.endsWith('.rar'))
 				{
 					var ru = runProcessNoWindow('unrar', ['x', '-y', info.archivePath, stageDir]);
-					if (ru.stderr != null && ru.stderr.trim().length > 0) errOut = ru.stderr;
 					if (ru.code == 0) extractedOk = true;
+					else if ((r7.stdout != null && r7.stdout.indexOf('Unsupported Method') >= 0) || (r7.stderr != null && r7.stderr.indexOf('Unsupported Method') >= 0))
+						errOut = 'RAR5 requires 7zip-rar or unrar (sudo apt install -y 7zip-rar unrar)';
+					else if (ru.stderr != null && ru.stderr.trim().length > 0)
+						errOut = ru.stderr;
 				}
 			}
 			catch (_:Dynamic) {}
@@ -906,7 +1009,8 @@ class ModImporter
 			try
 			{
 				var res = runProcessNoWindow('tar', ['-xf', info.archivePath, '-C', stageDir]);
-				errOut = res.stderr;
+				if (errOut == null || errOut.indexOf('RAR5 requires') < 0)
+					errOut = res.stderr;
 				if (res.code == 0) extractedOk = true;
 			}
 			catch (_:Dynamic) {}

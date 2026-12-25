@@ -85,6 +85,7 @@ class OnlineModSync
 	public static inline final MAGIC_MOD_BUNDLE:Int = 0x03;
 	public static inline final FLAG_COMPRESSED:Int = 1;
 	public static inline final FLAG_EOF:Int = 2;
+	public static inline final FLAG_LZ4:Int = 4;
 	public static inline final BUNDLE_MAX_ITEM_BYTES:Int = 32768; // pack files <= 32 KB into shared fast-zlib micro-bundles
 	public static inline final BUNDLE_MAX_RAW_BYTES:Int = 327680; // up to 320 KB raw per bundle frame (< MAX_CHUNK_PAYLOAD_BYTES)
 	public static inline final BUNDLE_MAX_ITEMS:Int = 64;
@@ -7798,7 +7799,8 @@ class OnlineModSync
 		allowBundle:Bool = false,
 		silent:Bool = false,
 		isGuestSeed:Bool = false,
-		preferCacheFirst:Bool = false
+		preferCacheFirst:Bool = false,
+		useLz4:Bool = false
 	)
 	{
 		if (!silent) ++_prewarmToken;
@@ -8149,11 +8151,11 @@ class OnlineModSync
 				var bPayload:Bytes = rawBuf;
 				try
 				{
-					var comp = Compress.run(rawBuf, zlibLevel);
+					var comp:Bytes = useLz4 ? FastCodec.compress(rawBuf) : Compress.run(rawBuf, zlibLevel);
 					if (comp != null && comp.length < rawBuf.length)
 					{
 						bPayload = comp;
-						bFlags |= FLAG_COMPRESSED;
+						bFlags |= (useLz4 ? FLAG_LZ4 : FLAG_COMPRESSED);
 					}
 				}
 				catch (_:Dynamic) {}
@@ -8411,11 +8413,11 @@ class OnlineModSync
 							{
 								try
 								{
-									var comp = Compress.run(rawSlice, zlibLevel);
+									var comp:Bytes = useLz4 ? FastCodec.compress(rawSlice) : Compress.run(rawSlice, zlibLevel);
 									if (comp != null && comp.length < rawSlice.length)
 									{
 										payload = comp;
-										flags |= FLAG_COMPRESSED;
+										flags |= (useLz4 ? FLAG_LZ4 : FLAG_COMPRESSED);
 									}
 								}
 								catch (_:Dynamic) {}
@@ -8771,7 +8773,12 @@ class OnlineModSync
 		var flags:Int = data.get(p++);
 		var payload:Bytes = data.length > p ? data.sub(p, data.length - p) : Bytes.alloc(0);
 
-		if ((flags & FLAG_COMPRESSED) != 0 && payload.length > 0)
+		if ((flags & FLAG_LZ4) != 0 && payload.length > 0)
+		{
+			payload = FastCodec.decompress(payload, MAX_CHUNK_PAYLOAD_BYTES);
+			if (payload == null || payload.length > MAX_CHUNK_PAYLOAD_BYTES) return;
+		}
+		else if ((flags & FLAG_COMPRESSED) != 0 && payload.length > 0)
 		{
 			try
 			{
@@ -8945,7 +8952,12 @@ class OnlineModSync
 		if (offset < 0 || offset > MAX_SINGLE_FILE_BYTES) return;
 		if (_downloadBytesDone > MAX_MANIFEST_TOTAL_BYTES) return;
 
-		if ((flags & FLAG_COMPRESSED) != 0 && payload.length > 0)
+		if ((flags & FLAG_LZ4) != 0 && payload.length > 0)
+		{
+			payload = FastCodec.decompress(payload, MAX_CHUNK_PAYLOAD_BYTES);
+			if (payload == null || payload.length > MAX_CHUNK_PAYLOAD_BYTES) return;
+		}
+		else if ((flags & FLAG_COMPRESSED) != 0 && payload.length > 0)
 		{
 			try
 			{
@@ -9147,6 +9159,8 @@ class OnlineModSync
 		if (_activeDownloadId == tid) _activeDownloadId = '';
 		_dlMutex.release();
 		_downloadExpectedIndices.clear();
+		_downloadManifest = [];
+		_downloadOptCrcs.clear();
 
 		_progMutex.acquire();
 		progress = makeEmptyProgress();
