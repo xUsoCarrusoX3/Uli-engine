@@ -85,10 +85,9 @@ jobs:
         uses: actions/cache@v6
         with:
           path: export/release/windows/obj
-          key: hxcpp-win-${{ hashFiles('Project.xml') }}-${{ github.sha }}
+          key: hxcpp-win-v2-${{ hashFiles('Project.xml') }}-${{ github.sha }}
           restore-keys: |
-            hxcpp-win-${{ hashFiles('Project.xml') }}-
-            hxcpp-win-
+            hxcpp-win-v2-${{ hashFiles('Project.xml') }}-
       - name: Install pinned haxelibs
         shell: pwsh
         run: |
@@ -132,12 +131,25 @@ jobs:
         env:
           HXCPP_NO_DEBUG_LINK: '1'
         run: |
+          $ErrorActionPreference = 'Stop'
           $threads = [Math]::Max(2, [Environment]::ProcessorCount)
           $env:HXCPP_COMPILE_THREADS = "$threads"
           haxelib run lime build windows -release -DFULL_ASSETS -Dno_package "-DHXCPP_COMPILE_THREADS=$threads"
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "lime build windows failed ($LASTEXITCODE); retrying with clean obj..."
+            Remove-Item -Recurse -Force export/release/windows/obj -ErrorAction SilentlyContinue
+            haxelib run lime build windows -release -DFULL_ASSETS -Dno_package "-DHXCPP_COMPILE_THREADS=$threads"
+            if ($LASTEXITCODE -ne 0) { throw "lime build windows failed ($LASTEXITCODE)" }
+          }
+          if (-not (Test-Path export/release/windows/bin/UliEngine.exe)) {
+            throw "Missing export/release/windows/bin/UliEngine.exe"
+          }
           python -c "import tools.package_build as pb; pb.patch_exe_stack(pb.BIN_DIR / 'UliEngine.exe')"
+          if ($LASTEXITCODE -ne 0) { throw "patch_exe_stack failed ($LASTEXITCODE)" }
           python tools/package_build.py --full
+          if ($LASTEXITCODE -ne 0) { throw "package_build --full failed ($LASTEXITCODE)" }
           python tools/package_build.py --patch
+          if ($LASTEXITCODE -ne 0) { throw "package_build --patch failed ($LASTEXITCODE)" }
       - name: Collect Windows artifacts
         shell: pwsh
         run: |
