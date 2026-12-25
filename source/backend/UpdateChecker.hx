@@ -289,6 +289,13 @@ class UpdateChecker
 		return low.indexOf('windows') >= 0 && low.indexOf('-patch') >= 0 && (low.endsWith('.zip') || low.endsWith('.tar.xz'));
 	}
 
+	static function isLinuxPatchAsset(name:String):Bool
+	{
+		if (name == null) return false;
+		var low = name.toLowerCase();
+		return low.indexOf('linux') >= 0 && low.indexOf('-patch') >= 0 && (low.endsWith('.zip') || low.endsWith('.tar.xz'));
+	}
+
 	static function matchesCurrentPlatformAsset(name:String):Bool
 	{
 		if (name == null) return false;
@@ -305,8 +312,10 @@ class UpdateChecker
 		if (hasArm64 && !hasArmv7) return false;
 		#end
 		return true;
+		#elseif linux
+		return low.indexOf('linux') >= 0 && (low.endsWith('.tar.xz') || low.endsWith('.zip'));
 		#elseif windows
-		return low.endsWith('.tar.xz') || low.endsWith('.zip');
+		return low.indexOf('linux') < 0 && (low.endsWith('.tar.xz') || low.endsWith('.zip'));
 		#else
 		return true;
 		#end
@@ -329,12 +338,12 @@ class UpdateChecker
 
 	static function checkLocalInstallSupportsDeltaPatch():Bool
 	{
-		#if windows
+		#if (windows || linux)
 		try
 		{
 			var exeDir = haxe.io.Path.directory(Sys.programPath());
 			if (exeDir == null || exeDir.length == 0) exeDir = Sys.getCwd();
-			var reqs:Array<String> = ['lime.ndll', 'plugins', 'assets/shared/weeks/weekList.txt'];
+			var reqs:Array<String> = #if windows ['lime.ndll', 'plugins', 'assets/shared/weeks/weekList.txt'] #else ['lime.ndll', 'assets/shared/weeks/weekList.txt'] #end;
 			for (r in reqs)
 			{
 				if (!FileSystem.exists(exeDir + '/' + r))
@@ -357,7 +366,7 @@ class UpdateChecker
 	{
 		var totalBad = 0;
 		var heavyBad = 0;
-		#if windows
+		#if (windows || linux)
 		if (manifest == null) return {totalBad: 0, heavyBad: 0};
 		try
 		{
@@ -374,6 +383,9 @@ class UpdateChecker
 					var pair:Array<Dynamic> = cast entry;
 					if (pair.length < 2 || pair[0] == null || pair[1] == null) continue;
 					var relPath = Std.string(pair[0]);
+					#if linux
+					if (relPath.toLowerCase().startsWith('plugins/') && relPath.toLowerCase().endsWith('.dll')) continue;
+					#end
 					var expectedSize:Float = Std.parseFloat(Std.string(pair[1]));
 					if (relPath.length == 0 || Math.isNaN(expectedSize) || expectedSize < 0) continue;
 					var inPatch = (pair.length >= 3 && Std.string(pair[2]) == '1');
@@ -547,6 +559,15 @@ class UpdateChecker
 				out.patchSizeBytes = patchObj.size != null ? Std.parseFloat(Std.string(patchObj.size)) : 0;
 			}
 			var platKey = Reflect.hasField(assets, 'windows') ? 'windows' : (IS_FULL_EDITION ? 'windows_full' : 'windows_lite');
+			#elseif linux
+			var patchObj:Dynamic = Reflect.field(assets, 'linux_patch');
+			if (patchObj != null && patchObj.url != null && Std.string(patchObj.url).startsWith('https://'))
+			{
+				out.patchAssetName = patchObj.name != null ? Std.string(patchObj.name) : '';
+				out.patchDownloadUrl = Std.string(patchObj.url);
+				out.patchSizeBytes = patchObj.size != null ? Std.parseFloat(Std.string(patchObj.size)) : 0;
+			}
+			var platKey = Reflect.hasField(assets, 'linux') ? 'linux' : '';
 			#elseif android
 			var abiKey = IS_FULL_EDITION
 				? (#if HXCPP_ARM64 'android_full_arm64' #else 'android_full_armv7' #end)
@@ -578,9 +599,9 @@ class UpdateChecker
 			return out;
 		}
 
-		var assetAudit = #if windows auditLocalAssets(m) #else {totalBad: 0, heavyBad: 0} #end;
+		var assetAudit = #if (windows || linux) auditLocalAssets(m) #else {totalBad: 0, heavyBad: 0} #end;
 		out.missingAssetCount = assetAudit.totalBad;
-		out.canUseDeltaPatch = #if windows (out.patchDownloadUrl.length > 0 && checkLocalInstallSupportsDeltaPatch() && assetAudit.heavyBad == 0) #else false #end;
+		out.canUseDeltaPatch = #if (windows || linux) (out.patchDownloadUrl.length > 0 && checkLocalInstallSupportsDeltaPatch() && assetAudit.heavyBad == 0) #else false #end;
 
 		if (tagCmp > 0)
 		{
@@ -598,7 +619,7 @@ class UpdateChecker
 				return out;
 			}
 		}
-		#if windows
+		#if (windows || linux)
 		// recover FULL/base asset integrity check: even on the latest version/commit, if local
 		// game assets are missing or outdated compared to the release manifest, offer a 1-click sync
 		if (assetAudit.totalBad > 0 && (out.directDownloadUrl.length > 0 || (out.canUseDeltaPatch && out.patchDownloadUrl.length > 0)))
@@ -662,6 +683,19 @@ class UpdateChecker
 						patchAssetTime = updEpoch;
 					}
 				}
+				#elseif linux
+				if (isLinuxPatchAsset(aName) && dlUrl.startsWith('https://'))
+				{
+					var isZip = aName.toLowerCase().endsWith('.zip');
+					var haveZip = out.patchAssetName.toLowerCase().endsWith('.zip');
+					if (out.patchDownloadUrl.length == 0 || (isZip && !haveZip))
+					{
+						out.patchAssetName = aName;
+						out.patchDownloadUrl = dlUrl;
+						out.patchSizeBytes = aSize;
+						patchAssetTime = updEpoch;
+					}
+				}
 				#end
 
 				if (matchesCurrentPlatformAsset(aName))
@@ -681,7 +715,7 @@ class UpdateChecker
 			}
 		}
 
-		out.canUseDeltaPatch = #if windows (out.patchDownloadUrl.length > 0 && checkLocalInstallSupportsDeltaPatch()) #else false #end;
+		out.canUseDeltaPatch = #if (windows || linux) (out.patchDownloadUrl.length > 0 && checkLocalInstallSupportsDeltaPatch()) #else false #end;
 
 		// compare release tags semantically (e.g. v4.4 > v4.3.2)
 		// if the local build is newer than the public release, never prompt a downgrade

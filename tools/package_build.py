@@ -126,7 +126,7 @@ def read_git_short_sha() -> str:
         return ""
 
 
-EXCLUDED_TOP_LEVEL = {"mods", "mods2", "modsBackup", "modsCache", "backups", "crash", "logs", "starRatingsCache.json", "changelog_cache.md", "modsList.txt", ".update_stage", "ulisegasengine", "uliengine"}
+EXCLUDED_TOP_LEVEL = {"mods", "mods2", "modsBackup", "modsCache", "backups", "crash", "logs", "replays", "starRatingsCache.json", "changelog_cache.md", "modsList.txt", ".update_stage", "ulisegasengine", "uliengine"}
 EXCLUDED_SUFFIXES = {".pdb", ".exp", ".lib", ".rar", ".7z", ".zip", ".xz", ".tmp"}
 
 # Static runtime DLLs unchanged across normal engine updates (kept intact locally during delta patches)
@@ -399,19 +399,38 @@ def patch_exe_stack(exe: Path, reserve: int = 32 * 1024 * 1024) -> None:
     print(f"[package_build] Stack reserve {cur} -> {reserve} for {exe.name}")
 
 
-def package_build(full: bool = True, patch: bool = False) -> int:
-    if not BIN_DIR.is_dir():
-        print(f"[package_build] Build directory not found: {BIN_DIR}", file=sys.stderr)
+def package_build(full: bool = True, patch: bool = False, platform: str = "windows") -> int:
+    plat = (platform or "windows").strip().lower()
+    if plat not in {"windows", "linux"}:
+        print(f"[package_build] Unsupported platform: {plat}", file=sys.stderr)
         return 1
-    patch_exe_stack(BIN_DIR / "UliEngine.exe")
+    is_linux = (plat == "linux")
+    bin_dir = (
+        Path(os.environ.get("ULI_LINUX_BIN_DIR") or str(ROOT / "export" / "release" / "linux" / "bin"))
+        if is_linux
+        else BIN_DIR
+    )
+    if not bin_dir.is_dir():
+        print(f"[package_build] Build directory not found: {bin_dir}", file=sys.stderr)
+        return 1
+    if not is_linux:
+        patch_exe_stack(bin_dir / "UliEngine.exe")
 
     ver = read_engine_version()
-    if patch:
-        ext = ".zip"
-        out_file = ROOT / "export" / "release" / "windows" / f"UliEngine-windows-{ver}-patch-DO-NOT-DOWNLOAD-THIS.zip"
+    if is_linux:
+        if patch:
+            ext = ".zip"
+            out_file = ROOT / "export" / "release" / "linux" / f"UliEngine-linux-{ver}-patch.zip"
+        else:
+            ext = ".tar.xz"
+            out_file = ROOT / "export" / "release" / "linux" / "UliEngine-linux-x64.tar.xz"
     else:
-        ext = ".tar.xz"
-        out_file = ROOT / "export" / "release" / "windows" / "UliEngine64bits.tar.xz"
+        if patch:
+            ext = ".zip"
+            out_file = ROOT / "export" / "release" / "windows" / f"UliEngine-windows-{ver}-patch-DO-NOT-DOWNLOAD-THIS.zip"
+        else:
+            ext = ".tar.xz"
+            out_file = ROOT / "export" / "release" / "windows" / "UliEngine64bits.tar.xz"
     out_file.parent.mkdir(parents=True, exist_ok=True)
     tmp_file = out_file.with_suffix(ext + ".tmp")
 
@@ -423,14 +442,14 @@ def package_build(full: bool = True, patch: bool = False) -> int:
     pruned_vlc_bytes = 0
     pruned_vlc_count = 0
 
-    for root, dirs, files in os.walk(BIN_DIR):
+    for root, dirs, files in os.walk(bin_dir):
         root_path = Path(root)
-        rel_root = root_path.relative_to(BIN_DIR)
+        rel_root = root_path.relative_to(bin_dir)
 
         if rel_root == Path("."):
             dirs[:] = sorted(
                 d for d in dirs
-                if not is_excluded_top_level(d) and (not patch or d.lower() not in PATCH_SKIP_TOP_DIRS or d.lower() == "plugins")
+                if not is_excluded_top_level(d) and (not patch or d.lower() not in PATCH_SKIP_TOP_DIRS or (not is_linux and d.lower() == "plugins"))
             )
         elif patch and len(rel_root.parts) == 1 and rel_root.parts[0].lower() == "plugins":
             dirs[:] = [d for d in sorted(dirs) if d.lower() == "codec"]
@@ -439,7 +458,7 @@ def package_build(full: bool = True, patch: bool = False) -> int:
 
         for filename in sorted(files):
             full_path = root_path / filename
-            rel_path = full_path.relative_to(BIN_DIR)
+            rel_path = full_path.relative_to(bin_dir)
             if not patch and rel_path == weeklist_rel:
                 if not full:
                     entries.append((rel_path, None))
@@ -450,7 +469,7 @@ def package_build(full: bool = True, patch: bool = False) -> int:
                     full_path = full_wl
                     saw_weeklist = True
 
-            if is_excluded_vlc_plugin(rel_path):
+            if not is_linux and is_excluded_vlc_plugin(rel_path):
                 pruned_vlc_count += 1
                 pruned_vlc_bytes += full_path.stat().st_size
                 continue
@@ -463,7 +482,7 @@ def package_build(full: bool = True, patch: bool = False) -> int:
         entries.append((weeklist_rel, None))
 
     if (full or patch) and FULL_ASSETS_DIR.is_dir():
-        # Guarantee every required file in assets/full_game/ is packaged even if BIN_DIR was built without -DFULL_ASSETS.
+        # Guarantee every required file in assets/full_game/ is packaged even if bin_dir was built without -DFULL_ASSETS.
         # For --patch, only include lightweight non-audio FULL updates (charts, icons, character/stage/week JSONs).
         seen_rel = {rel.as_posix().lower() for rel, _ in entries}
         for p in sorted(FULL_ASSETS_DIR.rglob("*")):
@@ -487,14 +506,26 @@ def package_build(full: bool = True, patch: bool = False) -> int:
             for rel_path, full_path in entries:
                 if full_path is None:
                     continue
-                # Keep legacy `UlisegasEngine/` root + `UlisegasEngine.exe` inside delta patch so older v2.2-v2.5.3
-                # PC updaters overwrite their running exe cleanly (which then self-migrates to UliEngine.exe on launch),
-                # while v2.5.3-1+ updaters rename it directly to UliEngine.exe inside the .bat before robocopy!
-                patch_rel = Path("UlisegasEngine.exe") if (len(rel_path.parts) == 1 and rel_path.name.lower() == "uliengine.exe") else rel_path
-                arcname = (Path("UlisegasEngine") / patch_rel).as_posix()
-                total_raw += full_path.stat().st_size
-                file_count += 1
-                zf.write(full_path, arcname=arcname)
+                if is_linux:
+                    arcname = (Path("UliEngine") / rel_path).as_posix()
+                    st = full_path.stat()
+                    total_raw += st.st_size
+                    file_count += 1
+                    zinfo = zipfile.ZipInfo(arcname)
+                    zinfo.compress_type = zipfile.ZIP_DEFLATED
+                    mode = 0o755 if (st.st_mode & 0o111) else 0o644
+                    zinfo.external_attr = (mode << 16)
+                    with full_path.open("rb") as fp:
+                        zf.writestr(zinfo, fp.read(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+                else:
+                    # Keep legacy `UlisegasEngine/` root + `UlisegasEngine.exe` inside delta patch so older v2.2-v2.5.3
+                    # PC updaters overwrite their running exe cleanly (which then self-migrates to UliEngine.exe on launch),
+                    # while v2.5.3-1+ updaters rename it directly to UliEngine.exe inside the .bat before robocopy!
+                    patch_rel = Path("UlisegasEngine.exe") if (len(rel_path.parts) == 1 and rel_path.name.lower() == "uliengine.exe") else rel_path
+                    arcname = (Path("UlisegasEngine") / patch_rel).as_posix()
+                    total_raw += full_path.stat().st_size
+                    file_count += 1
+                    zf.write(full_path, arcname=arcname)
     else:
         def write_tar_entries(fileobj):
             with tarfile.open(fileobj=fileobj, mode="w|") as tar:
@@ -645,6 +676,7 @@ def generate_update_manifest(update_name: str = "") -> int:
     base_dl = f"https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases/download/{ver}"
 
     win_dir = ROOT / "export" / "release" / "windows"
+    linux_dir = ROOT / "export" / "release" / "linux"
     apk_dir_main = ROOT / "export" / "release" / "android"
     apk_dir_alt = ROOT / "export" / "release" / "apks"
 
@@ -674,6 +706,13 @@ def generate_update_manifest(update_name: str = "") -> int:
         win_dir / f"UliEngine-windows-{ver}-patch.zip",
         win_dir / f"UlisegasEngine-windows-{ver}-patch.zip",
     )
+    linux_universal = first_existing(
+        linux_dir / "UliEngine-linux-x64.tar.xz",
+        linux_dir / f"UliEngine-linux-{ver}.tar.xz",
+    )
+    linux_patch_path = first_existing(
+        linux_dir / f"UliEngine-linux-{ver}-patch.zip",
+    )
 
     assets_obj = {}
     if win_universal.is_file():
@@ -692,6 +731,20 @@ def generate_update_manifest(update_name: str = "") -> int:
             "name": win_patch_path.name,
             "url": f"{base_dl}/{win_patch_path.name}",
             "size": win_patch_path.stat().st_size,
+        }
+
+    if linux_universal.is_file():
+        assets_obj["linux"] = {
+            "name": linux_universal.name,
+            "url": f"{base_dl}/{linux_universal.name}",
+            "size": linux_universal.stat().st_size,
+        }
+
+    if linux_patch_path.is_file():
+        assets_obj["linux_patch"] = {
+            "name": linux_patch_path.name,
+            "url": f"{base_dl}/{linux_patch_path.name}",
+            "size": linux_patch_path.stat().st_size,
         }
 
     if and_universal.is_file():
@@ -743,9 +796,10 @@ if __name__ == "__main__":
     parser.add_argument("--full", action="store_true", help="Kept for compatibility (unified build always includes full base game assets)")
     parser.add_argument("--lite", action="store_true", help="Explicitly exclude base game weeks/songs")
     parser.add_argument("--patch", action="store_true", help="Build compact smart delta patch archive for PC in-app updater")
+    parser.add_argument("--platform", default="windows", choices=["windows", "linux"], help="Target desktop platform to package")
     parser.add_argument("--manifest", action="store_true", help="Generate export/release/version.json")
     parser.add_argument("--name", default="", help="Optional custom update name shown in the in-game updater (empty = normal)")
     args = parser.parse_args()
     if args.manifest:
         raise SystemExit(generate_update_manifest(update_name=args.name))
-    raise SystemExit(package_build(full=(not args.lite), patch=args.patch))
+    raise SystemExit(package_build(full=(not args.lite), patch=args.patch, platform=args.platform))

@@ -387,11 +387,12 @@ jobs:
           THREADS="$(nproc)"
           export HXCPP_COMPILE_THREADS="$THREADS"
           haxelib run lime build linux -release -DFULL_ASSETS "-DHXCPP_COMPILE_THREADS=${THREADS}"
-          mkdir -p dist/linux staging/UliEngine
-          cp -a export/release/linux/bin/. staging/UliEngine/
-          chmod +x staging/UliEngine/UliEngine
-          XZ_OPT="-T0 -6" tar -C staging -cJf dist/linux/UliEngine-linux-x64.tar.xz UliEngine
-          ls -lh dist/linux/UliEngine-linux-x64.tar.xz
+          python3 tools/package_build.py --platform linux --full
+          python3 tools/package_build.py --platform linux --patch
+          mkdir -p dist/linux
+          cp -f export/release/linux/UliEngine-linux-x64.tar.xz dist/linux/
+          cp -f export/release/linux/UliEngine-linux-*-patch.zip dist/linux/
+          ls -lh dist/linux/
       - uses: actions/upload-artifact@v7
         with:
           name: release-linux

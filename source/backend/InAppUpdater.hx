@@ -26,6 +26,9 @@ typedef UpdaterProgress =
 	var usingPatch:Bool;
 }
 
+#if (linux && cpp)
+@:cppFileCode('#include <unistd.h>')
+#end
 class InAppUpdater
 {
 	#if sys
@@ -76,7 +79,7 @@ class InAppUpdater
 	public static function canSelfUpdate(info:UpdateCheckResult):Bool
 	{
 		if (info == null) return false;
-		#if (windows || android)
+		#if (windows || linux || android)
 		if (info.canUseDeltaPatch && info.patchDownloadUrl != null && info.patchDownloadUrl.startsWith('https://'))
 			return true;
 		return (info.directDownloadUrl != null && info.directDownloadUrl.startsWith('https://'));
@@ -181,7 +184,7 @@ class InAppUpdater
 		{
 			try { _jniStartUpdate(info.directDownloadUrl); } catch (e:Dynamic) { trace('[InAppUpdater] Android start error: $e'); }
 		}
-		#elseif windows
+		#elseif (windows || linux)
 		var usePatch:Bool = info.canUseDeltaPatch && info.patchDownloadUrl != null && info.patchDownloadUrl.startsWith('https://');
 		var targetUrl:String = usePatch ? info.patchDownloadUrl : info.directDownloadUrl;
 		var expectedSize:Float = usePatch ? info.patchSizeBytes : info.downloadSizeBytes;
@@ -217,12 +220,16 @@ class InAppUpdater
 
 		Thread.create(function()
 		{
+			#if windows
 			runWindowsUpdateWorker(targetUrl, expectedSize, usePatch);
+			#else
+			runLinuxUpdateWorker(targetUrl, expectedSize, usePatch);
+			#end
 		});
 		#end
 	}
 
-	#if windows
+	#if (windows || linux)
 	static function parseHttpsUrl(url:String):{host:String, port:Int, path:String}
 	{
 		if (url == null) return null;
@@ -462,11 +469,12 @@ class InAppUpdater
 					continue;
 				}
 
-				var outPath = extractDir + '\\' + norm.replace('/', '\\');
+				var outPath = #if windows (extractDir + '\\' + norm.replace('/', '\\')) #else (extractDir + '/' + norm) #end;
 				if (norm.endsWith('/'))
 				{
-					var dirPath = outPath.endsWith('\\') ? outPath.substr(0, outPath.length - 1) : outPath;
-					ensureParentDir(dirPath + '\\dummy');
+					var sep = #if windows '\\' #else '/' #end;
+					var dirPath = outPath.endsWith(sep) ? outPath.substr(0, outPath.length - 1) : outPath;
+					ensureParentDir(dirPath + sep + 'dummy');
 					done++;
 					continue;
 				}
@@ -498,6 +506,7 @@ class InAppUpdater
 
 	static function ensureParentDir(filePath:String)
 	{
+		#if windows
 		var norm = filePath.replace('/', '\\');
 		var lastSlash = norm.lastIndexOf('\\');
 		if (lastSlash <= 0) return;
@@ -517,6 +526,26 @@ class InAppUpdater
 				try { FileSystem.createDirectory(cur); } catch (_:Dynamic) {}
 			}
 		}
+		#else
+		var norm = filePath.replace('\\', '/');
+		var lastSlash = norm.lastIndexOf('/');
+		if (lastSlash < 0) return;
+		var dir = norm.substr(0, lastSlash);
+		if (dir.length == 0 || FileSystem.exists(dir)) return;
+
+		var parts = dir.split('/');
+		var cur = dir.startsWith('/') ? '/' : '';
+		for (i in 0...parts.length)
+		{
+			var seg = parts[i];
+			if (seg.length == 0) continue;
+			cur = (cur.length == 0 || cur == '/') ? (cur + seg) : (cur + '/' + seg);
+			if (!FileSystem.exists(cur))
+			{
+				try { FileSystem.createDirectory(cur); } catch (_:Dynamic) {}
+			}
+		}
+		#end
 	}
 
 	static function hasExtractedContent(dir:String):Bool
@@ -538,6 +567,180 @@ class InAppUpdater
 		try { FileSystem.createDirectory(dir); } catch (_:Dynamic) {}
 	}
 
+	#if linux
+	static function shQuote(s:String):String
+	{
+		if (s == null) return "''";
+		return "'" + s.replace("'", "'\\''") + "'";
+	}
+
+	static function extractLinuxTarWithFallback(archivePath:String, extractDir:String):{ok:Bool, error:String}
+	{
+		var errTxt = '';
+		var exitCode = -1;
+		try
+		{
+			var proc = new Process('tar', ['-xf', archivePath, '-C', extractDir]);
+			exitCode = proc.exitCode(true);
+			try { errTxt = proc.stderr.readAll().toString().trim(); } catch (_:Dynamic) {}
+			proc.close();
+			if (exitCode == 0 && hasExtractedContent(extractDir)) return {ok: true, error: ''};
+		}
+		catch (e:Dynamic)
+		{
+			errTxt = Std.string(e);
+		}
+		resetExtractDir(extractDir);
+		try
+		{
+			var pyCode = 'import sys,tarfile; tarfile.open(sys.argv[1],"r:xz").extractall(sys.argv[2])';
+			var pp = new Process('python3', ['-c', pyCode, archivePath, extractDir]);
+			var rc = pp.exitCode(true);
+			pp.close();
+			if (rc == 0 && hasExtractedContent(extractDir)) return {ok: true, error: ''};
+			resetExtractDir(extractDir);
+		}
+		catch (_:Dynamic) {}
+		return {ok: false, error: errTxt.length > 0 ? errTxt : 'tar exited with code $exitCode'};
+	}
+
+	static function runLinuxUpdateWorker(url:String, expectedSize:Float, usePatch:Bool)
+	{
+		try
+		{
+			var exePath = Sys.programPath();
+			var appDir = haxe.io.Path.directory(exePath);
+			if (appDir == null || appDir.length == 0) appDir = Sys.getCwd();
+			appDir = appDir.replace('\\', '/');
+			if (appDir.length > 1 && appDir.endsWith('/')) appDir = appDir.substr(0, appDir.length - 1);
+
+			var stageDir = appDir + '/.update_stage';
+			deleteDirRecursive(stageDir);
+			FileSystem.createDirectory(stageDir);
+
+			var isZipArchive = url.toLowerCase().indexOf('.zip') >= 0;
+			var archivePath = stageDir + (isZipArchive ? '/update.zip' : '/update.tar.xz');
+			var extractDir = stageDir + '/extracted';
+			FileSystem.createDirectory(extractDir);
+
+			var dl = downloadHttpsToFile(url, archivePath, expectedSize);
+			if (!dl.ok)
+			{
+				deleteDirRecursive(stageDir);
+				setProgress(p -> {
+					p.active = false;
+					p.phase = (dl.error == 'cancelled') ? 'cancelled' : 'error';
+					p.statusText = (dl.error == 'cancelled') ? 'Update cancelled.' : 'Download failed.';
+					p.error = (dl.error == 'cancelled') ? '' : dl.error;
+				});
+				return;
+			}
+
+			setProgress(p -> {
+				p.phase = 'extracting';
+				p.percent = isZipArchive ? 0 : 100;
+				p.statusText = 'Extracting update package (preserving mods & saves)...';
+			});
+
+			var extRes = isZipArchive
+				? extractZipNative(archivePath, extractDir)
+				: extractLinuxTarWithFallback(archivePath, extractDir);
+
+			if (isCancelled() || extRes.error == 'cancelled')
+			{
+				deleteDirRecursive(stageDir);
+				setProgress(p -> {
+					p.active = false;
+					p.phase = 'cancelled';
+					p.statusText = 'Update cancelled.';
+				});
+				return;
+			}
+
+			if (!extRes.ok)
+			{
+				deleteDirRecursive(stageDir);
+				setProgress(p -> {
+					p.active = false;
+					p.phase = 'error';
+					p.statusText = 'Failed to extract update archive.';
+					p.error = extRes.error;
+				});
+				return;
+			}
+
+			var srcRoot = extractDir;
+			if (FileSystem.exists(extractDir + '/UliEngine') && FileSystem.isDirectory(extractDir + '/UliEngine'))
+				srcRoot = extractDir + '/UliEngine';
+			else if (FileSystem.exists(extractDir + '/UlisegasEngine') && FileSystem.isDirectory(extractDir + '/UlisegasEngine'))
+				srcRoot = extractDir + '/UlisegasEngine';
+
+			var tempBase = Sys.getEnv('TMPDIR');
+			if (tempBase == null || tempBase.trim().length == 0 || !FileSystem.exists(tempBase))
+				tempBase = '/tmp';
+			tempBase = tempBase.replace('\\', '/');
+			if (tempBase.length > 1 && tempBase.endsWith('/')) tempBase = tempBase.substr(0, tempBase.length - 1);
+
+			var myPid:Int = 0;
+			#if (linux && cpp)
+			try { myPid = untyped __cpp__('(int)getpid()'); } catch (_:Dynamic) {}
+			#end
+			var shPath = tempBase + '/uli_apply_update_' + myPid + '.sh';
+			var curExeName = haxe.io.Path.withoutDirectory(exePath);
+			if (curExeName == null || curExeName.length == 0) curExeName = 'UliEngine';
+
+			var shContent = '#!/bin/sh\n'
+				+ 'SRC=' + shQuote(srcRoot) + '\n'
+				+ 'APP=' + shQuote(appDir) + '\n'
+				+ 'STAGE=' + shQuote(stageDir) + '\n'
+				+ 'PID=' + Std.string(myPid) + '\n'
+				+ 'OLDEXE=' + shQuote(curExeName) + '\n'
+				+ 'if [ "$$PID" -gt 0 ]; then\n'
+				+ '  i=0\n'
+				+ '  while kill -0 "$$PID" 2>/dev/null && [ "$$i" -lt 60 ]; do\n'
+				+ '    sleep 0.5\n'
+				+ '    i=$$((i + 1))\n'
+				+ '  done\n'
+				+ 'fi\n'
+				+ 'rm -rf "$$SRC/mods" "$$SRC/modsCache" "$$SRC/modsBackup" "$$SRC/crash" "$$SRC/logs" "$$SRC/replays" "$$SRC/modsList.txt" "$$SRC/starRatingsCache.json" "$$SRC/changelog_cache.md" "$$SRC/.update_stage"\n'
+				+ 'if [ -f "$$SRC/UliEngine" ]; then\n'
+				+ '  chmod +x "$$SRC/UliEngine" 2>/dev/null || true\n'
+				+ '  mv -f "$$SRC/UliEngine" "$$APP/UliEngine" 2>/dev/null || cp -f "$$SRC/UliEngine" "$$APP/UliEngine"\n'
+				+ '  chmod +x "$$APP/UliEngine" 2>/dev/null || true\n'
+				+ 'fi\n'
+				+ 'cp -af "$$SRC/." "$$APP/" 2>/dev/null || cp -rf "$$SRC/." "$$APP/"\n'
+				+ 'chmod +x "$$APP/UliEngine" 2>/dev/null || true\n'
+				+ 'LAUNCH="$$APP/UliEngine"\n'
+				+ '[ -x "$$LAUNCH" ] || LAUNCH="$$APP/$$OLDEXE"\n'
+				+ 'rm -rf "$$STAGE"\n'
+				+ 'cd "$$APP" && (setsid -f "$$LAUNCH" </dev/null >/dev/null 2>&1 || nohup "$$LAUNCH" </dev/null >/dev/null 2>&1 &)\n'
+				+ 'rm -f "$$0"\n';
+			File.saveContent(shPath, shContent);
+			try { Sys.command('chmod 755 ' + shQuote(shPath)); } catch (_:Dynamic) {}
+
+			setProgress(p -> {
+				p.phase = 'installing';
+				p.statusText = 'Installing & restarting Uli Engine...';
+			});
+
+			Sys.command('sh -c ' + shQuote('nohup sh ' + shQuote(shPath) + ' </dev/null >/dev/null 2>&1 &'));
+			Sys.sleep(0.25);
+			CrashRecoveryUtil.markCleanExit();
+			Sys.exit(0);
+		}
+		catch (e:Dynamic)
+		{
+			setProgress(p -> {
+				p.active = false;
+				p.phase = 'error';
+				p.statusText = 'Update error.';
+				p.error = Std.string(e);
+			});
+		}
+	}
+	#end
+
+	#if windows
 	static function extractPlainTarWithSystemTar(tarFile:String, extractDir:String):Bool
 	{
 		if (!FileSystem.exists(tarFile)) return false;
@@ -850,5 +1053,6 @@ class InAppUpdater
 			});
 		}
 	}
+	#end
 	#end
 }
