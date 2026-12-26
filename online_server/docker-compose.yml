@@ -1,0 +1,34 @@
+services:
+  uli-online:
+    build: .
+    container_name: uli-online-server
+    restart: unless-stopped
+    ports:
+      - "${PORT:-2567}:2567"
+    environment:
+      PORT: "2567"
+      DATA_DIR: /data
+      DATABASE_URL: "${DATABASE_URL:-}"
+      ENABLE_EMERGENCY_DROP: "${ENABLE_EMERGENCY_DROP:-0}"
+      EMERGENCY_DROP_HOST: "${EMERGENCY_DROP_HOST:-}"
+    volumes:
+      - ./data:/data
+
+  # Uncomment to run with PostgreSQL persistence instead of local JSON files:
+  # postgres:
+  #   image: postgres:16-alpine
+  #   restart: unless-stopped
+  #   environment:
+  #     POSTGRES_DB: ulionline
+  #     POSTGRES_USER: uli
+  #     POSTGRES_PASSWORD: change-me-strong-password
+  #   volumes:
+  #     - pgdata:/var/lib/postgresql/data
+  #   healthcheck:
+  #     test: ["CMD-SHELL", "pg_isready -U uli -d ulionline"]
+  #     interval: 10s
+  #     timeout: 5s
+  #     retries: 5
+
+# volumes:
+#   pgdata:

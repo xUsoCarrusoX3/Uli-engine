@@ -476,11 +476,12 @@ async function submitScore(account, body) {
   const chartRec = state.charts[chartHash];
   const adminOverrideRanked = false;
   const fairnessBlocked = !playFairness.ok && !adminOverrideRanked;
-  const ranked = fairnessBlocked ? false : isChartRanked(chartRec, cleanMirror);
+  const simStats = sim.simulated;
+  const keysInRankedRange = simStats.effectiveKeys >= 4 && simStats.effectiveKeys <= 9;
+  const ranked = (fairnessBlocked || !keysInRankedRange) ? false : isChartRanked(chartRec, cleanMirror);
   const before = getPlayerRankAndTotal(userLower);
 
   const scoreId = crypto.randomUUID();
-  const simStats = sim.simulated;
   const effFpMultiplier = adminOverrideRanked ? 1.0 : (playFairness.ok ? playFairness.fpMultiplier : 0);
   const adjustedPoints = fairnessBlocked
     ? 0
@@ -576,23 +577,28 @@ function sanitizePublicChart(chart) {
   };
 }
 
-function getLeaderboard(chartHash, page = 1, keysFilter = 0) {
+function getLeaderboard(chartHash, page = 1, keysFilter = 0, period = 'all') {
   const h = normalizeSha256(chartHash);
   if (!h) return { ok: false, error: 'Invalid chartHash' };
   const pageSize = 20;
   const p = Math.max(1, parseInt(page, 10) || 1);
   const k = parseInt(keysFilter, 10) || 0;
+  const pMode = (period === 'week' || period === 'month') ? period : 'all';
+  const sinceMs = pMode === 'week'
+    ? (Date.now() - 7 * 24 * 60 * 60 * 1000)
+    : (pMode === 'month' ? (Date.now() - 30 * 24 * 60 * 60 * 1000) : 0);
   const chart = state.charts[h] || null;
   const ranked = chart ? isChartRanked(chart, chart.mirrorUrl) : BASE_CHART_HASHES.has(h);
 
   const filtered = state.scores
-    .filter((s) => s.chartHash === h && (k <= 0 || s.keys === k))
+    .filter((s) => s.chartHash === h && (k <= 0 || s.keys === k) && (sinceMs === 0 || (Number(s.submittedAt) || 0) >= sinceMs))
     .sort((a, b) => b.points - a.points || b.accuracy - a.accuracy || a.misses - b.misses || b.score - a.score);
 
   const slice = filtered.slice((p - 1) * pageSize, p * pageSize);
   return {
     ok: true,
     chartHash: h,
+    period: pMode,
     ranked,
     chart: sanitizePublicChart(chart),
     total: filtered.length,
@@ -604,11 +610,14 @@ function getLeaderboard(chartHash, page = 1, keysFilter = 0) {
 function getTopPlayers(page = 1, category = 'all') {
   const pageSize = 25;
   const p = Math.max(1, parseInt(page, 10) || 1);
-  const sinceMs = category === 'week' ? (Date.now() - 7 * 24 * 60 * 60 * 1000) : 0;
+  const cat = (category === 'week' || category === 'month') ? category : 'all';
+  const sinceMs = cat === 'week'
+    ? (Date.now() - 7 * 24 * 60 * 60 * 1000)
+    : (cat === 'month' ? (Date.now() - 30 * 24 * 60 * 60 * 1000) : 0);
   const board = getRankedTotalsByPlayer(sinceMs);
   return {
     ok: true,
-    category,
+    category: cat,
     total: board.length,
     page: p,
     players: board.slice((p - 1) * pageSize, p * pageSize)

@@ -195,7 +195,10 @@ function computeChartHash(canonicalStr) {
 function isHazardNoteType(nt) {
   if (!nt) return false;
   const s = String(nt).toLowerCase();
-  return s.includes('hurt') || s.includes('mine') || s.includes('kill') || s.includes('death') || s.includes('bomb');
+  return s.includes('hurt') || s.includes('mine') || s.includes('kill') || s.includes('death')
+    || s.includes('bomb') || s.includes('chocolate') || s.includes('poison') || s.includes('spike')
+    || s.includes('trap') || s.includes('danger') || s.includes('no_hit') || s.includes('nohit')
+    || s.includes('dont_hit') || s.includes('donthit') || s.includes('unpressable');
 }
 
 /**
@@ -856,7 +859,7 @@ function resimulateReplay(canonicalObj, replay) {
     const pm = /^(\d+)k?$/.exec(rawPortKeys);
     if (pm) {
       const pk = parseInt(pm[1], 10);
-      if (pk >= 1 && pk <= 16) effectiveKeys = pk;
+      if (pk >= 4 && pk <= 9) effectiveKeys = pk;
     }
   }
   const targetSide = replay.opponent_mode ? 0 : 1;

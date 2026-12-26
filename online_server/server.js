@@ -4292,7 +4292,7 @@ const httpServer = http.createServer((req, res) => {
         hits.push(Date.now());
         emergencyDropIpHits.set(ip, hits);
         pruneEmergencyDrops();
-        const pubHost = sanitizeText(String(process.env.EMERGENCY_DROP_HOST || req.headers.host || 'ulisegas-online-singapore.onrender.com'), 96);
+        const pubHost = sanitizeText(String(process.env.EMERGENCY_DROP_HOST || req.headers.host || `localhost:${PORT}`), 96);
         res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
         res.end(`https://${pubHost}/api/drop/${id}\n`);
       } catch (_) {
@@ -4555,7 +4555,9 @@ const httpServer = http.createServer((req, res) => {
       const hash = uObj.searchParams.get('chartHash') || '';
       const page = uObj.searchParams.get('page') || '1';
       const keys = uObj.searchParams.get('keys') || '0';
-      const board = competitiveStore.getLeaderboard(hash, page, keys);
+      const periodRaw = String(uObj.searchParams.get('period') || 'all').toLowerCase();
+      const period = (periodRaw === 'week' || periodRaw === 'month') ? periodRaw : 'all';
+      const board = competitiveStore.getLeaderboard(hash, page, keys, period);
       send(board.ok ? 200 : 400, board);
       return;
     }
@@ -4563,7 +4565,8 @@ const httpServer = http.createServer((req, res) => {
     if (req.method === 'GET' && pathname === '/api/competitive/top-players') {
       if (!rl('compRead', 60, 60000)) return;
       const page = uObj.searchParams.get('page') || '1';
-      const category = uObj.searchParams.get('category') === 'week' ? 'week' : 'all';
+      const catRaw = String(uObj.searchParams.get('category') || 'all').toLowerCase();
+      const category = (catRaw === 'week' || catRaw === 'month') ? catRaw : 'all';
       send(200, competitiveStore.getTopPlayers(page, category));
       return;
     }
