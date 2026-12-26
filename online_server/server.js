@@ -4677,23 +4677,15 @@ const httpServer = http.createServer((req, res) => {
     return;
   }
 
-  const { activeCount, activeBytes } = getActiveTransferStats();
   res.writeHead(200);
   res.end(JSON.stringify({
     ok: true,
-    name: 'Ulisegas Online Server',
+    name: 'Uli Online Server',
     protocol: PROTOCOL_VERSION,
     latestVersion: latestReleaseManifest ? (latestReleaseManifest.displayVersion || latestReleaseManifest.version) : null,
-    latestCommit: latestReleaseManifest ? latestReleaseManifest.commit : null,
     maxPlayersPerRoom: MAX_ROOM_PLAYERS,
     clients: clients.size,
     rooms: countVisibleRooms(),
-    activeTransfers: activeCount,
-    queuedTransfers: transferQueue.length,
-    activeTransferMB: Math.round((activeBytes / 1048576) * 100) / 100,
-    maxTransferBudgetMB: Math.round(MAX_ACTIVE_TRANSFER_BYTES / 1048576),
-    accounts: accountStore.getStatusInfo(),
-        netStats: accountStore.getNetStats(),
     uptimeSec: Math.round(process.uptime())
   }));
 });
