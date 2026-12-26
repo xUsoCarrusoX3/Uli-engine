@@ -11321,6 +11321,8 @@ class CneSession {
 	var _onlineLockedDadChar:CneCharacter = null;
 	var _onlineLockedBfStrumLine:CneStrumLine = null;
 	var _onlineLockedDadStrumLine:CneStrumLine = null;
+	var _onlinePrimaryOppLine:CneStrumLine = null;
+	var _onlinePrimaryPlrLine:CneStrumLine = null;
 	public var vsliceHoldCovers:FlxTypedGroup<CneHoldCover> = null;
 	var _activeHoldCovers:Map<CneStrum, CneHoldCover> = new Map();
 	var _uiGraphicCache:Map<String, FlxGraphic> = new Map();
@@ -12337,6 +12339,25 @@ class CneSession {
 		var dadPosKey:String = 'dad';
 		var bfOrigName:String = 'bf';
 		var dadOrigName:String = 'dad';
+		_onlinePrimaryOppLine = null;
+		_onlinePrimaryPlrLine = null;
+
+		var primaryOppIdx:Int = -1;
+		var primaryPlrIdx:Int = -1;
+		var fallbackOppIdx:Int = -1;
+		var fallbackPlrIdx:Int = -1;
+		for (idx => slData in SONG.strumLines) {
+			if (slData == null) continue;
+			if (slData.type == OPPONENT) {
+				if (fallbackOppIdx < 0) fallbackOppIdx = idx;
+				if (primaryOppIdx < 0 && slData.visible != false) primaryOppIdx = idx;
+			} else if (slData.type == PLAYER) {
+				if (fallbackPlrIdx < 0) fallbackPlrIdx = idx;
+				if (primaryPlrIdx < 0 && slData.visible != false) primaryPlrIdx = idx;
+			}
+		}
+		if (primaryOppIdx < 0) primaryOppIdx = fallbackOppIdx;
+		if (primaryPlrIdx < 0) primaryPlrIdx = fallbackPlrIdx;
 
 		for (idx => slData in SONG.strumLines) {
 			if (slData == null) continue;
@@ -12345,6 +12366,13 @@ class CneSession {
 			if (opponentMode) {
 				if (role == OPPONENT) isPlrSide = true;
 				else if (role == PLAYER) isPlrSide = false;
+			}
+			// In online matches, only the single primary strumline for the local player's role is playable;
+			// hidden/secondary strumlines (e.g. visible:false helper characters) stay CPU-driven so one player
+			// never controls or broadcasts duplicate hits for multiple strumlines/characters.
+			if (isOnline) {
+				var localPrimaryIdx:Int = opponentMode ? primaryOppIdx : primaryPlrIdx;
+				isPlrSide = (idx == localPrimaryIdx);
 			}
 			var isCpu = !isPlrSide;
 			var posKey:String = (slData.position != null) ? slData.position : (role == 0 ? 'dad' : (role == 1 ? 'boyfriend' : 'girlfriend'));
@@ -12418,6 +12446,8 @@ class CneSession {
 				}
 			}
 			strumLines.add(sl);
+			if (idx == primaryOppIdx && _onlinePrimaryOppLine == null) _onlinePrimaryOppLine = sl;
+			if (idx == primaryPlrIdx && _onlinePrimaryPlrLine == null) _onlinePrimaryPlrLine = sl;
 			if (role == PLAYER && boyfriend != null && boyfriend.onlineSkinLocked && _onlineLockedBfChar == null) {
 				_onlineLockedBfChar = boyfriend;
 				_onlineLockedBfStrumLine = sl;
@@ -12432,7 +12462,7 @@ class CneSession {
 			for (op in online.OnlineManager.getActivePlayers()) {
 				if (op == null || op.slotIndex < 1) continue;
 				var mainRef:CneCharacter = op.bfSide ? boyfriend : dad;
-				var slTarget:CneStrumLine = getStrumLineByRole(op.bfSide ? PLAYER : OPPONENT);
+				var slTarget:CneStrumLine = getPrimaryOnlineStrumLine(op.bfSide ? PLAYER : OPPONENT);
 				if (mainRef == null || slTarget == null) continue;
 				var exSkin:String = (online.OnlineManager.matchAllowSkins && online.OnlineManager.shouldDisplayPlayerSkin(op.id) && op.skin != null) ? op.skin.trim() : '';
 				var exPosKey:String = op.bfSide ? bfPosKey : dadPosKey;
@@ -12675,6 +12705,7 @@ class CneSession {
 		}
 		updateHealthBarUI(0.0);
 		initOnlineIfActive();
+		ensureOverlayCamerasOrder();
 		online.competitive.CompetitiveReplay.activeRecorder = null;
 		try {
 			var cOnline = online.OnlineManager.isInMatch();
@@ -12730,10 +12761,66 @@ class CneSession {
 		if (FlxG.game != null) FlxG.game.setFilters([]);
 	}
 
+	inline function getPrimaryOnlineStrumLine(role:Int):CneStrumLine {
+		var cached = (role == PLAYER) ? _onlinePrimaryPlrLine : ((role == OPPONENT) ? _onlinePrimaryOppLine : null);
+		return (cached != null) ? cached : getStrumLineByRole(role);
+	}
+
 	inline function isRemoteOpponentStrumLine(sl:CneStrumLine):Bool {
 		if (sl == null || !sl.cpu || sl.data == null) return false;
 		if (!online.OnlineManager.isInMatch() || !online.OnlineManager.hasRemoteOpponent()) return false;
-		return sl.data.type == (opponentMode ? PLAYER : OPPONENT);
+		var target = getPrimaryOnlineStrumLine(opponentMode ? PLAYER : OPPONENT);
+		return (target != null) ? (sl == target) : (sl.data.type == (opponentMode ? PLAYER : OPPONENT));
+	}
+
+	// Keep online chat toast camera above stage/character cameras (below camHUD) and keep
+	// camHitbox/camMobile strictly at the top even when CNE scripts remove/re-add cameras.
+	function ensureOverlayCamerasOrder() {
+		if (host == null || host.paused || host.subState != null) return;
+		if (FlxG.cameras == null || FlxG.cameras.list == null) return;
+		var list = FlxG.cameras.list;
+		if (list.length == 0) return;
+
+		@:privateAccess {
+			var chatCam = host.camOnlineChat;
+			var hudCam = host.camHUD;
+			var gameCam = host.camGame;
+			if (chatCam != null && hudCam != null) {
+				var chatIdx = list.indexOf(chatCam);
+				var hudIdx = list.indexOf(hudCam);
+				var gameIdx = (gameCam != null) ? list.indexOf(gameCam) : -1;
+				if (chatIdx >= 0 && hudIdx >= 0 && hudIdx > gameIdx && chatIdx != hudIdx - 1) {
+					var tail:Array<FlxCamera> = [];
+					var tailDefs:Array<Bool> = [];
+					for (i in hudIdx...list.length) {
+						var c = list[i];
+						if (c == null || c == chatCam || c == host.camHitbox || c == host.camMobile) continue;
+						tail.push(c);
+						tailDefs.push(FlxG.cameras.defaults != null && FlxG.cameras.defaults.contains(c));
+					}
+					FlxG.cameras.remove(chatCam, false);
+					for (c in tail) FlxG.cameras.remove(c, false);
+					FlxG.cameras.add(chatCam, false);
+					for (i in 0...tail.length) FlxG.cameras.add(tail[i], tailDefs[i]);
+				}
+			}
+
+			var mobCam = host.camMobile;
+			if (mobCam != null && list.indexOf(mobCam) >= 0) {
+				var hitCam = host.camHitbox;
+				if (hitCam != null && list.indexOf(hitCam) >= 0) {
+					if (list.length < 2 || list[list.length - 2] != hitCam || list[list.length - 1] != mobCam) {
+						FlxG.cameras.remove(hitCam, false);
+						FlxG.cameras.remove(mobCam, false);
+						FlxG.cameras.add(hitCam, false);
+						FlxG.cameras.add(mobCam, false);
+					}
+				} else if (list[list.length - 1] != mobCam) {
+					FlxG.cameras.remove(mobCam, false);
+					FlxG.cameras.add(mobCam, false);
+				}
+			}
+		}
 	}
 
 	inline function getLocalOnlineChar():CneCharacter {
@@ -12985,7 +13072,7 @@ class CneSession {
 			if (d == null) return;
 			var isOppositeSide:Bool = (d.bfSide == null) ? true : ((d.bfSide == true) != online.OnlineManager.playsAsBF());
 			if (isOppositeSide) {
-				var oppLine = getStrumLineByRole(opponentMode ? PLAYER : OPPONENT);
+				var oppLine = getPrimaryOnlineStrumLine(opponentMode ? PLAYER : OPPONENT);
 				if (oppLine != null && oppLine.keyCount > 0 && oppLine.members != null && oppLine.members.length > 0) {
 					var raw:Int = Std.int(d.data != null ? d.data : 0);
 					var nid:Int = ((raw % oppLine.keyCount) + oppLine.keyCount) % oppLine.keyCount;
@@ -13028,7 +13115,7 @@ class CneSession {
 			if (d == null) return;
 			var isOppositeSide:Bool = (d.bfSide == null) ? true : ((d.bfSide == true) != online.OnlineManager.playsAsBF());
 			if (isOppositeSide) {
-				var oppLine = getStrumLineByRole(opponentMode ? PLAYER : OPPONENT);
+				var oppLine = getPrimaryOnlineStrumLine(opponentMode ? PLAYER : OPPONENT);
 				if (oppLine != null && oppLine.keyCount > 0) {
 					var raw:Int = Std.int(d.data != null ? d.data : 0);
 					var nid:Int = ((raw % oppLine.keyCount) + oppLine.keyCount) % oppLine.keyCount;
@@ -13061,7 +13148,7 @@ class CneSession {
 			if (d == null || d.anim == null || d.data == null) return;
 			var isOppositeSide:Bool = (d.bfSide == null) ? true : ((d.bfSide == true) != online.OnlineManager.playsAsBF());
 			if (!isOppositeSide) return;
-			var oppLine = getStrumLineByRole(opponentMode ? PLAYER : OPPONENT);
+			var oppLine = getPrimaryOnlineStrumLine(opponentMode ? PLAYER : OPPONENT);
 			if (oppLine == null || oppLine.members == null || oppLine.members.length == 0) return;
 			var raw:Int = Std.int(d.data);
 			var nid:Int = ((raw % oppLine.members.length) + oppLine.members.length) % oppLine.members.length;
@@ -13383,6 +13470,7 @@ class CneSession {
 		CneGlobalScript.call('update', _elapsedArg);
 		if (traceNow) backend.DebugTrace.code('CNE:U3_SUP');
 		superUpdate();
+		ensureOverlayCamerasOrder();
 
 		if (paused) {
 			scripts.call('postUpdate', _elapsedArg);
