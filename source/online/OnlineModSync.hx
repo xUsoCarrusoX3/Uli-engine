@@ -3811,10 +3811,39 @@ class OnlineModSync
 		function addMediaAcrossSubs(raw:String)
 		{
 			if (raw == null) return;
-			var s = backend.VSliceModCompat.stripLibraryPrefix(raw).trim().replace('\\', '/');
-			while (s.startsWith('/')) s = s.substr(1);
+			var rawClean = backend.VSliceModCompat.stripLibraryPrefix(raw).trim().replace('\\', '/');
+			while (rawClean.startsWith('/')) rawClean = rawClean.substr(1);
+			if (rawClean.length == 0) return;
+			var hadTrailingSlash = rawClean.endsWith('/');
+			var s = rawClean;
+			while (s.endsWith('/')) s = s.substr(0, s.length - 1);
 			if (s.length == 0) return;
 			var sl = s.toLowerCase();
+
+			// dynamic directory prefixes used in scripts, e.g. Paths.image('ui/popup/frasco/' + ...), 'efectos/' + ...
+			if (hadTrailingSlash && sl.length >= 2)
+			{
+				var genericDirs = ['images', 'sounds', 'music', 'videos', 'data', 'scripts', 'characters', 'songs', 'stages', 'shared', 'preload', 'fonts', 'shaders', 'weeks'];
+				if (!genericDirs.contains(sl) && !sl.startsWith('data/') && !sl.startsWith('songs/') && !sl.startsWith('scripts/')
+					&& !sl.startsWith('images/characters') && !sl.startsWith('characters/'))
+				{
+					var isImgSub = sl.startsWith('images/');
+					var isSndSub = sl.startsWith('sounds/') || sl.startsWith('music/') || sl.startsWith('videos/');
+					if (isImgSub || isSndSub)
+					{
+						addDirAcrossSubs(s, false);
+					}
+					else
+					{
+						addDirAcrossSubs('images/$s', false);
+						addDirAcrossSubs('sounds/$s', false);
+						addDirAcrossSubs('music/$s', false);
+						addDirAcrossSubs('videos/$s', false);
+					}
+				}
+				return;
+			}
+
 			addAcrossSubs(s);
 			addImageAcrossSubs(s);
 
@@ -3842,6 +3871,49 @@ class OnlineModSync
 			addAcrossSubs('shaders/$baseNoExt.frag');
 			addAcrossSubs('shaders/$baseNoExt.vert');
 			addAcrossSubs('fonts/$s');
+
+			// dynamic filename prefixes, e.g. 'bendy/Damage0' + i, 'bendy/flash' + i, 'cup/attacks/chaser' + i
+			var lastSlash = baseNoExt.lastIndexOf('/');
+			if (lastSlash > 0 && lastSlash < baseNoExt.length - 1)
+			{
+				var dirPart = baseNoExt.substr(0, lastSlash);
+				var stemLow = baseNoExt.substr(lastSlash + 1).toLowerCase();
+				var dirLow = dirPart.toLowerCase();
+				if (stemLow.length >= 4 && !dirLow.startsWith('characters') && !dirLow.startsWith('data') && !dirLow.startsWith('songs'))
+				{
+					var matchedDirect = false;
+					for (sp in subPrefixes)
+					{
+						if (lowerMap.exists((sp + 'images/' + baseNoExt + '.png').toLowerCase())
+							|| lowerMap.exists((sp + 'sounds/' + baseNoExt + '.ogg').toLowerCase())
+							|| lowerMap.exists((sp + 'music/' + baseNoExt + '.ogg').toLowerCase()))
+						{
+							matchedDirect = true;
+							break;
+						}
+					}
+					if (!matchedDirect)
+					{
+						for (kind in ['images', 'sounds', 'music'])
+						{
+							for (sp in subPrefixes)
+							{
+								var bucket = dirPrefixes.get((sp + kind + '/' + dirPart).toLowerCase());
+								if (bucket == null) continue;
+								for (cand in bucket)
+								{
+									var cBase = cand.substr(cand.lastIndexOf('/') + 1).toLowerCase();
+									if (!cBase.startsWith(stemLow)) continue;
+									if (cBase.endsWith('.png') || cBase.endsWith('.xml') || cBase.endsWith('.txt')
+										|| cBase.endsWith('.ogg') || cBase.endsWith('.wav'))
+										addRel(cand, false);
+								}
+							}
+						}
+					}
+				}
+			}
+
 			if (!baseNoExt.contains('/') && baseNoExt.length >= 2 && baseNoExt.length <= 64)
 			{
 				addImageAcrossSubs('icons/$baseNoExt');
@@ -3853,6 +3925,18 @@ class OnlineModSync
 					{
 						addChar(baseNoExt);
 						break;
+					}
+					var dynNsRel = lowerMap.get((sp + 'data/notestyles/$baseNoExt.json').toLowerCase());
+					if (dynNsRel != null && !selected.exists(dynNsRel))
+					{
+						addRel(dynNsRel, false);
+						try
+						{
+							var dynNsTxt = File.getContent(rootDir + '/' + dynNsRel);
+							for (tok in extractQuotedStrings(dynNsTxt))
+								addImageAcrossSubs(tok);
+						}
+						catch (_:Dynamic) {}
 					}
 				}
 			}
@@ -4311,7 +4395,7 @@ class OnlineModSync
 			var low = rel.toLowerCase();
 			var sub = low.startsWith('shared/') ? low.substr(7) : (low.startsWith('preload/') ? low.substr(8) : low);
 			if (!sub.endsWith('.hxc') && !sub.endsWith('.hx')) continue;
-			var isHelper = sub.startsWith('scripts/modules/') || sub.startsWith('source/');
+			var isHelper = sub.startsWith('scripts/modules/') || sub.startsWith('source/') || !sub.contains('/');
 			if (!isHelper) continue;
 			if (sub.indexOf('freeplay') >= 0 || sub.indexOf('result') >= 0 || sub.indexOf('ending') >= 0
 				|| sub.indexOf('gallery') >= 0 || sub.indexOf('menu') >= 0 || sub.indexOf('option') >= 0
