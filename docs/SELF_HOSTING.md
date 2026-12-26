@@ -112,16 +112,31 @@ x-uli-token: <session-token>
 | Method | Path | Auth | Parameters / Body |
 |---|---|---|---|
 | `GET` | `/api/competitive/chart/<chartHash>` | Public | Returns canonical chart metadata and ranked eligibility |
-| `GET` | `/api/competitive/leaderboard` | Public | Query: `chartHash` (required), `page` (default `1`), `keys` (default `0` = all), `period` (`all` \| `week` \| `month`, default `all`) |
+| `GET` | `/api/competitive/leaderboard` | Public | Query: `chartHash` (required), `page` (default `1`), `keys` (default `0` = all), `period` (`all` \| `week` \| `month`, default `all`), `side` (`all` \| `bf` \| `dad`, default `all`) |
 | `GET` | `/api/competitive/top-players` | Public | Query: `page` (default `1`), `category` (`all` \| `week` \| `month`) |
 | `GET` | `/api/competitive/replay/<scoreId>` | Public | Returns verified replay JSON |
 | `GET` | `/api/competitive/comments` | Public | Query: `targetType` (`chart` \| `score`), `targetId`, `page` |
-| `POST` | `/api/competitive/score/submit` | `x-uli-token` | Replay payload + `chart_hash` (or `canonical_chart`), `song`, `difficulty`, `mod_url`, `gameplay_modifiers`, `inputs`. Re-simulated server-side before saving. |
+| `POST` | `/api/competitive/score/submit` | `x-uli-token` | Replay payload + `chart_hash` (or `canonical_chart`), `song`, `difficulty`, `mod_url` (or `modURL`), `gameplay_modifiers` (object or array), `inputs`. Re-simulated server-side before saving. |
 | `POST` | `/api/competitive/mod-index` | `x-uli-token` | `{ modUrl, chartHashes, modGroups? }` — registers chart hashes for a GameBanana or Google Drive URL |
 | `POST` | `/api/competitive/mod-match` | Public | `{ chartHashes }` — resolves a registered mod mirror URL from local chart hashes |
 | `POST` | `/api/competitive/comments` | `x-uli-token` | `{ targetType, targetId, text, at? }` |
 | `POST` | `/api/competitive/comments/delete` | `x-uli-token` | `{ commentId }` (users can delete their own comments) |
 | `POST` | `/api/competitive/report` | `x-uli-token` | `{ targetType, targetId, reason }` |
+
+### Server Manifest & Compatibility Endpoints
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| `GET` | `/api/server-info` | Public | Declarative server branding, theme colors, rules URL, mod search URL, and feature flags (configured via env vars; never executes remote code) |
+| `GET` | `/api/user/info?name=<user>` | Public | Safe public profile (`name`, `bio`, `points`, `globalRank`, `avgAccuracy`, `profileHue`, `avatarUrl`, `wins`, `matches`, `joinedAt`, `lastSeenAt`) |
+| `POST` | `/api/account/profile-hue` | `x-uli-token` | Sets profile color hue (`0–360`) |
+| `GET` | `/api/top/song` | Public | Compat alias (`song`, `strum=1|2`, `page` 0-based, `category=all|week|month`, `keys`) |
+| `GET` | `/api/top/players` | Public | Compat alias (`page` 0-based, `category=all|week|month`) |
+| `GET` | `/api/score/replay?id=<scoreId>` | Public | Compat alias returning verified replay JSON |
+| `GET` | `/api/front` | Public | Recent global wall messages + live server counts |
+| `POST` | `/api/sez` | `x-uli-token` | Posts a sanitized plain-text message (max 240 chars, cooldown 8s) |
+| `GET` | `/api/search/mods?q=&page=` | Public | Searches indexed `https://` mod URLs on this server |
+
+- Optional legacy `Authorization: Basic <user:token>` header support can be enabled per self-hosted server with `ENABLE_LEGACY_BASIC_AUTH=1`.
 
 ### Example: Fetching Weekly Leaderboard
 ```bash

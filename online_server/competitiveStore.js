@@ -419,7 +419,7 @@ async function submitScore(account, body) {
   pruneCooldownMap(userChartCooldown, CHART_UPLOAD_COOLDOWN_MS * 4, now);
   userChartCooldown.set(userLower, now);
 
-  const cleanMirror = sanitizeMirrorUrl(body.mod_url || body.modUrl || '');
+  const cleanMirror = sanitizeMirrorUrl(body.mod_url || body.modUrl || body.modURL || '');
   const audioHash = normalizeSha256(body.audio_hash || body.audioHash || '');
   const existingChart = state.charts[chartHash];
   const isBaseChart = BASE_CHART_HASHES.has(chartHash);
@@ -577,13 +577,14 @@ function sanitizePublicChart(chart) {
   };
 }
 
-function getLeaderboard(chartHash, page = 1, keysFilter = 0, period = 'all') {
+function getLeaderboard(chartHash, page = 1, keysFilter = 0, period = 'all', side = 'all') {
   const h = normalizeSha256(chartHash);
   if (!h) return { ok: false, error: 'Invalid chartHash' };
   const pageSize = 20;
   const p = Math.max(1, parseInt(page, 10) || 1);
   const k = parseInt(keysFilter, 10) || 0;
   const pMode = (period === 'week' || period === 'month') ? period : 'all';
+  const sMode = (side === 'bf' || side === 'dad') ? side : 'all';
   const sinceMs = pMode === 'week'
     ? (Date.now() - 7 * 24 * 60 * 60 * 1000)
     : (pMode === 'month' ? (Date.now() - 30 * 24 * 60 * 60 * 1000) : 0);
@@ -591,7 +592,10 @@ function getLeaderboard(chartHash, page = 1, keysFilter = 0, period = 'all') {
   const ranked = chart ? isChartRanked(chart, chart.mirrorUrl) : BASE_CHART_HASHES.has(h);
 
   const filtered = state.scores
-    .filter((s) => s.chartHash === h && (k <= 0 || s.keys === k) && (sinceMs === 0 || (Number(s.submittedAt) || 0) >= sinceMs))
+    .filter((s) => s.chartHash === h
+      && (k <= 0 || s.keys === k)
+      && (sinceMs === 0 || (Number(s.submittedAt) || 0) >= sinceMs)
+      && (sMode === 'all' || (sMode === 'dad' ? s.opponentMode === true : s.opponentMode !== true)))
     .sort((a, b) => b.points - a.points || b.accuracy - a.accuracy || a.misses - b.misses || b.score - a.score);
 
   const slice = filtered.slice((p - 1) * pageSize, p * pageSize);
@@ -599,6 +603,7 @@ function getLeaderboard(chartHash, page = 1, keysFilter = 0, period = 'all') {
     ok: true,
     chartHash: h,
     period: pMode,
+    side: sMode,
     ranked,
     chart: sanitizePublicChart(chart),
     total: filtered.length,

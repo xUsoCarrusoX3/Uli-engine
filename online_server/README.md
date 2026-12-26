@@ -10,8 +10,11 @@ Full architecture, HTTP API, WebSocket protocol, storage schema, and reverse-pro
 - **Competitive Leaderboards per Chart**:
   - Deterministic chart canonicalization & SHA-256 hashing (`competitive.js`).
   - Anti-cheat replay re-simulation (Psych timing windows scaled by `playbackRate`, modifier checks, 4–9K ranked key cap, hazard note filtering).
-  - Chart leaderboards filtered by period: **`all` (ALL TIME)**, **`week` (WEEKLY / 7 days)**, **`month` (MONTHLY / 30 days)**, plus optional `keys` filter.
+  - Chart leaderboards filtered by period: **`all` (ALL TIME)**, **`week` (WEEKLY / 7 days)**, **`month` (MONTHLY / 30 days)**, plus optional `keys` and `side` (`bf`/`dad`/`all`) filters.
   - Global/period player rankings (`top-players`), mod URL indexing/matching, replay `.json.gz` storage, comments, and reports.
+- **Server Manifest & Compatibility API**:
+  - Public metadata & read/write aliases (`GET /api/server-info`, `/api/user/info`, `/api/top/song`, `/api/top/players`, `/api/score/replay`, `/api/front`, `/api/sez`, `/api/search/mods`, `POST /api/account/profile-hue`).
+  - Optional `ENABLE_LEGACY_BASIC_AUTH=1` for `Authorization: Basic <user:token>` on self-hosted nodes.
 - **Host-to-Guest Mod Streaming**: P2P coordination with chunked WebSocket relay fallback and optional ephemeral `.upak` HTTP drop.
 - **Zero-dependency persistence**: Works out of the box with local disk JSON/gzip (`DATA_DIR`) or optional PostgreSQL (`DATABASE_URL`).
 

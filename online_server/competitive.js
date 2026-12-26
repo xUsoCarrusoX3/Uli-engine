@@ -452,9 +452,23 @@ function calcFPv4(accuracy, misses, songDensity, notesHit, maxCombo) {
   return Math.floor(fp);
 }
 
+function normalizeModifiersMap(mods) {
+  if (!mods) return {};
+  if (Array.isArray(mods)) {
+    const out = {};
+    for (const item of mods) {
+      if (item && typeof item === 'object' && item.key !== undefined) {
+        out[String(item.key)] = item.value;
+      }
+    }
+    return out;
+  }
+  return (typeof mods === 'object') ? mods : {};
+}
+
 function validateModifiers(mods, claimedAccuracy) {
   const reasons = [];
-  const m = (mods && typeof mods === 'object') ? mods : {};
+  const m = normalizeModifiersMap(mods);
   const oc = String(m.overchart || 'Off').trim().toLowerCase();
   if (oc !== '' && oc !== 'off' && oc !== '0') reasons.push('overchart_modifier');
   if (m.botplay === true) reasons.push('botplay');

@@ -10,6 +10,7 @@ const { WebSocketServer } = require('ws');
 const accountStore = require('./accountStore');
 const competitive = require('./competitive');
 const competitiveStore = require('./competitiveStore');
+const { createCompatHandler } = require('./compatRoutes');
 
 // Ephemeral Tier-3 emergency `.upak` bundle relay (enabled when ENABLE_EMERGENCY_DROP=1)
 const EMERGENCY_DROP_ENABLED = process.env.ENABLE_EMERGENCY_DROP === '1';
@@ -4201,10 +4202,19 @@ function checkBugReportRateLimit(ip) {
   return null;
 }
 
+const handleCompatRequest = createCompatHandler({
+  accountStore,
+  competitiveStore,
+  checkIpRateLimit,
+  getClientIp,
+  protocolVersion: PROTOCOL_VERSION,
+  getLiveStats: () => ({ clients: clients.size, rooms: countVisibleRooms() })
+});
+
 const httpServer = http.createServer((req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-uli-token');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-uli-token, Authorization');
   res.setHeader('Content-Type', 'application/json');
 
   if (req.method === 'OPTIONS') {
@@ -4501,6 +4511,8 @@ const httpServer = http.createServer((req, res) => {
     return;
   }
 
+  if (handleCompatRequest(req, res)) return;
+
   if (req.url && req.url.startsWith('/api/competitive/')) {
     const uObj = new URL(req.url, 'http://localhost');
     const pathname = uObj.pathname;
@@ -4557,7 +4569,9 @@ const httpServer = http.createServer((req, res) => {
       const keys = uObj.searchParams.get('keys') || '0';
       const periodRaw = String(uObj.searchParams.get('period') || 'all').toLowerCase();
       const period = (periodRaw === 'week' || periodRaw === 'month') ? periodRaw : 'all';
-      const board = competitiveStore.getLeaderboard(hash, page, keys, period);
+      const sideRaw = String(uObj.searchParams.get('side') || 'all').toLowerCase();
+      const side = (sideRaw === 'bf' || sideRaw === 'dad') ? sideRaw : 'all';
+      const board = competitiveStore.getLeaderboard(hash, page, keys, period, side);
       send(board.ok ? 200 : 400, board);
       return;
     }
