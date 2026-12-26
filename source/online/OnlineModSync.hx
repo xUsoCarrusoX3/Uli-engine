@@ -7276,6 +7276,20 @@ class OnlineModSync
 		return false;
 	}
 
+	static function isReusableMirrorMediaFile(relPath:String):Bool
+	{
+		if (relPath == null || relPath.length == 0) return false;
+		var low = relPath.replace('\\', '/').toLowerCase();
+		if (low.startsWith('_online_skins/')) return false;
+		return low.endsWith('.png') || low.endsWith('.jpg') || low.endsWith('.jpeg')
+			|| low.endsWith('.webp') || low.endsWith('.bmp')
+			|| low.endsWith('.ogg') || low.endsWith('.wav') || low.endsWith('.mp3') || low.endsWith('.flac')
+			|| low.endsWith('.mp4') || low.endsWith('.webm') || low.endsWith('.mov')
+			|| low.endsWith('.mkv') || low.endsWith('.vdim')
+			|| low.endsWith('.ttf') || low.endsWith('.otf') || low.endsWith('.fnt')
+			|| low.endsWith('.xml');
+	}
+
 	public static function diffManifestAsync(
 		modFolder:String,
 		songPath:String,
@@ -7283,7 +7297,8 @@ class OnlineModSync
 		isTemporaryCache:Bool,
 		streamOptimized:Bool,
 		onDone:ModDiffResult->Void,
-		streamOptExtreme:Bool = false
+		streamOptExtreme:Bool = false,
+		hostMirrorUrl:String = ''
 	)
 	{
 		Thread.create(function()
@@ -7303,6 +7318,10 @@ class OnlineModSync
 			var cacheRoot = getGuestTargetRoot(safeMod, true);
 			var permRoot = resolveExistingSubdirCI(mobile.StorageUtil.getModsDirectory(), safeMod);
 			var hasPermFolder = (safeMod != BASE_ONLINE_MOD_FOLDER) && FileSystem.exists(permRoot) && FileSystem.isDirectory(permRoot);
+			var localMirrorUrl = hasPermFolder ? online.mods.GameBananaClient.getLocalModUrl(safeMod) : '';
+			var remoteMirrorUrl = (hostMirrorUrl != null && hostMirrorUrl.length > 0) ? online.mods.GameBananaClient.sanitizeMirrorUrl(hostMirrorUrl) : '';
+			var sameMirrorMod = (hasPermFolder && localMirrorUrl.length > 0 && remoteMirrorUrl.length > 0
+				&& localMirrorUrl.toLowerCase() == remoteMirrorUrl.toLowerCase());
 
 			var manifestSet:Map<String, Bool> = new Map();
 			for (entry in manifest)
@@ -7344,6 +7363,8 @@ class OnlineModSync
 							var okCrc = okSize && (entry.c == null || entry.c.length == 0 || computeFileCrc(permAbs) == entry.c);
 							if (!okCrc && entry.c != null && entry.c.length > 0 && isTextLikeFile(entry.p))
 								okCrc = matchesTextNormalizedCrc(permAbs, entry.s, entry.c);
+							if (!okCrc && sameMirrorMod && st.size > 0 && isReusableMirrorMediaFile(entry.p))
+								okCrc = true;
 							if (okCrc)
 							{
 								permMatches[i] = true;
@@ -7440,18 +7461,9 @@ class OnlineModSync
 										matches = true;
 								}
 							}
-							var canFallbackRawCrc = !streamOptimized;
-							if (streamOptimized)
-							{
-								var lowP = entry.p.toLowerCase();
-								var modeMutable = lowP.endsWith('.png') || lowP.endsWith('.xml') || lowP.endsWith('.ogg')
-									|| (streamOptExtreme && lowP.startsWith('characters/') && lowP.endsWith('.json'))
-									|| backend.optimizer.OnlineVideoOptimizer.isVideoRelPath(lowP);
-								canFallbackRawCrc = !modeMutable;
-							}
-							if (!matches && canFallbackRawCrc && st.size == entry.s && (entry.c == null || entry.c.length == 0 || computeFileCrc(abs) == entry.c))
+							if (!matches && st.size == entry.s && (entry.c == null || entry.c.length == 0 || computeFileCrc(abs) == entry.c))
 								matches = true;
-							if (!matches && canFallbackRawCrc && entry.c != null && entry.c.length > 0 && isTextLikeFile(entry.p) && matchesTextNormalizedCrc(abs, entry.s, entry.c))
+							if (!matches && entry.c != null && entry.c.length > 0 && isTextLikeFile(entry.p) && matchesTextNormalizedCrc(abs, entry.s, entry.c))
 								matches = true;
 						}
 					}

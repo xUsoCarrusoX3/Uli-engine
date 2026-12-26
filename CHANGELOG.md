@@ -1,3 +1,10 @@
+# Uli Engine v5.5.1
+
+## Highlights
+- [FIX] Fixed Online UI cache self-eviction crash (`FlxImageFrame.hx:196`) in Character Studio, room tooltips, and voice icons
+- [FIX] Fixed online mod sync re-downloading files when both players share the same GameBanana / Google Drive mod or already cached exact files
+- [UPD] Made Online Room chat bubbles more compact and grouped consecutive messages so more messages fit at once
+
 # Uli Engine v5.5
 
 ## Highlights

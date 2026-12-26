@@ -257,7 +257,7 @@ class MiuixUI
 					_roundedGfxKeys.splice(scanIdx, 1);
 					_roundedGfxCache.remove(candKey);
 				}
-				else if (og.useCount <= 0)
+				else if (candKey != key && og != g && og.useCount <= 0)
 				{
 					_roundedGfxKeys.splice(scanIdx, 1);
 					_roundedGfxCache.remove(candKey);

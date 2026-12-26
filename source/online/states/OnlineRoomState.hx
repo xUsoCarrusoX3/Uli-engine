@@ -5787,9 +5787,9 @@ class OnlineRoomState extends MusicBeatState
 
 		// Concept A clean open chat area directly inside frosted glass card (rounded bubbles inside chatBubblesGroup)
 		_chatBoxX = rightX + 14;
-		_chatBoxY = dockY + 42;
+		_chatBoxY = dockY + 39;
 		_chatBoxW = rightW - 28;
-		_chatBoxH = dockH - 92;
+		_chatBoxH = dockH - 85;
 		chatBubblesGroup = new FlxGroup();
 		add(chatBubblesGroup);
 		chatFeedTxt = MiuixUI.makeText(rightX + 20, dockY + 44, rightW - 40, '', 11, OnlineUiKit.TXT_PRIMARY, false, LEFT, camUI);
@@ -12743,6 +12743,13 @@ function spawnIsolatedLobbyChar(
 
 				var isSelf:Bool = (e.from != null && OnlineManager.myId != null && e.from == OnlineManager.myId);
 				var senderDisp:String = OnlineManager.resolveDisplayName(e.from, e.name, e.isAccount, e.displayName);
+				var sameAsPrev:Bool = false;
+				if (!isSelf && i >= 0 && log[i] != null && !log[i].system)
+				{
+					var pe = log[i];
+					sameAsPrev = (pe.from != null && e.from != null && pe.from == e.from);
+				}
+				var showSender:Bool = !isSelf && !sameAsPrev && senderDisp != null && senderDisp.length > 0;
 
 				// Detect single-emoji messages and inline :emoji: codes (renders real emoji bitmaps!)
 				var trimmedCode:String = displayTxt.trim().toLowerCase();
@@ -12753,20 +12760,20 @@ function spawnIsolatedLobbyChar(
 				}
 				if (singleEm != null)
 				{
-					var emSz = 22;
+					var emSz = 18;
 					var emGfx = OnlineEmojiUtil.getEmojiGraphic(singleEm.id, emSz);
 					if (emGfx != null)
 					{
-						var bw = 44;
-						var bh = 32;
-						var nameH:Float = isSelf ? 0.0 : 14.0;
+						var bw = 36;
+						var bh = 25;
+						var nameH:Float = showSender ? 11.0 : 0.0;
 						if (cursorY - (bh + nameH) < minY) break;
 						var bx:Float = isSelf ? (_chatBoxX + _chatBoxW - bw) : _chatBoxX;
 						var by:Float = cursorY - bh;
 						var bSpr = new FlxSprite(bx, by);
 						var bgCol:Int = isSelf ? 0xEE2B7BF6 : (OnlineUiKit.isDarkMode ? 0x2EFFFFFF : 0x1E0F172A);
 						var bdCol:Int = isSelf ? 0x44B4D4FF : (OnlineUiKit.isDarkMode ? 0x38FFFFFF : 0x260F172A);
-						var bgGfx = MiuixUI.getCachedRoundedGraphic(bw, bh, bgCol, 15, bdCol, 1.0);
+						var bgGfx = MiuixUI.getCachedRoundedGraphic(bw, bh, bgCol, 12, bdCol, 1.0);
 						if (bgGfx != null) bSpr.loadGraphic(bgGfx);
 						bSpr.antialiasing = true;
 						bSpr.scrollFactor.set();
@@ -12777,14 +12784,14 @@ function spawnIsolatedLobbyChar(
 						emSpr.scrollFactor.set();
 						emSpr.cameras = [camUI];
 						chatBubblesGroup.add(emSpr);
-						if (!isSelf && senderDisp != null && senderDisp.length > 0)
+						if (showSender)
 						{
 							var nmCol:Int = (e.color != null && e.color.trim().length > 0)
 								? (FlxColor.fromString(e.color.trim()) != null ? FlxColor.fromString(e.color.trim()) : 0xFF7DD3FC)
 								: 0xFF7DD3FC;
-							chatBubblesGroup.add(MiuixUI.makeText(bx + 4, by - 14, bw + 60, senderDisp, 9, nmCol, true, LEFT, camUI));
+							chatBubblesGroup.add(MiuixUI.makeText(bx + 4, by - 12, bw + 60, senderDisp, 9, nmCol, true, LEFT, camUI));
 						}
-						cursorY = by - nameH - 6;
+						cursorY = by - nameH - 3;
 						continue;
 					}
 				}
@@ -12828,9 +12835,9 @@ function spawnIsolatedLobbyChar(
 				var mTw:Float = (msgTxt.textField != null && msgTxt.textField.textWidth > 0) ? (msgTxt.textField.textWidth * mSx) : (outMsg.length * 6.0);
 				var mTh:Float = (msgTxt.textField != null && msgTxt.textField.textHeight > 0) ? (msgTxt.textField.textHeight * mSy) : 14.0;
 
-				var bw = Std.int(Math.min(maxBubW, Math.max(44, Math.ceil(mTw + 22))));
-				var bh = Std.int(Math.max(25, Math.ceil(mTh + 11)));
-				var nameH:Float = isSelf ? 0.0 : 14.0;
+				var bw = Std.int(Math.min(maxBubW, Math.max(40, Math.ceil(mTw + 20))));
+				var bh = Std.int(Math.max(21, Math.ceil(mTh + 6)));
+				var nameH:Float = showSender ? 11.0 : 0.0;
 				var needH:Float = bh + nameH;
 				if (cursorY - needH < minY) { msgTxt.destroy(); break; }
 
@@ -12840,7 +12847,7 @@ function spawnIsolatedLobbyChar(
 				var bSpr = new FlxSprite(bx, by);
 				var bgCol:Int = isSelf ? 0xEE2B7BF6 : (OnlineUiKit.isDarkMode ? 0x2EFFFFFF : 0x1E0F172A);
 				var bdCol:Int = isSelf ? 0x44B4D4FF : (OnlineUiKit.isDarkMode ? 0x38FFFFFF : 0x260F172A);
-				var bgGfx = MiuixUI.getCachedRoundedGraphic(bw, bh, bgCol, Math.min(13, bh * 0.5), bdCol, 1.0);
+				var bgGfx = MiuixUI.getCachedRoundedGraphic(bw, bh, bgCol, Math.min(11, bh * 0.5), bdCol, 1.0);
 				if (bgGfx != null) bSpr.loadGraphic(bgGfx);
 				bSpr.antialiasing = true;
 				bSpr.scrollFactor.set();
@@ -12882,16 +12889,16 @@ function spawnIsolatedLobbyChar(
 					}
 				}
 
-				if (!isSelf && senderDisp != null && senderDisp.length > 0)
+				if (showSender)
 				{
 					var nmCol:Int = (e.color != null && e.color.trim().length > 0)
 						? (FlxColor.fromString(e.color.trim()) != null ? FlxColor.fromString(e.color.trim()) : 0xFF7DD3FC)
 						: 0xFF7DD3FC;
-					var nmTxt = MiuixUI.makeText(bx + 4, by - 14, bw + 60, senderDisp, 9, nmCol, true, LEFT, camUI);
+					var nmTxt = MiuixUI.makeText(bx + 4, by - 12, bw + 60, senderDisp, 9, nmCol, true, LEFT, camUI);
 					chatBubblesGroup.add(nmTxt);
 				}
 
-				cursorY = by - nameH - 6;
+				cursorY = by - nameH - 3;
 			}
 			return;
 		}

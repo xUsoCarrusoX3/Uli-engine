@@ -224,7 +224,7 @@ class OnlineUiKit
 					_gfxOrder.splice(scanIdx, 1);
 					_gfxCache.remove(candKey);
 				}
-				else if (og.useCount <= 0)
+				else if (candKey != key && og != g && og.useCount <= 0)
 				{
 					_gfxOrder.splice(scanIdx, 1);
 					_gfxCache.remove(candKey);

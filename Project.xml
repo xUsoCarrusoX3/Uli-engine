@@ -2,7 +2,7 @@
 <project>
 	<!-- _________________________ Application Settings _________________________ -->
 
-	<app title="Uli Engine" file="UliEngine" packageName="com.ulisegas.ulisegasengine" package="com.ulisegas.ulisegasengine" main="Main" version="5.5.0" company="Ulisegas" />
+	<app title="Uli Engine" file="UliEngine" packageName="com.ulisegas.ulisegasengine" package="com.ulisegas.ulisegasengine" main="Main" version="5.5.1" company="Ulisegas" />
 
 	<!--Switch Export with Unique ApplicationID and Icon-->
 	<set name="APP_ID" value="0x0100f6c013bbc000" />
@@ -62,7 +62,7 @@
 
 	<!--Mobile-specific-->
 	<window if="mobile" orientation="landscape" fullscreen="true" width="0" height="0" resizable="false"/>
-	<config:android target-sdk-version="33" min-sdk-version="24" install-location="auto" />
+	<config:android target-sdk-version="33" min-sdk-version="21" install-location="auto" />
 	<template path="templates/android/build.gradle" rename="build.gradle" if="android" />
 	<template path="templates/android/app/build.gradle" rename="app/build.gradle" if="android" />
 	<template path="templates/android/gradle.properties" rename="gradle.properties" if="android" />
@@ -253,4 +253,6 @@
 	<icon path="art/icons/icon32.png" size='32'/>
 	<icon path="art/icons/icon64.png" size='64'/>
 	<icon path="art/icons/iconOG.png" />
+
+	<postbuild cmd="python tools/package_build.py" if="windows" unless="debug || no_package" />
 </project>

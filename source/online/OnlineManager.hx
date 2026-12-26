@@ -3026,7 +3026,7 @@ class OnlineManager
 							sendJson({t: 'modStatus', state: 'error', percent: 0});
 							if (onRoomUpdated != null) onRoomUpdated();
 						}
-					}, meta.streamExt);
+					}, meta.streamExt, currentMatchMirrorUrl);
 				});
 			});
 		}
@@ -6210,7 +6210,7 @@ class OnlineManager
 								}
 								sendJson({t: 'modRequest', files: diffRes.missing});
 								if (onRoomUpdated != null) onRoomUpdated();
-							}, meta.streamExt);
+							}, meta.streamExt, currentMatchMirrorUrl);
 						});
 					});
 					if (onRoomUpdated != null) onRoomUpdated();
@@ -6720,7 +6720,7 @@ class OnlineManager
 				if (onSyncNotice != null) onSyncNotice(_syncFailureNotice);
 				if (onRoomUpdated != null) onRoomUpdated();
 			}
-		}, streamExt);
+		}, streamExt, mirrorUrl);
 		#end
 	}
 
