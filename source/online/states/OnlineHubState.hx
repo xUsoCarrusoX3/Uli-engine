@@ -41,7 +41,9 @@ class OnlineHubState extends MusicBeatState
 	static inline var VIEW_CHARTS:Int = 1;
 	static inline var VIEW_PLAYERS:Int = 2;
 	static inline var VIEW_PROFILE:Int = 3;
-	static inline var VIEW_CHART:Int = 4;
+	public static inline var VIEW_CHART:Int = 4;
+
+	public static var pendingMismatchModal:{sc:Dynamic, modUrl:String, hadDifferentPort:Bool} = null;
 
 	static inline var ONLINE_PER_PAGE:Int = 16;
 
@@ -365,16 +367,21 @@ class OnlineHubState extends MusicBeatState
 		_lastAvatarVer = OnlineAvatarManager.version;
 		super.create();
 
+		var mm = pendingMismatchModal;
+		pendingMismatchModal = null;
 		if (_initialView == VIEW_PROFILE && _initialUser.length > 0)
 			openProfileView(_initialUser, false);
 		else if (_initialView == VIEW_CHART && _initialChartHash.length > 0)
-			openChartView(_initialChartHash, _initialSong, _initialDiff, '', false);
+			openChartView(_initialChartHash, _initialSong, _initialDiff, (mm != null && mm.modUrl != null) ? mm.modUrl : '', false);
 		else if (_initialView == VIEW_CHARTS)
 			switchView(VIEW_CHARTS, false);
 		else if (_initialView == VIEW_PLAYERS)
 			switchView(VIEW_PLAYERS, false);
 		else
 			switchView(VIEW_HOME, false);
+
+		if (mm != null && mm.sc != null)
+			openMissingModModal(mm.sc, mm.modUrl != null ? mm.modUrl : '', mm.hadDifferentPort);
 	}
 
 	function buildNavBar()
@@ -1508,12 +1515,14 @@ class OnlineHubState extends MusicBeatState
 
 	// ===================== ACTIONS: REPLAY, DOWNLOAD, REPORT =====================
 
-	function launchHubReplay(sc:Dynamic, rep:Dynamic)
+	function launchHubReplay(sc:Dynamic, rep:Dynamic, ?modUrl:String = '')
 	{
 		if (sc == null || rep == null) return;
 		var sName = Std.string(sc.song != null ? sc.song : 'Unknown');
 		var sDiff = Std.string(sc.difficulty != null ? sc.difficulty : 'Normal');
 		var cHash = Std.string(sc.chartHash != null ? sc.chartHash : '');
+		var mUrl = (modUrl != null && modUrl.trim().length > 0) ? modUrl.trim() : Std.string(sc.modUrl != null ? sc.modUrl : '');
+		if (mUrl.length == 0 && _chartMirror.length > 0 && cHash == _chartHash) mUrl = _chartMirror;
 		FreeplayState.currentCategory = null;
 		FreeplayState.currentModFilter = null;
 		FreeplayState.favoritesOnly = false;
@@ -1522,7 +1531,9 @@ class OnlineHubState extends MusicBeatState
 			song: sName,
 			difficulty: sDiff,
 			chartHash: cHash,
-			replay: rep
+			replay: rep,
+			modUrl: mUrl,
+			scoreObj: sc
 		};
 		MusicBeatState.switchState(new FreeplayState());
 	}
@@ -1652,7 +1663,7 @@ class OnlineHubState extends MusicBeatState
 		}
 	}
 
-	function openMissingModModal(sc:Dynamic, modUrl:String)
+	function openMissingModModal(sc:Dynamic, modUrl:String, differentPort:Bool = false)
 	{
 		clearModal();
 		_modalOpen = true;
@@ -1666,7 +1677,9 @@ class OnlineHubState extends MusicBeatState
 		var mx = FlxG.width * 0.5 - mw * 0.5;
 		var my = FlxG.height * 0.5 - mh * 0.5;
 		_modalGroup.add(MiuixUI.makeRoundedSprite(mx, my, mw, mh, OnlineUiKit.isDarkMode ? 0xF4151A28 : 0xFAFFFFFF, 20, 0x38FFFFFF, 1.0, _camModal));
-		_modalGroup.add(makeTxt(mx + 28, my + 24, mw - 56, txt('Chart Not Installed', 'Canción no instalada'), 18, textPrimary(), true, LEFT, _camModal));
+		_modalGroup.add(makeTxt(mx + 28, my + 24, mw - 56,
+			differentPort ? txt('Different Chart Port', 'Puerto de chart distinto') : txt('Chart Not Installed', 'Canción no instalada'),
+			18, textPrimary(), true, LEFT, _camModal));
 		_modalGroup.add(makeTxt(mx + 28, my + 56, mw - 56, sName + '  (' + Std.string(sc.difficulty) + ')', 13, 0xFF93C5FD, true, LEFT, _camModal));
 
 		var details = txt('Player: ', 'Jugador: ') + pName
@@ -1677,9 +1690,13 @@ class OnlineHubState extends MusicBeatState
 			+ (sc.verdict != null && Std.string(sc.verdict).length > 0 ? ('  ·  ' + Std.string(sc.verdict)) : '');
 		_modalGroup.add(makeTxt(mx + 28, my + 86, mw - 56, details, 12, textSecondary(), false, LEFT, _camModal));
 
-		var msg = (modUrl != null && modUrl.length > 0)
-			? txt('Download the mod first to watch this replay, or submit a report below.', 'Descarga el mod para ver este replay o envía un reporte aquí abajo.')
-			: txt('No download link is registered for this chart. You can still report the score.', 'Esta canción no tiene enlace registrado. Igual puedes reportar el puntaje.');
+		var msg = differentPort
+			? ((modUrl != null && modUrl.length > 0)
+				? txt('You have a different port/chart of this song installed. Download the exact mod to watch this replay.', 'Tienes otro port/chart de esta canción instalado. Descarga el mod exacto para ver este replay.')
+				: txt('You have a different port/chart installed, and no download link is registered for this chart.', 'Tienes otro port/chart instalado y no hay enlace registrado para este chart.'))
+			: ((modUrl != null && modUrl.length > 0)
+				? txt('Download the mod first to watch this replay, or submit a report below.', 'Descarga el mod para ver este replay o envía un reporte aquí abajo.')
+				: txt('No download link is registered for this chart. You can still report the score.', 'Esta canción no tiene enlace registrado. Igual puedes reportar el puntaje.'));
 		_modalGroup.add(makeTxt(mx + 28, my + 142, mw - 56, msg, 11, textMuted(), false, LEFT, _camModal));
 
 		var by = my + mh - 58;
