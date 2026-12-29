@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -511,101 +512,144 @@ def package_build(full: bool = True, patch: bool = False, platform: str = "windo
     # Sort by file extension first so LZMA2 solid stream groups similar binaries/JSONs/XMLs for tighter lossless compression
     entries.sort(key=lambda item: (item[0].suffix.lower(), item[0].as_posix()))
 
+    strip_bin = shutil.which("strip") if is_linux else None
+    stripped_count = 0
+    stripped_saved_bytes = 0
+    strip_ctx = tempfile.TemporaryDirectory(prefix="uli_strip_") if strip_bin else None
+    if strip_ctx is not None:
+        strip_root = Path(strip_ctx.name)
+        new_entries: list[tuple[Path, Path | None]] = []
+        for rel_path, full_path in entries:
+            if full_path is not None and (
+                full_path.name == "UliEngine"
+                or full_path.suffix.lower() == ".ndll"
+                or ".so" in full_path.name.lower()
+            ):
+                try:
+                    with full_path.open("rb") as fp:
+                        is_elf = fp.read(4) == b"\x7fELF"
+                except OSError:
+                    is_elf = False
+                if is_elf:
+                    staged = strip_root / rel_path
+                    staged.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(full_path, staged)
+                    orig_sz = staged.stat().st_size
+                    res = subprocess.run(
+                        [strip_bin, "--strip-unneeded", str(staged)],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+                    if res.returncode == 0:
+                        new_sz = staged.stat().st_size
+                        stripped_count += 1
+                        stripped_saved_bytes += max(0, orig_sz - new_sz)
+                        full_path = staged
+            new_entries.append((rel_path, full_path))
+        entries = new_entries
+
     total_raw = 0
     file_count = 0
 
-    if patch:
-        with zipfile.ZipFile(tmp_file, mode="w", compression=zipfile.ZIP_DEFLATED, compresslevel=9, strict_timestamps=False) as zf:
-            for rel_path, full_path in entries:
-                if full_path is None:
-                    continue
-                if is_linux:
-                    arcname = (Path("UliEngine") / rel_path).as_posix()
-                    st = full_path.stat()
-                    total_raw += st.st_size
-                    file_count += 1
-                    zinfo = zipfile.ZipInfo(arcname)
-                    zinfo.compress_type = zipfile.ZIP_DEFLATED
-                    mode = 0o755 if (st.st_mode & 0o111) else 0o644
-                    zinfo.external_attr = (mode << 16)
-                    with full_path.open("rb") as fp:
-                        zf.writestr(zinfo, fp.read(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
-                else:
-                    # Keep legacy `UlisegasEngine/` root + `UlisegasEngine.exe` inside delta patch so older v2.2-v2.5.3
-                    # PC updaters overwrite their running exe cleanly (which then self-migrates to UliEngine.exe on launch),
-                    # while v2.5.3-1+ updaters rename it directly to UliEngine.exe inside the .bat before robocopy!
-                    patch_rel = Path("UlisegasEngine.exe") if (len(rel_path.parts) == 1 and rel_path.name.lower() == "uliengine.exe") else rel_path
-                    arcname = (Path("UlisegasEngine") / patch_rel).as_posix()
-                    total_raw += full_path.stat().st_size
-                    file_count += 1
-                    zf.write(full_path, arcname=arcname)
-    else:
-        def write_tar_entries(fileobj):
-            with tarfile.open(fileobj=fileobj, mode="w|") as tar:
-                mods_info = tarfile.TarInfo(name="UliEngine/mods")
-                mods_info.type = tarfile.DIRTYPE
-                mods_info.mode = 0o755
-                tar.addfile(mods_info)
-
+    try:
+        if patch:
+            with zipfile.ZipFile(tmp_file, mode="w", compression=zipfile.ZIP_DEFLATED, compresslevel=9, strict_timestamps=False) as zf:
                 for rel_path, full_path in entries:
-                    arcname = (Path("UliEngine") / rel_path).as_posix()
                     if full_path is None:
-                        info = tarfile.TarInfo(name=arcname)
-                        info.size = 0
-                        info.mode = 0o644
-                        tar.addfile(info)
+                        continue
+                    if is_linux:
+                        arcname = (Path("UliEngine") / rel_path).as_posix()
+                        st = full_path.stat()
+                        total_raw += st.st_size
+                        file_count += 1
+                        zinfo = zipfile.ZipInfo(arcname)
+                        zinfo.compress_type = zipfile.ZIP_DEFLATED
+                        mode = 0o755 if (st.st_mode & 0o111) else 0o644
+                        zinfo.external_attr = (mode << 16)
+                        with full_path.open("rb") as fp:
+                            zf.writestr(zinfo, fp.read(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
                     else:
-                        tar.add(full_path, arcname=arcname, recursive=False)
-
-        for rel_path, full_path in entries:
-            file_count += 1
-            if full_path is not None:
-                total_raw += full_path.stat().st_size
-
-        def find_xz_binary():
-            cand = shutil.which("xz")
-            if cand:
-                return cand
-            for p in [
-                r"C:\Program Files\Git\ucrt64\bin\xz.exe",
-                r"C:\Program Files\Git\mingw64\bin\xz.exe",
-                r"C:\Program Files\Git\usr\bin\xz.exe",
-                r"C:\msys64\ucrt64\bin\xz.exe",
-                r"C:\msys64\usr\bin\xz.exe",
-                r"C:\ProgramData\chocolatey\bin\xz.exe",
-            ]:
-                if os.path.isfile(p):
-                    return p
-            return None
-
-        xz_bin = find_xz_binary()
-        if xz_bin:
-            with tmp_file.open("wb") as out_fp:
-                proc = subprocess.Popen(
-                    [xz_bin, "-T0", "-9", "-e", "--x86", "--lzma2=preset=9e", "-c", "-"],
-                    stdin=subprocess.PIPE,
-                    stdout=out_fp,
-                )
-                write_tar_entries(proc.stdin)
-                proc.stdin.close()
-                rc = proc.wait()
-                if rc != 0:
-                    raise RuntimeError(f"xz compression failed with exit code {rc}")
+                        # Keep legacy `UlisegasEngine/` root + `UlisegasEngine.exe` inside delta patch so older v2.2-v2.5.3
+                        # PC updaters overwrite their running exe cleanly (which then self-migrates to UliEngine.exe on launch),
+                        # while v2.5.3-1+ updaters rename it directly to UliEngine.exe inside the .bat before robocopy!
+                        patch_rel = Path("UlisegasEngine.exe") if (len(rel_path.parts) == 1 and rel_path.name.lower() == "uliengine.exe") else rel_path
+                        arcname = (Path("UlisegasEngine") / patch_rel).as_posix()
+                        total_raw += full_path.stat().st_size
+                        file_count += 1
+                        zf.write(full_path, arcname=arcname)
         else:
-            preset_env = os.environ.get("ULI_LZMA_PRESET", "6").strip().lower()
-            if preset_env == "9e":
-                preset_val = 9 | lzma.PRESET_EXTREME
+            def write_tar_entries(fileobj):
+                with tarfile.open(fileobj=fileobj, mode="w|") as tar:
+                    mods_info = tarfile.TarInfo(name="UliEngine/mods")
+                    mods_info.type = tarfile.DIRTYPE
+                    mods_info.mode = 0o755
+                    tar.addfile(mods_info)
+
+                    for rel_path, full_path in entries:
+                        arcname = (Path("UliEngine") / rel_path).as_posix()
+                        if full_path is None:
+                            info = tarfile.TarInfo(name=arcname)
+                            info.size = 0
+                            info.mode = 0o644
+                            tar.addfile(info)
+                        else:
+                            tar.add(full_path, arcname=arcname, recursive=False)
+
+            for rel_path, full_path in entries:
+                file_count += 1
+                if full_path is not None:
+                    total_raw += full_path.stat().st_size
+
+            def find_xz_binary():
+                cand = shutil.which("xz")
+                if cand:
+                    return cand
+                for p in [
+                    r"C:\Program Files\Git\ucrt64\bin\xz.exe",
+                    r"C:\Program Files\Git\mingw64\bin\xz.exe",
+                    r"C:\Program Files\Git\usr\bin\xz.exe",
+                    r"C:\msys64\ucrt64\bin\xz.exe",
+                    r"C:\msys64\usr\bin\xz.exe",
+                    r"C:\ProgramData\chocolatey\bin\xz.exe",
+                ]:
+                    if os.path.isfile(p):
+                        return p
+                return None
+
+            xz_bin = find_xz_binary()
+            if xz_bin:
+                with tmp_file.open("wb") as out_fp:
+                    proc = subprocess.Popen(
+                        [xz_bin, "-T0", "-9", "-e", "--x86", "--lzma2=preset=9e", "-c", "-"],
+                        stdin=subprocess.PIPE,
+                        stdout=out_fp,
+                    )
+                    write_tar_entries(proc.stdin)
+                    proc.stdin.close()
+                    rc = proc.wait()
+                    if rc != 0:
+                        raise RuntimeError(f"xz compression failed with exit code {rc}")
             else:
-                try:
-                    preset_val = max(1, min(9, int(preset_env)))
-                except ValueError:
-                    preset_val = 6
-            xz_filters = [
-                {"id": lzma.FILTER_X86},
-                {"id": lzma.FILTER_LZMA2, "preset": preset_val},
-            ]
-            with lzma.open(tmp_file, mode="wb", format=lzma.FORMAT_XZ, filters=xz_filters) as xz_fp:
-                write_tar_entries(xz_fp)
+                preset_env = os.environ.get("ULI_LZMA_PRESET", "6").strip().lower()
+                if preset_env == "9e":
+                    preset_val = 9 | lzma.PRESET_EXTREME
+                else:
+                    try:
+                        preset_val = max(1, min(9, int(preset_env)))
+                    except ValueError:
+                        preset_val = 6
+                xz_filters = [
+                    {"id": lzma.FILTER_X86},
+                    {"id": lzma.FILTER_LZMA2, "preset": preset_val},
+                ]
+                with lzma.open(tmp_file, mode="wb", format=lzma.FORMAT_XZ, filters=xz_filters) as xz_fp:
+                    write_tar_entries(xz_fp)
+    finally:
+        if strip_ctx is not None:
+            strip_ctx.cleanup()
+
+    if stripped_count > 0:
+        print(f"[package_build] Stripped {stripped_count} Linux ELF binaries (-{stripped_saved_bytes/1048576:.2f} MB raw; local bin untouched)")
 
     if out_file.exists():
         out_file.unlink()
