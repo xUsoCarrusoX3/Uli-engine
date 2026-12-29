@@ -705,7 +705,7 @@ class OnlineHubState extends MusicBeatState
 
 	function showToast(msg:String, accent:Int = 0xFF277AF7)
 	{
-		if (_toastTxt == null || _toastBg == null) return;
+		if (_destroyed || FlxG.state != this || _toastTxt == null || _toastBg == null || !_toastBg.exists || !_toastTxt.exists) return;
 		_toastTxt.text = msg != null ? msg : '';
 		_toastBg.loadGraphic(MiuixUI.getCachedRoundedGraphic(420, 36, OnlineUiKit.isDarkMode ? 0xF0171D2C : 0xFAFFFFFF, 18, accent, 1.5, false));
 		_toastBg.visible = true;
@@ -1637,8 +1637,9 @@ class OnlineHubState extends MusicBeatState
 		{
 			openSubState(new ModDownloadFilesSubState(modId, title != null && title.length > 0 ? title : 'Mod', url, function(installedName:String)
 			{
-				refreshInstalledSongsCache(true);
 				OnlineCharPreviewUtil.invalidateSkinSourceCache();
+				if (_destroyed || FlxG.state != this) return;
+				refreshInstalledSongsCache(true);
 				showToast(txt('Installed: ', 'Instalado: ') + installedName, OnlineUiKit.ACCENT_GREEN);
 				if (onDone != null) onDone(installedName);
 				else renderCurrentView();
