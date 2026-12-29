@@ -1659,7 +1659,7 @@ class PlayState extends MusicBeatState
 	var _vsliceBopIntensity:Float = 1.0;
 
 	public inline function isOnlineBfSkinLocked():Bool
-		return _onlineBfSkinApplied;
+		return _onlineBfSkinApplied && !online.OnlineManager.getAllowCharSwap();
 
 	public inline function isOnlineDadSkinLocked():Bool
 		return isOnlineMatch() && _onlineDadSkinApplied;
@@ -2509,9 +2509,11 @@ class PlayState extends MusicBeatState
 			{
 				boyfriend.enableOnlineMirrorOffsets();
 				alignOnlineSkinAfterStart(boyfriend, bfCharName, boyfriendGroup, true, false, true);
-				boyfriend.onlineSkinLocked = true;
+				var lockBfSkin:Bool = !online.OnlineManager.getAllowCharSwap();
+				boyfriend.onlineSkinLocked = lockBfSkin;
 				boyfriend.onlineVirtualCharacter = bfCharName;
-				_onlineLockedBfChar = boyfriend;
+				if (lockBfSkin)
+					_onlineLockedBfChar = boyfriend;
 			}
 			else
 			{
@@ -3532,7 +3534,8 @@ class PlayState extends MusicBeatState
 		_psMark('start_cb_done');
 		if (isVSliceSession() && dad != null)
 		{
-			backend.DebugTrace.code('VS:CAM', 'dad=' + dad.curCharacter + ' y=' + Math.round(dad.y) + ' h=' + Math.round(dad.height) + ' vsh=' + Math.round(dad.vsliceHitboxHeight) + ' focusY=' + Math.round(dad.cameraFocusPoint.y) + ' camFollowY=' + Math.round(camFollow.y) + ' zoom=' + defaultCamZoom);
+			var bfInfo = (boyfriend != null) ? (' | bf=' + boyfriend.curCharacter + ' bx=' + Math.round(boyfriend.x) + ' by=' + Math.round(boyfriend.y) + ' bfx=' + Math.round(boyfriend.cameraFocusPoint.x) + ' bfy=' + Math.round(boyfriend.cameraFocusPoint.y) + ' locked=' + isOnlineBfSkinLocked()) : '';
+			backend.DebugTrace.code('VS:CAM', 'dad=' + dad.curCharacter + ' y=' + Math.round(dad.y) + ' h=' + Math.round(dad.height) + ' vsh=' + Math.round(dad.vsliceHitboxHeight) + ' focusY=' + Math.round(dad.cameraFocusPoint.y) + ' camFollowY=' + Math.round(camFollow.y) + ' zoom=' + defaultCamZoom + bfInfo);
 		}
 
 		FlxG.stage.addEventListener(KeyboardEvent.KEY_DOWN, onKeyPress);

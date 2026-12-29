@@ -245,6 +245,7 @@ class OnlineCharacterSelectSubState extends MusicBeatSubstate
 	var _favStar:FlxSprite = null;
 	var _emotesBtn:MiuixButton = null;
 	var _singSfxBtn:MiuixButton = null;
+	var _swapsBtn:MiuixButton = null;
 	var _equipBtn:MiuixButton = null;
 
 	// Emote popover
@@ -1218,6 +1219,22 @@ class OnlineCharacterSelectSubState extends MusicBeatSubstate
 		}, 0x24FFFFFF, 0x3EFFFFFF, 0xFFE8EEF7, 18, 12, hudCam),
 			0x24FFFFFF, 0x3EFFFFFF, 0x4AFFFFFF, 0x80FFFFFF, 0xFFE8EEF7, 18);
 		add(defBtn);
+
+		_swapsBtn = styleStudioGlassBtn(new MiuixButton(FlxG.width - 296, btnY, 108, btnH, 'Swaps: OFF', function()
+		{
+			var nextAllow = !OnlineManager.getAllowCharSwap();
+			OnlineManager.setAllowCharSwap(nextAllow);
+			playSelectorSfx(nextAllow ? 'confirmMenu' : 'cancelMenu', 0.4);
+			refreshSwapsButton();
+			if (_statusTxt != null)
+				_statusTxt.text = nextAllow
+					? 'Mid-song swap events can replace custom skin'
+					: 'Custom skin stays locked on mid-song swaps';
+		}, 0x24FFFFFF, 0x3CFFFFFF, 0xFFE8EEF7, 18, 11, hudCam),
+			0x24FFFFFF, 0x3CFFFFFF, 0x44FFFFFF, 0x72FFFFFF, 0xFFE8EEF7, 18);
+		_swapsBtn.visible = false;
+		_swapsBtn.active = false;
+		add(_swapsBtn);
 
 		_hintTxt = makeHudText(0, botY + 79, FlxG.width,
 			#if mobile
@@ -2895,6 +2912,7 @@ class OnlineCharacterSelectSubState extends MusicBeatSubstate
 
 		updateHeaderAndStatus();
 		refreshSingSfxButton();
+		refreshSwapsButton();
 
 		if (filteredGroups.length == 0 || selectedIdx < 0 || selectedIdx >= filteredGroups.length)
 		{
@@ -3174,6 +3192,7 @@ class OnlineCharacterSelectSubState extends MusicBeatSubstate
 
 		if (_emoteOpen) rebuildEmoteStrip();
 		refreshSingSfxButton();
+		refreshSwapsButton();
 
 		for (k in Paths.currentTrackedAssets.keys())
 		{
@@ -3213,6 +3232,26 @@ class OnlineCharacterSelectSubState extends MusicBeatSubstate
 			muted ? 0x80FCD34D : 0x3EFFFFFF,
 			muted ? 0xAAFDE68A : 0x6AFFFFFF,
 			muted ? 0xFFFDE68A : 0xFFE8EEF7,
+			11
+		);
+	}
+
+	function refreshSwapsButton()
+	{
+		if (_swapsBtn == null) return;
+		var show:Bool = (previewChar != null && !previewChar.missingCharacter);
+		_swapsBtn.visible = show;
+		_swapsBtn.active = show;
+		if (!show) return;
+		var allow:Bool = OnlineManager.getAllowCharSwap();
+		_swapsBtn.setText(allow ? 'Swaps: ON' : 'Swaps: OFF');
+		styleStudioGlassBtn(
+			_swapsBtn,
+			allow ? 0x3C2563EB : 0x24FFFFFF,
+			allow ? 0x583B82F6 : 0x3EFFFFFF,
+			allow ? 0x8060A5FA : 0x3EFFFFFF,
+			allow ? 0xAA93C5FD : 0x6AFFFFFF,
+			allow ? 0xFFDBEAFE : 0xFFE8EEF7,
 			11
 		);
 	}

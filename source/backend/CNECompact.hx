@@ -13502,13 +13502,13 @@ class CneSession {
 	}
 
 	@:keep function get_dad():CneCharacter return getDynamicRoleChar(OPPONENT, _dad);
-	@:keep function set_dad(v:CneCharacter):CneCharacter { _dad = v; return setDynamicRoleChar(OPPONENT, v); }
+	@:keep function set_dad(v:CneCharacter):CneCharacter { var r = setDynamicRoleChar(OPPONENT, v); _dad = r; return r; }
 	@:keep function get_boyfriend():CneCharacter return getDynamicRoleChar(PLAYER, _boyfriend);
-	@:keep function set_boyfriend(v:CneCharacter):CneCharacter { _boyfriend = v; return setDynamicRoleChar(PLAYER, v); }
+	@:keep function set_boyfriend(v:CneCharacter):CneCharacter { var r = setDynamicRoleChar(PLAYER, v); _boyfriend = r; return r; }
 	@:keep function get_bf():CneCharacter return boyfriend;
 	@:keep function set_bf(v:CneCharacter):CneCharacter return boyfriend = v;
 	@:keep function get_gf():CneCharacter return getDynamicRoleChar(ADDITIONAL, _gf);
-	@:keep function set_gf(v:CneCharacter):CneCharacter { _gf = v; return setDynamicRoleChar(ADDITIONAL, v); }
+	@:keep function set_gf(v:CneCharacter):CneCharacter { var r = setDynamicRoleChar(ADDITIONAL, v); _gf = r; return r; }
 
 	public var camGame(get, never):CneCamera;
 	public var camHUD(get, never):CneHudCamera;
@@ -14962,7 +14962,7 @@ class CneSession {
 			strumLines.add(sl);
 			if (idx == primaryOppIdx && _onlinePrimaryOppLine == null) _onlinePrimaryOppLine = sl;
 			if (idx == primaryPlrIdx && _onlinePrimaryPlrLine == null) _onlinePrimaryPlrLine = sl;
-			if (role == PLAYER && boyfriend != null && boyfriend.onlineSkinLocked && _onlineLockedBfChar == null) {
+			if (role == PLAYER && boyfriend != null && boyfriend.onlineSkinLocked && _onlineLockedBfChar == null && !online.OnlineManager.getAllowCharSwap()) {
 				_onlineLockedBfChar = boyfriend;
 				_onlineLockedBfStrumLine = sl;
 			} else if (role == OPPONENT && dad != null && dad.onlineSkinLocked && _onlineLockedDadChar == null) {

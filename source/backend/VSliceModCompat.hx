@@ -8917,6 +8917,8 @@ class VSliceStageCharactersMap
 				ps.boyfriend.revive();
 				ps.boyfriend.visible = true;
 				ps.boyfriend.active = true;
+				if (ps.boyfriendGroup != null && ps.boyfriendGroup.members != null && ps.boyfriendGroup.members.indexOf(ps.boyfriend) < 0)
+					ps.boyfriendGroup.add(ps.boyfriend);
 				return;
 			}
 			if (isDad && ps.isOnlineDadSkinLocked() && ps.dad != null && value != ps.dad)
@@ -8933,6 +8935,8 @@ class VSliceStageCharactersMap
 				ps.dad.revive();
 				ps.dad.visible = true;
 				ps.dad.active = true;
+				if (ps.dadGroup != null && ps.dadGroup.members != null && ps.dadGroup.members.indexOf(ps.dad) < 0)
+					ps.dadGroup.add(ps.dad);
 				return;
 			}
 
@@ -10921,6 +10925,11 @@ class VSliceStageProxy
 			if (Std.isOfType(obj, flixel.FlxSprite))
 			{
 				var spr:flixel.FlxSprite = cast obj;
+				// Never let a mid-song stage swap remove a locked custom skin.
+				if (spr == ps.boyfriend && ps.isOnlineBfSkinLocked())
+					return obj;
+				if (spr == ps.dad && ps.isOnlineDadSkinLocked())
+					return obj;
 				if (ps.boyfriendGroup != null && ps.boyfriendGroup.members != null && ps.boyfriendGroup.members.indexOf(spr) >= 0)
 					ps.boyfriendGroup.remove(spr, Splice);
 				if (ps.dadGroup != null && ps.dadGroup.members != null && ps.dadGroup.members.indexOf(spr) >= 0)
@@ -10964,12 +10973,14 @@ class VSliceStageProxy
 			return;
 		}
 
-		// online custom skin lock: never let a V-Slice mid-song ChangeCharacter overwrite a player's equipped custom online skin
+		// online custom skin lock: never overwrite active BF/DAD slots
 		if (charType == 0 && ps.isOnlineBfSkinLocked() && ps.boyfriend != null && ps.boyfriend != ch)
 		{
 			ps.boyfriend.revive();
 			ps.boyfriend.visible = true;
 			ps.boyfriend.active = true;
+			if (ps.boyfriendGroup != null && ps.boyfriendGroup.members != null && ps.boyfriendGroup.members.indexOf(ps.boyfriend) < 0)
+				ps.boyfriendGroup.add(ps.boyfriend);
 			if (ch != null) { ch.kill(); ch.visible = false; }
 			return;
 		}
@@ -10978,6 +10989,8 @@ class VSliceStageProxy
 			ps.dad.revive();
 			ps.dad.visible = true;
 			ps.dad.active = true;
+			if (ps.dadGroup != null && ps.dadGroup.members != null && ps.dadGroup.members.indexOf(ps.dad) < 0)
+				ps.dadGroup.add(ps.dad);
 			if (ch != null) { ch.kill(); ch.visible = false; }
 			return;
 		}
