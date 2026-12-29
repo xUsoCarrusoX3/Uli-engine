@@ -1828,36 +1828,36 @@ class OnlineResultsState extends MusicBeatState
 					var errLow = rp.errorMsg != null ? rp.errorMsg.toLowerCase() : '';
 					if (rp.verdict == 'rejected_modifiers')
 					{
-						_rankFpTxt.text = 'UNRANKED (MOD)';
+						_rankFpTxt.text = backend.Language.getPhrase('online_rank_mod', 'UNRANKED (MOD)');
 						_rankFpTxt.color = 0xFFFCA5A5;
 					}
 					else if (rp.verdict == 'local')
 					{
 						if (errLow.indexOf('not signed') >= 0)
-							_rankFpTxt.text = 'SIGN IN TO RANK';
+							_rankFpTxt.text = backend.Language.getPhrase('online_rank_signin', 'SIGN IN TO RANK');
 						else if (errLow.indexOf('mod link') >= 0)
-							_rankFpTxt.text = 'UNRANKED (NO LINK)';
+							_rankFpTxt.text = backend.Language.getPhrase('online_rank_nolink', 'UNRANKED (NO LINK)');
 						else if (errLow.indexOf('accuracy') >= 0)
-							_rankFpTxt.text = 'UNRANKED (<5% ACC)';
+							_rankFpTxt.text = backend.Language.getPhrase('online_rank_lowacc', 'UNRANKED (<5% ACC)');
 						else
-							_rankFpTxt.text = 'UNRANKED';
+							_rankFpTxt.text = backend.Language.getPhrase('online_rank_unranked', 'UNRANKED');
 						_rankFpTxt.color = 0xFFB8AEBE;
 					}
 					else if (errLow.indexOf('mod link') >= 0)
 					{
-						_rankFpTxt.text = 'UNRANKED (NO LINK)';
+						_rankFpTxt.text = backend.Language.getPhrase('online_rank_nolink', 'UNRANKED (NO LINK)');
 						_rankFpTxt.color = 0xFFB8AEBE;
 					}
 					else if (rp.verdict == 'error')
 					{
-						_rankFpTxt.text = 'SUBMIT FAILED';
+						_rankFpTxt.text = backend.Language.getPhrase('online_rank_failed', 'SUBMIT FAILED');
 						_rankFpTxt.color = 0xFFFCA5A5;
 						if (rp.errorMsg != null && rp.errorMsg.length > 0)
 							trace('[OnlineResults] Submit failed: ' + rp.errorMsg);
 					}
 					else
 					{
-						_rankFpTxt.text = 'RESULTS';
+						_rankFpTxt.text = backend.Language.getPhrase('online_rank_results', 'RESULTS');
 						_rankFpTxt.color = 0xFFD9CEE0;
 					}
 				}

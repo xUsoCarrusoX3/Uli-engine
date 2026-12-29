@@ -1220,7 +1220,7 @@ class OnlineCharacterSelectSubState extends MusicBeatSubstate
 			0x24FFFFFF, 0x3EFFFFFF, 0x4AFFFFFF, 0x80FFFFFF, 0xFFE8EEF7, 18);
 		add(defBtn);
 
-		_swapsBtn = styleStudioGlassBtn(new MiuixButton(FlxG.width - 296, btnY, 108, btnH, 'Swaps: OFF', function()
+		_swapsBtn = styleStudioGlassBtn(new MiuixButton(FlxG.width - 296, btnY, 108, btnH, backend.Language.getPhrase('studio_swaps_off', 'Swaps: OFF'), function()
 		{
 			var nextAllow = !OnlineManager.getAllowCharSwap();
 			OnlineManager.setAllowCharSwap(nextAllow);
@@ -1228,8 +1228,8 @@ class OnlineCharacterSelectSubState extends MusicBeatSubstate
 			refreshSwapsButton();
 			if (_statusTxt != null)
 				_statusTxt.text = nextAllow
-					? 'Mid-song swap events can replace custom skin'
-					: 'Custom skin stays locked on mid-song swaps';
+					? backend.Language.getPhrase('studio_swaps_on_desc', 'Mid-song swap events can replace custom skin')
+					: backend.Language.getPhrase('studio_swaps_off_desc', 'Custom skin stays locked on mid-song swaps');
 		}, 0x24FFFFFF, 0x3CFFFFFF, 0xFFE8EEF7, 18, 11, hudCam),
 			0x24FFFFFF, 0x3CFFFFFF, 0x44FFFFFF, 0x72FFFFFF, 0xFFE8EEF7, 18);
 		_swapsBtn.visible = false;
@@ -3244,7 +3244,9 @@ class OnlineCharacterSelectSubState extends MusicBeatSubstate
 		_swapsBtn.active = show;
 		if (!show) return;
 		var allow:Bool = OnlineManager.getAllowCharSwap();
-		_swapsBtn.setText(allow ? 'Swaps: ON' : 'Swaps: OFF');
+		_swapsBtn.setText(allow
+			? backend.Language.getPhrase('studio_swaps_on', 'Swaps: ON')
+			: backend.Language.getPhrase('studio_swaps_off', 'Swaps: OFF'));
 		styleStudioGlassBtn(
 			_swapsBtn,
 			allow ? 0x3C2563EB : 0x24FFFFFF,

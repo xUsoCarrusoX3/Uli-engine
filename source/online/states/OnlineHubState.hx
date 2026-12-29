@@ -155,8 +155,118 @@ class OnlineHubState extends MusicBeatState
 		return l.startsWith('es');
 	}
 
+	static final HUB_LANG_KEYS:Map<String, String> = [
+		'Connection error.' => 'hub_conn_err',
+		'← Back' => 'hub_back',
+		'Home' => 'hub_nav_home',
+		'Charts' => 'hub_nav_charts',
+		'Players' => 'hub_nav_players',
+		'Profile' => 'hub_nav_profile',
+		'Sign in on Online Hub to view your profile.' => 'hub_signin_profile',
+		'Loading...' => 'hub_loading',
+		'Failed to load' => 'hub_load_fail',
+		'Loading charts...' => 'hub_loading_charts',
+		'Loading ranking...' => 'hub_loading_ranking',
+		'Loading profile...' => 'hub_loading_profile',
+		'Profile not found' => 'hub_profile_not_found',
+		'Loading chart...' => 'hub_loading_chart',
+		'Online Players' => 'hub_online_players',
+		'Nobody online right now.' => 'hub_nobody_online',
+		'Playing' => 'hub_status_playing',
+		'In Room' => 'hub_status_lobby',
+		'Invite friends from Online Hub to see them live here.' => 'hub_invite_hint',
+		'Click any player to view stats and replays.' => 'hub_click_player_hint',
+		'Search Charts' => 'hub_search_charts',
+		'Find leaderboards, replays, and downloads by song, difficulty, or mod.' => 'hub_search_charts_sub',
+		'Search song, diff or mod...' => 'hub_search_ph',
+		'Search' => 'hub_search_btn',
+		'Type a song, difficulty, or mod name and press Search.' => 'hub_search_empty',
+		'Popular' => 'hub_sort_popular',
+		'Recent' => 'hub_sort_recent',
+		'SONG / DIFFICULTY' => 'hub_col_song_diff',
+		'KEYS' => 'hub_col_keys',
+		'PLAYS' => 'hub_col_plays',
+		'#1 PLAYER' => 'hub_col_top_player',
+		'TOP SCORE' => 'hub_col_top_score',
+		'ACTIONS' => 'hub_col_actions',
+		'No charts found.' => 'hub_no_charts',
+		'Top Players' => 'hub_top_players',
+		'All Time' => 'hub_period_all',
+		'This Month' => 'hub_period_month',
+		'This Week' => 'hub_period_week',
+		'PLAYER' => 'hub_col_player',
+		'AVG ACC' => 'hub_col_avg_acc',
+		'Loading players...' => 'hub_loading_players',
+		'No ranked players yet.' => 'hub_no_players',
+		'Rank: ' => 'hub_rank_lbl',
+		'Avg Acc: ' => 'hub_avg_acc_lbl',
+		'Wins: ' => 'hub_wins_lbl',
+		'Status: Playing' => 'hub_st_playing',
+		'Status: In Lobby' => 'hub_st_lobby',
+		'Status: Online' => 'hub_st_online',
+		'Joined: ' => 'hub_joined_lbl',
+		'Friends ✓' => 'hub_friends_ok',
+		'Pending...' => 'hub_pending',
+		'+ Add Friend' => 'hub_add_friend',
+		'Sign in first.' => 'hub_signin_first',
+		'Join Room' => 'hub_join_room',
+		'Play Records' => 'hub_play_records',
+		'Month' => 'hub_short_month',
+		'Week' => 'hub_short_week',
+		'Score' => 'hub_sort_score',
+		'Acc' => 'hub_sort_acc',
+		'All' => 'hub_filter_all',
+		'SONG' => 'hub_col_song',
+		'SCORE' => 'hub_col_score',
+		'ACC' => 'hub_col_acc',
+		'No records found.' => 'hub_no_records',
+		'Installed locally' => 'hub_installed_local',
+		'Not installed' => 'hub_not_installed',
+		'Download Mod' => 'hub_download_mod',
+		'Score: ' => 'hub_score_lbl',
+		'Acc: ' => 'hub_acc_lbl',
+		'Watch Replay' => 'hub_watch_replay',
+		'Report' => 'hub_report',
+		'Loading leaderboard...' => 'hub_loading_lb',
+		'No scores submitted yet.' => 'hub_no_scores',
+		'RANK' => 'hub_col_rank',
+		'TIME' => 'hub_col_time',
+		'Play it in Freeplay or Online to compete on the leaderboard.' => 'hub_compete_hint',
+		'Page ' => 'hub_page',
+		'Skin Not Installed' => 'hub_skin_missing_title',
+		'Download the skin mod to watch this replay with their exact character, or watch without it.' => 'hub_skin_missing_desc',
+		'This replay did not include a download link for this skin. You can still watch it without the skin.' => 'hub_skin_missing_nolink',
+		'Download Skin' => 'hub_download_skin',
+		'Installed! Click Watch Replay to check again.' => 'hub_skin_installed_tip',
+		'Watch Without Skin' => 'hub_watch_no_skin',
+		'Close' => 'hub_close',
+		'Replay unavailable.' => 'hub_replay_unavail',
+		'Loading replay...' => 'hub_loading_replay',
+		'No download link available.' => 'hub_no_dl_link',
+		'Installed: ' => 'hub_installed_prefix',
+		'Link copied to clipboard.' => 'hub_link_copied',
+		'Chart Not Installed' => 'hub_chart_missing_title',
+		'Player: ' => 'hub_player_lbl',
+		'Download the mod first to watch this replay, or submit a report below.' => 'hub_chart_missing_desc',
+		'No download link is registered for this chart. You can still report the score.' => 'hub_chart_missing_nolink',
+		'Report Score' => 'hub_report_score',
+		'Sign in to report scores.' => 'hub_signin_report',
+		'Report Score / Replay' => 'hub_report_title',
+		'Write your reason (min 3 chars)' => 'hub_report_hint',
+		"e.g. He's using a FP farm chart and exploits..." => 'hub_report_ph',
+		'Submit Report' => 'hub_submit_report',
+		'Enter a short reason (min 3 chars).' => 'hub_report_short',
+		'Report submitted for review.' => 'hub_report_ok',
+		'Failed to send report.' => 'hub_report_fail',
+		'Cancel' => 'hub_cancel',
+		'Last online: just now' => 'hub_last_now'
+	];
+
 	inline static function txt(en:String, es:String):String
-		return isEs() ? es : en;
+	{
+		var k = HUB_LANG_KEYS.get(en);
+		return (k != null) ? backend.Language.getPhrase(k, en) : (isEs() ? es : en);
+	}
 
 	public function new(initialView:Int = VIEW_HOME, ?initialUser:String = '', ?initialChartHash:String = '', ?initialSong:String = '', ?initialDiff:String = '')
 	{
@@ -1272,7 +1382,7 @@ class OnlineHubState extends MusicBeatState
 			if (emptyY + 60 < tableY + tableH)
 			{
 				_contentGroup.add(makeTxt(x0 + 24, emptyY, innerW - 48,
-					txt('Only ${scores.length} score(s) recorded on this chart so far.', 'Solo hay ${scores.length} puntaje(s) registrado(s) en esta canción.'),
+					backend.Language.getPhrase('hub_few_scores', 'Only {1} score(s) recorded on this chart so far.', [scores.length]),
 					12, textMuted(), true, CENTER, _camUI));
 				_contentGroup.add(makeTxt(x0 + 24, emptyY + 22, innerW - 48,
 					txt('Play it in Freeplay or Online to compete on the leaderboard.', 'Juégala en Freeplay u Online para entrar en la tabla.'),
@@ -2041,20 +2151,20 @@ class OnlineHubState extends MusicBeatState
 
 	static function formatLastSeen(agoSec:Int):String
 	{
-		if (agoSec < 60) return txt('Last online: just now', 'Últ. vez: ahora');
-		if (agoSec < 3600) return txt('Last online: ${Std.int(agoSec / 60)}m ago', 'Últ. vez: hace ${Std.int(agoSec / 60)} min');
-		if (agoSec < 86400) return txt('Last online: ${Std.int(agoSec / 3600)}h ago', 'Últ. vez: hace ${Std.int(agoSec / 3600)} h');
-		return txt('Last online: ${Std.int(agoSec / 86400)}d ago', 'Últ. vez: hace ${Std.int(agoSec / 86400)} d');
+		if (agoSec < 60) return backend.Language.getPhrase('hub_last_now', 'Last online: just now');
+		if (agoSec < 3600) return backend.Language.getPhrase('hub_last_m', 'Last online: {1}m ago', [Std.int(agoSec / 60)]);
+		if (agoSec < 86400) return backend.Language.getPhrase('hub_last_h', 'Last online: {1}h ago', [Std.int(agoSec / 3600)]);
+		return backend.Language.getPhrase('hub_last_d', 'Last online: {1}d ago', [Std.int(agoSec / 86400)]);
 	}
 
 	static function formatTimeAgo(ms:Float):String
 	{
 		if (ms <= 0 || Math.isNaN(ms)) return '';
 		var sec = Std.int(Math.max(0, (Date.now().getTime() - ms) / 1000.0));
-		if (sec < 60) return txt('${sec}s ago', 'hace ${sec}s');
-		if (sec < 3600) return txt('${Std.int(sec / 60)}m ago', 'hace ${Std.int(sec / 60)}m');
-		if (sec < 86400) return txt('${Std.int(sec / 3600)}h ago', 'hace ${Std.int(sec / 3600)}h');
-		if (sec < 86400 * 30) return txt('${Std.int(sec / 86400)}d ago', 'hace ${Std.int(sec / 86400)}d');
+		if (sec < 60) return backend.Language.getPhrase('hub_ago_s', '{1}s ago', [sec]);
+		if (sec < 3600) return backend.Language.getPhrase('hub_ago_m', '{1}m ago', [Std.int(sec / 60)]);
+		if (sec < 86400) return backend.Language.getPhrase('hub_ago_h', '{1}h ago', [Std.int(sec / 3600)]);
+		if (sec < 86400 * 30) return backend.Language.getPhrase('hub_ago_d', '{1}d ago', [Std.int(sec / 86400)]);
 		return formatDateShort(ms);
 	}
 
