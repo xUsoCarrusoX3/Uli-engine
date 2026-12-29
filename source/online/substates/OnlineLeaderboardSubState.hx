@@ -334,10 +334,19 @@ class OnlineLeaderboardSubState extends MusicBeatSubstate
 				_rowsGroup.add(MiuixUI.makeText(_listX + 10, ry + 8, 54, Std.string(rankNum), 12, OnlineUiKit.TXT_MUTED, true, CENTER, _camModal));
 			}
 
-			var nameCol = isMe
-				? OnlineUiKit.ACCENT_BLUE_TXT
-				: ((rankNum == 1) ? (dark ? 0xFFFCD34D : 0xFFB45309) : OnlineUiKit.TXT_PRIMARY);
-			_rowsGroup.add(MiuixUI.makeText(_listX + 82, ry + 8, _listW - 350, pName, 13, nameCol, true, LEFT, _camModal));
+			var isBan = (pl.banned == true);
+			var nameCol = isBan
+				? 0xFFFCA5A5
+				: (isMe
+					? OnlineUiKit.ACCENT_BLUE_TXT
+					: ((rankNum == 1) ? (dark ? 0xFFFCD34D : 0xFFB45309) : OnlineUiKit.TXT_PRIMARY));
+			_rowsGroup.add(MiuixUI.makeText(_listX + 82, ry + 8, _listW - 416, pName, 13, nameCol, true, LEFT, _camModal));
+			if (isBan)
+			{
+				var banX = _listX + 82 + Math.min(_listW - 420, pName.length * 8.4 + 14);
+				_rowsGroup.add(MiuixUI.makeRoundedSprite(banX, ry + 8, 56, 17, 0x38EF4444, 8, 0xAAEF4444, 1.0, _camModal));
+				_rowsGroup.add(MiuixUI.makeText(banX, ry + 10, 56, 'BANNED', 8, 0xFFFCA5A5, true, CENTER, _camModal));
+			}
 			_rowsGroup.add(MiuixUI.makeText(_listX + _listW - 266, ry + 9, 76, Std.string(plays), 12, OnlineUiKit.TXT_SECONDARY, false, RIGHT, _camModal));
 			_rowsGroup.add(MiuixUI.makeText(_listX + _listW - 186, ry + 9, 80, (Math.round(avgAcc * 100) / 100) + '%', 12, OnlineUiKit.TXT_SECONDARY, false, RIGHT, _camModal));
 			_rowsGroup.add(MiuixUI.makeText(_listX + _listW - 98, ry + 8, 84, formatCommaInt(pts), 13, isMe ? OnlineUiKit.ACCENT_BLUE_TXT : OnlineUiKit.TXT_PRIMARY, true, RIGHT, _camModal));
@@ -410,6 +419,8 @@ class OnlineLeaderboardSubState extends MusicBeatSubstate
 			_camModal = null;
 		}
 		super.destroy();
+		MiuixUI.clearCache();
+		OnlineUiKit.clearCache();
 	}
 
 	override function update(elapsed:Float)

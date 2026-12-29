@@ -209,6 +209,16 @@ class OnlineRoomState extends MusicBeatState
 		'Philly Streets',
 		'Sunset Highway'
 	];
+	var _prevOnServerInfoUpdated:Void->Void = null;
+	var _serverRoomButtonsGroup:FlxGroup = null;
+	var _stageZoomEff:Float = STAGE_ZOOM;
+	var _stageCenterXEff:Float = STAGE_CENTER_WORLD_X;
+	var _stageFloorYEff:Float = STAGE_FLOOR_WORLD_Y;
+	var _stageFloorScreenYEff:Float = STAGE_FLOOR_SCREEN_Y;
+	var _serverCharScale:Float = 1.0;
+	var _serverCharOffsetX:Float = 0.0;
+	var _serverCharOffsetY:Float = 0.0;
+
 	var _stageCamTween:FlxTween = null;
 	var _stageCamTweenState:{x:Float, y:Float, zoom:Float} = {x: 0.0, y: 0.0, zoom: 1.0};
 	var _stageCamInitialized:Bool = false;
@@ -328,12 +338,14 @@ class OnlineRoomState extends MusicBeatState
 		floorY:Float
 	):OnlineCharPreviewUtil.GroundedCharResult
 	{
-		ch.scale.set(nativeSX, nativeSY);
+		ch.scale.set(nativeSX * _serverCharScale, nativeSY * _serverCharScale);
 		var lim = computeTargetGroundedLimits(bfSide, isCustomSkin, isPlaceholder);
 		if (Math.abs(lim.stageScale - 1.0) > 0.002)
 		{
-			ch.scale.set(nativeSX * lim.stageScale, nativeSY * lim.stageScale);
+			ch.scale.set(nativeSX * lim.stageScale * _serverCharScale, nativeSY * lim.stageScale * _serverCharScale);
 		}
+		slotCenterX += _serverCharOffsetX;
+		floorY += _serverCharOffsetY;
 		if (!ch.isAnimateAtlas && ch.frameWidth > 0 && ch.frameHeight > 0)
 		{
 			ch.width = ch.frameWidth * Math.abs(ch.scale.x);
@@ -371,11 +383,14 @@ class OnlineRoomState extends MusicBeatState
 				if (Math.abs(mult - 1.0) > 0.015)
 				{
 					ch.scale.set(ch.scale.x * mult, ch.scale.y * mult);
-					if (!ch.isAnimateAtlas && ch.frameWidth > 0 && ch.frameHeight > 0)
-					{
-						ch.width = ch.frameWidth * Math.abs(ch.scale.x);
-						ch.height = ch.frameHeight * Math.abs(ch.scale.y);
-					}
+					ch.onlineScaleRatio *= mult;
+					if (!ch.isAnimateAtlas)
+						ch.updateHitbox();
+					else
+						ch.origin.set(0, 0);
+					var curAnimNorm = ch.getAnimationName();
+					if (curAnimNorm != null && curAnimNorm.length > 0 && ch.hasAnimation(curAnimNorm))
+						ch.playAnim(curAnimNorm, true);
 				}
 				return OnlineCharPreviewUtil.positionGrounded(ch, slotCenterX, floorY, 4096.0, 4096.0, false);
 			}
@@ -1103,14 +1118,23 @@ class OnlineRoomState extends MusicBeatState
 		Conductor.bpm = 102;
 		Conductor.songPosition = 0;
 
+		var roomLayout = !OnlineManager.isLanMode ? online.OnlineServerInfo.getRoomLayout() : null;
+		_stageZoomEff = (roomLayout != null && roomLayout.stageZoom != null) ? roomLayout.stageZoom : STAGE_ZOOM;
+		_stageCenterXEff = (roomLayout != null && roomLayout.stageCenterX != null) ? roomLayout.stageCenterX : STAGE_CENTER_WORLD_X;
+		_stageFloorYEff = (roomLayout != null && roomLayout.stageFloorY != null) ? roomLayout.stageFloorY : STAGE_FLOOR_WORLD_Y;
+		_stageFloorScreenYEff = (roomLayout != null && roomLayout.stageFloorScreenY != null) ? roomLayout.stageFloorScreenY : STAGE_FLOOR_SCREEN_Y;
+		_serverCharScale = (roomLayout != null) ? roomLayout.charScale : 1.0;
+		_serverCharOffsetX = (roomLayout != null) ? roomLayout.charOffsetX : 0.0;
+		_serverCharOffsetY = (roomLayout != null) ? roomLayout.charOffsetY : 0.0;
+
 		camStage = initPsychCamera();
 		camStage.bgColor = OnlineUiKit.isDarkMode ? 0xFF0A0D18 : OnlineUiKit.BG_CANVAS;
-		camStage.zoom = STAGE_ZOOM;
-		var scrollX = STAGE_CENTER_WORLD_X - FlxG.width * 0.5;
-		var scrollY = STAGE_FLOOR_WORLD_Y - FlxG.height * 0.5 - ((STAGE_FLOOR_SCREEN_Y - FlxG.height * 0.5) / STAGE_ZOOM);
+		camStage.zoom = _stageZoomEff;
+		var scrollX = _stageCenterXEff - FlxG.width * 0.5;
+		var scrollY = _stageFloorYEff - FlxG.height * 0.5 - ((_stageFloorScreenYEff - FlxG.height * 0.5) / _stageZoomEff);
 		_stageCamBaseX = scrollX;
 		_stageCamBaseY = scrollY;
-		_stageCamBaseZoom = STAGE_ZOOM;
+		_stageCamBaseZoom = _stageZoomEff;
 		camStage.scroll.set(scrollX, scrollY);
 
 		camUI = new FlxCamera();
@@ -1120,7 +1144,10 @@ class OnlineRoomState extends MusicBeatState
 		_panelW = Std.int(Math.min(FlxG.width - 36, 1236));
 		_ox = Math.floor((FlxG.width - _panelW) * 0.5);
 		_oy = 10;
-		_dockY = 524;
+		var dockOff:Float = (roomLayout != null) ? roomLayout.dockOffsetY : 0.0;
+		_dockY = (roomLayout != null && !roomLayout.showDock)
+			? (FlxG.height + 200.0)
+			: Math.max(80.0, Math.min(FlxG.height - 60.0, 524.0 + dockOff));
 
 		stageBgGroup = new FlxGroup();
 		add(stageBgGroup);
@@ -1155,6 +1182,16 @@ class OnlineRoomState extends MusicBeatState
 		}
 
 		buildLobbyUI();
+		_serverRoomButtonsGroup = new FlxGroup();
+		add(_serverRoomButtonsGroup);
+		refreshServerRoomLayout();
+		_prevOnServerInfoUpdated = online.OnlineServerInfo.onUpdated;
+		online.OnlineServerInfo.onUpdated = function()
+		{
+			if (_prevOnServerInfoUpdated != null) _prevOnServerInfoUpdated();
+			if (!exists || !alive || !_stateAlive) return;
+			refreshServerRoomLayout();
+		};
 		if (!OnlineManager.isLanMode && OnlineManager.isLoggedIn())
 			OnlineManager.requestFriendsList();
 
@@ -1178,7 +1215,9 @@ class OnlineRoomState extends MusicBeatState
 			var hasSong:Bool = (r != null && r.song != null && r.song.trim().length > 0);
 			var canRead:Bool = hasSong && (r.isBaseSong || OnlineManager.isSongProvider() || (me != null && me.modState == 'ready'));
 			var optStageTag:String = OnlineCharPreviewUtil.getRoomOptModeTag();
-			var expectedStageKey = canRead ? '${r.modFolder}::${r.songPath}::${r.song}::${r.diff}::${r.isBaseSong ? 1 : 0}::$optStageTag' : '__DEFAULT__';
+			var rawSongIdKey = hasSong ? '${r.modFolder}::${r.songPath}::${r.song}::${r.isBaseSong ? 1 : 0}' : '__DEFAULT__';
+			var stageVtKey:String = hasSong ? OnlineManager.resolveRoomVoiceTrack(r) : '';
+			var expectedStageKey = canRead ? '$rawSongIdKey::${r.diff}::$stageVtKey::$optStageTag' : '__DEFAULT__';
 			// never destroy & remount an already-mounted stage when a skin-only sync finishes
 			// only force a retry when the stage isn't mounted yet or the song/opt key actually changed
 			if (!_usingSongStageBg || _activeSongStageKey != expectedStageKey)
@@ -1186,7 +1225,7 @@ class OnlineRoomState extends MusicBeatState
 				_activeSongStageKey = '';
 				syncSongStageBackground();
 			}
-			tryPlaySongPreview(true);
+			tryPlaySongPreview(false);
 		};
 		OnlineManager.onLobbyPose = function(fromId:String, dir:Int, hold:Bool, miss:Bool)
 		{
@@ -2545,9 +2584,9 @@ class OnlineRoomState extends MusicBeatState
 			}
 			else
 			{
-				var scrollX = STAGE_CENTER_WORLD_X - FlxG.width * 0.5;
-				var scrollY = STAGE_FLOOR_WORLD_Y - FlxG.height * 0.5 - ((STAGE_FLOOR_SCREEN_Y - FlxG.height * 0.5) / STAGE_ZOOM);
-				applyStageCameraBase(scrollX, scrollY, STAGE_ZOOM, true, _stageCamInitialized);
+				var scrollX = _stageCenterXEff - FlxG.width * 0.5;
+				var scrollY = _stageFloorYEff - FlxG.height * 0.5 - ((_stageFloorScreenYEff - FlxG.height * 0.5) / _stageZoomEff);
+				applyStageCameraBase(scrollX, scrollY, _stageZoomEff, true, _stageCamInitialized);
 			}
 		}
 		repositionStageActorsToStageAnchors();
@@ -5506,6 +5545,34 @@ class OnlineRoomState extends MusicBeatState
 		return btn;
 	}
 
+	function refreshServerRoomLayout()
+	{
+		var roomLayout = !OnlineManager.isLanMode ? online.OnlineServerInfo.getRoomLayout() : null;
+		if (stageBgGroup != null) stageBgGroup.visible = (roomLayout == null || roomLayout.showStage);
+		if (stageFgGroup != null) stageFgGroup.visible = (roomLayout == null || roomLayout.showStage);
+		if (nameplatesGroup != null) nameplatesGroup.visible = (roomLayout == null || roomLayout.showNameplates);
+		if (chatBubblesGroup != null) chatBubblesGroup.visible = (roomLayout == null || roomLayout.showChatBubbles);
+		if (_serverRoomButtonsGroup == null) return;
+		destroyAndClearGroup(_serverRoomButtonsGroup);
+		if (OnlineManager.isLanMode) return;
+		for (rb in online.OnlineServerInfo.getRoomLayoutButtons())
+		{
+			var capBtn = rb.btn;
+			var bgCol:Int = (online.OnlineServerInfo.parseAccentColor(rb.bgHex) != null) ? online.OnlineServerInfo.parseAccentColor(rb.bgHex) : 0xD8141926;
+			var fgCol:Int = (online.OnlineServerInfo.parseAccentColor(rb.fgHex) != null) ? online.OnlineServerInfo.parseAccentColor(rb.fgHex) : 0xFFE2E8F0;
+			var hovCol:Int = 0xFF222B3F;
+			var uiBtn = styleFrostedTopBtn(new MiuixButton(rb.x, rb.y, rb.w, rb.h, capBtn.label, function()
+			{
+				PsychUIInputText.focusOn = null;
+				FlxG.sound.play(Paths.sound('scrollMenu'), 0.55);
+				online.OnlineServerInfo.executeButton(capBtn, function(msg:String) {
+					showNotice(msg, OnlineUiKit.ACCENT_CYAN);
+				}, null, null, openSubState);
+			}, bgCol, hovCol, fgCol, 12, 12, camUI), bgCol, hovCol, 0x55FFFFFF, 0x99FFFFFF, fgCol, 12);
+			_serverRoomButtonsGroup.add(uiBtn);
+		}
+	}
+
 	function buildLobbyUI()
 	{
 		// cybernetic frosted-glass top header bar
@@ -8133,14 +8200,15 @@ function spawnIsolatedLobbyChar(
 		var ay:Float = da != null ? da[1] : actor.idleRawY;
 		if (Math.abs(actor.heightScale - 1.0) <= 0.002)
 		{
-			if (actor.char.isOnlineHorizontallyMirrored() && !actor.char.isVSliceChar)
+			if (!actor.char.isVSliceChar && !actor.char.isAnimateAtlas)
 				actor.char.offset.set(ax * actor.char.onlineScaleRatio, ay * actor.char.onlineScaleRatio);
 		}
 		else
 		{
+			var offScale:Float = actor.heightScale * actor.char.onlineScaleRatio;
 			actor.char.offset.set(
-				actor.baseOffX + (ax - actor.idleRawX) * actor.heightScale,
-				actor.baseOffY + (ay - actor.idleRawY) * actor.heightScale
+				actor.baseOffX + (ax - actor.idleRawX) * offScale,
+				actor.baseOffY + (ay - actor.idleRawY) * offScale
 			);
 		}
 		actor.char.setOnlineEmoteIdleOffset(actor.baseOffX, actor.baseOffY);
@@ -8701,11 +8769,11 @@ function spawnIsolatedLobbyChar(
 						return {label: 'Ready', col: 0xFF4ADE80};
 					if (m.isHost)
 						return {label: 'Host', col: 0xFFE2E8F0};
-					return {label: 'Lobby', col: 0xFF94A3B8};
+					return {label: 'Not Ready', col: 0xFF94A3B8};
 				}
 			}
 		}
-		return {label: 'Lobby', col: 0xFF94A3B8};
+		return {label: 'Not Ready', col: 0xFF94A3B8};
 	}
 
 	function resolveMemberCardMeta(playerId:String):{name:String, hash:String, skin:String, isHost:Bool}
@@ -8769,8 +8837,8 @@ function spawnIsolatedLobbyChar(
 		if (ClientPrefs.data == null) return;
 		var bd = ensureLobbyBlurBackdrop(forceBackdrop);
 		if (bd == null && !ClientPrefs.data.onlineHideLobbyStage) return;
-		var tintCol:Int = OnlineUiKit.isDarkMode ? 0x1C0E1422 : 0x8CFFFFFF;
-		var rimCol:Int = OnlineUiKit.isDarkMode ? 0x42FFFFFF : OnlineUiKit.BORDER_SUBTLE;
+		var tintCol:Int = OnlineUiKit.isDarkMode ? 0xBA0B101C : 0xD8FFFFFF;
+		var rimCol:Int = OnlineUiKit.isDarkMode ? 0x60FFFFFF : OnlineUiKit.BORDER_SUBTLE;
 		if (stageActors != null)
 		{
 			for (pid => actor in stageActors)
@@ -8836,10 +8904,10 @@ function spawnIsolatedLobbyChar(
 		var sh = new openfl.display.Shape();
 		var g = sh.graphics;
 		var r = bh * 0.5;
-		g.beginFill(OnlineUiKit.isDarkMode ? 0xFFFFFF : 0x000000, OnlineUiKit.isDarkMode ? 0.14 : 0.12);
+		g.beginFill(0x000000, OnlineUiKit.isDarkMode ? 0.42 : 0.10);
 		g.drawRoundRect(1, 1, bw - 2, bh - 2, r, r);
 		g.endFill();
-		g.lineStyle(2.0, OnlineUiKit.isDarkMode ? 0xFFFFFF : 0x000000, OnlineUiKit.isDarkMode ? 0.28 : 0.18);
+		g.lineStyle(2.0, OnlineUiKit.isDarkMode ? 0xFFFFFF : 0x000000, OnlineUiKit.isDarkMode ? 0.34 : 0.18);
 		g.drawRoundRect(1, 1, bw - 2, bh - 2, r, r);
 		// crisp vector status dot on the left (loadScreenBold.ttf lacks Unicode ●)
 		g.lineStyle(0, 0, 0);
@@ -8865,7 +8933,7 @@ function spawnIsolatedLobbyChar(
 	{
 		var meta = resolveMemberCardMeta(playerId);
 		var nameAccent:Int = OnlineUiKit.isDarkMode ? 0xFFB8DCFF : 0xFF2563EB;
-		var rimCol:Int = OnlineUiKit.isDarkMode ? 0x42FFFFFF : OnlineUiKit.BORDER_SUBTLE;
+		var rimCol:Int = OnlineUiKit.isDarkMode ? 0x60FFFFFF : OnlineUiKit.BORDER_SUBTLE;
 		var screenCenterX = worldToScreenX(slotCenterX, 1.0);
 		var screenHeadY = worldToScreenY(headWorldY, 1.0);
 
@@ -8874,7 +8942,8 @@ function spawnIsolatedLobbyChar(
 
 		// Direct FlxText (scale=1.0) so loadScreenBold.ttf renders at EXACT pixel size with zero HiDpi shrinkage
 		var plateTxt = new FlxText(0, 0, 0, tagTxt, 19);
-		plateTxt.setFormat(Paths.font('loadScreenBold.ttf'), 19, nameAccent, LEFT);
+		plateTxt.setFormat(Paths.font('loadScreenBold.ttf'), 19, nameAccent, LEFT, OnlineUiKit.isDarkMode ? FlxTextBorderStyle.SHADOW : FlxTextBorderStyle.NONE, 0xB8000000);
+		if (OnlineUiKit.isDarkMode) { plateTxt.borderSize = 1.4; plateTxt.shadowOffset.set(0, 1.5); }
 		plateTxt.antialiasing = true;
 		plateTxt.scrollFactor.set();
 		plateTxt.cameras = [camUI];
@@ -8889,7 +8958,7 @@ function spawnIsolatedLobbyChar(
 		// Sleek floating lobby card (clean gap above head + bold geometric font, wide enough for [HOST])
 		var cardH = 88;
 		var avSize = 68;
-		var chipW = 74;
+		var chipW = 90;
 		var chipH = 24;
 		var rankSuffix = getMemberRankSuffix(playerId);
 		var baseMinW = hasAvPhoto ? 286 : 210;
@@ -8900,7 +8969,7 @@ function spawnIsolatedLobbyChar(
 		var cardX = Math.max(8, Math.min(FlxG.width - cardW - 8, Math.round(screenCenterX - cardW * 0.5)));
 		var cardY = Math.max(24, Math.min(_dockY - cardH - 18, Math.round(screenHeadY - cardH - 22)));
 
-		var plateFill:Int = OnlineUiKit.isDarkMode ? 0x1C0E1422 : 0x8CFFFFFF;
+		var plateFill:Int = OnlineUiKit.isDarkMode ? 0xBA0B101C : 0xD8FFFFFF;
 		var blurBd:BitmapData = ensureLobbyBlurBackdrop(false);
 		var fbBmp = OnlineUiKit.buildFrostedCardBitmap(blurBd, cardX, cardY, cardW, cardH, 22, plateFill, rimCol, 1.0, 0.14);
 		var plateGfx = flixel.graphics.FlxGraphic.fromBitmapData(fbBmp, false, '__uli_np_${playerId}_${cardW}x${cardH}_${Std.random(999999)}', false);
@@ -8995,7 +9064,8 @@ function spawnIsolatedLobbyChar(
 		nameplatesGroup.add(pingIcon);
 
 		var pingTxt = new FlxText(infoX + 28, 0, Math.max(96, (cardX + cardW - 14) - (infoX + 28)), pState.label + rankSuffix, 13);
-		pingTxt.setFormat(Paths.font('loadScreen.ttf'), 14, OnlineUiKit.isDarkMode ? 0xFFE6EAF2 : 0xFF334155, LEFT);
+		pingTxt.setFormat(Paths.font('loadScreen.ttf'), 14, OnlineUiKit.isDarkMode ? 0xFFF1F5F9 : 0xFF334155, LEFT, OnlineUiKit.isDarkMode ? FlxTextBorderStyle.SHADOW : FlxTextBorderStyle.NONE, 0xB8000000);
+		if (OnlineUiKit.isDarkMode) { pingTxt.borderSize = 1.2; pingTxt.shadowOffset.set(0, 1.2); }
 		pingTxt.antialiasing = true;
 		pingTxt.scrollFactor.set();
 		pingTxt.cameras = [camUI];
@@ -9006,7 +9076,8 @@ function spawnIsolatedLobbyChar(
 		nameplatesGroup.add(pingTxt);
 
 		var plateStatusTxt = new FlxText(chipX + 16, 0, chipW - 20, stInfo.label, 11);
-		plateStatusTxt.setFormat(Paths.font('loadScreenBold.ttf'), 11, OnlineUiKit.isDarkMode ? 0xFFF4F6FA : 0xFF1E293B, CENTER);
+		plateStatusTxt.setFormat(Paths.font('loadScreenBold.ttf'), 11, OnlineUiKit.isDarkMode ? 0xFFF8FAFC : 0xFF1E293B, CENTER, OnlineUiKit.isDarkMode ? FlxTextBorderStyle.SHADOW : FlxTextBorderStyle.NONE, 0xB0000000);
+		if (OnlineUiKit.isDarkMode) { plateStatusTxt.borderSize = 1.0; plateStatusTxt.shadowOffset.set(0, 1.0); }
 		plateStatusTxt.antialiasing = true;
 		plateStatusTxt.scrollFactor.set();
 		plateStatusTxt.cameras = [camUI];
@@ -9579,7 +9650,7 @@ function spawnIsolatedLobbyChar(
 		var localP2On:Bool = online.LocalCoopManager.isActiveInRoom() && mePlayer != null;
 		var localP2SkinSig:String = (localP2On && r.allowSkins && online.LocalCoopManager.p2Skin != null) ? online.LocalCoopManager.p2Skin.trim() : '';
 		var roomVt:String = OnlineManager.resolveRoomVoiceTrack(r);
-		var sigParts:Array<String> = ['${r.song}::${r.diff}::$roomVt::${r.modFolder}::${r.isBaseSong ? 1 : 0}::${downloadActive ? 1 : 0}::$meReadyFlag::${OnlineManager.areCustomSkinsVisible() ? 1 : 0}::$optModeTag::p2=${localP2On ? 1 : 0}:$localP2SkinSig:${online.LocalCoopManager.p2Device}'];
+		var sigParts:Array<String> = ['${r.song}::${r.diff}::$roomVt::${r.modFolder}::${r.isBaseSong ? 1 : 0}::${downloadActive ? 1 : 0}::$meReadyFlag::${OnlineManager.areCustomSkinsVisible() ? 1 : 0}::$optModeTag::p2=${localP2On ? 1 : 0}:$localP2SkinSig:${online.LocalCoopManager.p2Device}:${online.LocalCoopManager.p2SameTeam ? 1 : 0}'];
 		for (m in r.members)
 		{
 			if (m == null) continue;
@@ -9647,8 +9718,8 @@ function spawnIsolatedLobbyChar(
 				isDj: false,
 				skin: localP2SkinSig
 			};
-			if (mePlayer.bfSide) dadList.push(p2Item);
-			else bfList.push(p2Item);
+			if (online.LocalCoopManager.getP2BfSide(mePlayer.bfSide)) bfList.push(p2Item);
+			else dadList.push(p2Item);
 		}
 
 		// instant main-thread fast path for switch team when song chars are already cached & no disk decoding is needed
@@ -15274,6 +15345,24 @@ function spawnIsolatedLobbyChar(
 			_stageCamTargetZoomMult = 1.0;
 		}
 
+		#if desktop
+		if (canInteract && !_rebindingChatKey && !_rebindingMicKey && subState == null && (OnlineManager.room == null || OnlineManager.room.allowSkins) && FlxG.keys.justPressed.TAB)
+		{
+			PsychUIInputText.focusOn = null;
+			setSettingsDrawerOpen(false);
+			setRosterDrawerOpen(false);
+			closePlayerContextMenu();
+			OnlineManager.setPickingSkin(true);
+			openSubState(new OnlineCharacterSelectSubState(function(_)
+			{
+				backend.ui.MiuixUI.consumePointerClick(0.24);
+				OnlineManager.setPickingSkin(false);
+				_stageRosterSig = '';
+				refreshUI();
+			}));
+		}
+		#end
+
 		var camLerp = Math.min(1.0, elapsed * 14.0);
 		var nextPanX:Float = _stageCamPanX + (_stageCamTargetPanX - _stageCamPanX) * camLerp;
 		var nextPanY:Float = _stageCamPanY + (_stageCamTargetPanY - _stageCamPanY) * camLerp;
@@ -16315,6 +16404,7 @@ function spawnIsolatedLobbyChar(
 		OnlineCharPreviewUtil.waitIdleDecode();
 		#end
 		OnlineManager.clearUiCallbacks();
+		online.OnlineServerInfo.onUpdated = _prevOnServerInfoUpdated;
 		PsychUIInputText.focusOn = null;
 		super.destroy();
 		stageActors.clear();

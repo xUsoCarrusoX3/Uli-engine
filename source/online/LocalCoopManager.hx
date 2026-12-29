@@ -30,6 +30,12 @@ class LocalCoopManager
 	public static var p2Keys:Array<FlxKey> = [FlxKey.A, FlxKey.S, FlxKey.W, FlxKey.D];
 
 	public static var p2Skin:String = '';
+	public static var p2SameTeam:Bool = false;
+
+	public static inline function getP2BfSide(p1BfSide:Bool):Bool
+	{
+		return p2SameTeam ? p1BfSide : !p1BfSide;
+	}
 
 	// per-match stats for P2 (fed directly into OnlineLeaderboardHud & results)
 	public static var p2Score:Int = 0;

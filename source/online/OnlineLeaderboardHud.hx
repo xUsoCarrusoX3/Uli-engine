@@ -63,8 +63,34 @@ class OnlineLeaderboardHud extends FlxGroup
 	static var _pillGfxNormal:FlxGraphic = null;
 	static var _pillGfxMe:FlxGraphic = null;
 	static var _rankGfxCache:Map<String, FlxGraphic> = new Map();
+	static var _rankGfxOrder:Array<String> = [];
+	static inline var MAX_RANK_CACHE:Int = 40;
 	static var _rankTf:TextField = null;
 	static var _rankScratch:BitmapData = null;
+
+	public static function clearCache():Void
+	{
+		for (k => g in _rankGfxCache)
+		{
+			if (g != null)
+			{
+				try
+				{
+					g.persist = false;
+					g.destroyOnNoUse = true;
+					Paths.destroyGraphic(g);
+				}
+				catch (_:Dynamic) {}
+			}
+		}
+		_rankGfxCache.clear();
+		_rankGfxOrder = [];
+		if (_rankScratch != null)
+		{
+			try { _rankScratch.dispose(); } catch (_:Dynamic) {}
+			_rankScratch = null;
+		}
+	}
 
 	static function cmpAccuracy(a:LivePlayerScore, b:LivePlayerScore):Int
 	{
@@ -203,6 +229,24 @@ class OnlineLeaderboardHud extends FlxGroup
 			gfx.persist = true;
 			gfx.destroyOnNoUse = false;
 			_rankGfxCache.set(key, gfx);
+			_rankGfxOrder.remove(key);
+			_rankGfxOrder.push(key);
+			while (_rankGfxOrder.length > MAX_RANK_CACHE)
+			{
+				var oldKey = _rankGfxOrder.shift();
+				var oldGfx = _rankGfxCache.get(oldKey);
+				_rankGfxCache.remove(oldKey);
+				if (oldGfx != null)
+				{
+					try
+					{
+						oldGfx.persist = false;
+						oldGfx.destroyOnNoUse = true;
+						Paths.destroyGraphic(oldGfx);
+					}
+					catch (_:Dynamic) {}
+				}
+			}
 		}
 		return gfx;
 	}
@@ -402,7 +446,7 @@ class OnlineLeaderboardHud extends FlxGroup
 			rows.push({
 				id: LocalCoopManager.LOCAL_P2_ID,
 				name: LocalCoopManager.getP2DisplayName(esLang),
-				bfSide: !OnlineManager.playsAsBF(),
+				bfSide: LocalCoopManager.getP2BfSide(OnlineManager.playsAsBF()),
 				slotIndex: 0,
 				skin: LocalCoopManager.p2Skin,
 				score: LocalCoopManager.p2Score,
@@ -494,5 +538,11 @@ class OnlineLeaderboardHud extends FlxGroup
 			rw.scoreTxt.visible = true;
 			setTxt(rw.scoreTxt, formatCompactScore(r.score));
 		}
+	}
+
+	override public function destroy()
+	{
+		super.destroy();
+		clearCache();
 	}
 }

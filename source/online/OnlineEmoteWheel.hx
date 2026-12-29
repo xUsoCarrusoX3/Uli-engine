@@ -148,10 +148,17 @@ class OnlineEmoteWheel extends FlxGroup
 	}
 
 	public static var activeInstance:OnlineEmoteWheel = null;
+	public static var activeSoloBtn:SoloEmoteButton = null;
 
 	public static inline function isAnyOpen():Bool
 	{
 		return activeInstance != null && activeInstance.exists && activeInstance.isOpen;
+	}
+
+	public static function isPointOverSoloButton(sx:Float, sy:Float):Bool
+	{
+		if (activeSoloBtn == null || !activeSoloBtn.exists || !activeSoloBtn.visible) return false;
+		return activeSoloBtn.containsScreenPoint(sx, sy);
 	}
 
 	public static function detectEmotes(ch:Character):Array<OnlineEmoteDef>
@@ -892,5 +899,89 @@ class OnlineEmoteWheel extends FlxGroup
 		{
 			try { bmpToDispose.dispose(); } catch (_:Dynamic) {}
 		}
+	}
+}
+
+class SoloEmoteButton extends FlxGroup
+{
+	var cam:FlxCamera;
+	var onToggle:Void->Void;
+	var bg:FlxSprite;
+	var icon:FlxSprite;
+	var btnSize:Int = 68;
+	var _cooldown:Float = 0.0;
+
+	public function new(cam:FlxCamera, onToggle:Void->Void)
+	{
+		super();
+		this.cam = cam;
+		this.onToggle = onToggle;
+		OnlineEmoteWheel.activeSoloBtn = this;
+
+		var hasPauseBtn:Bool = (mobile.TouchHitbox.current != null && backend.ClientPrefs.data.hitboxPauseButton);
+		var bx:Float = hasPauseBtn ? (FlxG.width - 166) : (FlxG.width - 88);
+		var by:Float = 20;
+
+		bg = new FlxSprite(bx, by, OnlineInGameChat.makeMiuixMicCircleBg(btnSize, 0));
+		bg.antialiasing = true;
+		bg.alpha = 0.96;
+		bg.scrollFactor.set();
+		if (cam != null) bg.cameras = [cam];
+		add(bg);
+
+		icon = new FlxSprite(bx, by, OnlineInGameChat.makeEmoteIconBitmap(btnSize));
+		icon.antialiasing = true;
+		icon.alpha = 0.98;
+		icon.scrollFactor.set();
+		if (cam != null) icon.cameras = [cam];
+		add(icon);
+	}
+
+	public function containsScreenPoint(sx:Float, sy:Float):Bool
+	{
+		if (bg == null) return false;
+		return sx >= bg.x - 10 && sx < bg.x + btnSize + 10 && sy >= bg.y - 10 && sy < bg.y + btnSize + 10;
+	}
+
+	override public function update(elapsed:Float)
+	{
+		super.update(elapsed);
+		if (_cooldown > 0) _cooldown -= elapsed;
+		if (bg == null) return;
+		var hideBtn:Bool = OnlineEmoteWheel.isAnyOpen();
+		bg.visible = !hideBtn;
+		if (icon != null) icon.visible = !hideBtn;
+		if (hideBtn || _cooldown > 0) return;
+
+		var hit:Bool = false;
+		#if FLX_TOUCH
+		if (FlxG.touches != null && FlxG.touches.list != null)
+		{
+			for (t in FlxG.touches.list)
+			{
+				if (t != null && t.justPressed)
+				{
+					var sp = t.getScreenPosition(cam);
+					if (containsScreenPoint(sp.x, sp.y)) { hit = true; break; }
+				}
+			}
+		}
+		#end
+		if (!hit && FlxG.mouse != null && FlxG.mouse.justPressed)
+		{
+			var mp = FlxG.mouse.getScreenPosition(cam);
+			if (containsScreenPoint(mp.x, mp.y)) hit = true;
+		}
+		if (hit && onToggle != null)
+		{
+			_cooldown = 0.16;
+			onToggle();
+		}
+	}
+
+	override public function destroy()
+	{
+		if (OnlineEmoteWheel.activeSoloBtn == this) OnlineEmoteWheel.activeSoloBtn = null;
+		super.destroy();
 	}
 }

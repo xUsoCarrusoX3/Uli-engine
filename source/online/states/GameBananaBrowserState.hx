@@ -70,20 +70,15 @@ class GameBananaBrowserState extends MusicBeatState
 		FlxG.mouse.visible = true;
 		persistentUpdate = true;
 
-		// Soft Miuix dark/light ambient gradient backdrop
-		var bg = new FlxSprite().makeGraphic(FlxG.width, FlxG.height, MiuixUI.isDarkMode ? 0xFF0C101A : 0xFFEEF2F8);
+		// Soft Miuix dark/light ambient gradient backdrop (reuses tiny GPU textures)
+		var bg = new FlxSprite().makeGraphic(1, 1, MiuixUI.isDarkMode ? 0xFF0C101A : 0xFFEEF2F8, false);
+		bg.setGraphicSize(FlxG.width, FlxG.height);
+		bg.updateHitbox();
 		bg.scrollFactor.set();
 		add(bg);
 
-		var glowA = new FlxSprite(-120, -140);
-		glowA.loadGraphic(MiuixUI.makeCircleBitmap(520, 0x26277AF7));
-		glowA.scrollFactor.set();
-		add(glowA);
-
-		var glowB = new FlxSprite(FlxG.width - 360, FlxG.height - 320);
-		glowB.loadGraphic(MiuixUI.makeCircleBitmap(480, 0x208B5CF6));
-		glowB.scrollFactor.set();
-		add(glowB);
+		add(OnlineUiKit.makeGlowOrb(-120, -140, 520, 0xFF277AF7, 0.16, null));
+		add(OnlineUiKit.makeGlowOrb(FlxG.width - 360, FlxG.height - 320, 480, 0xFF8B5CF6, 0.14, null));
 
 		// Top frosted Miuix glass header
 		var hdrTint = MiuixUI.isDarkMode ? 0xB0161B26 : 0xCCFFFFFF;
@@ -288,6 +283,15 @@ class GameBananaBrowserState extends MusicBeatState
 		if (directId > 0)
 		{
 			openSubState(new ModDownloadFilesSubState(directId, 'Mod #$directId', raw, onModInstalled));
+			return;
+		}
+
+		// Any other http/https download mirror (MediaFire, MEGA, Gofile, Pixeldrain, etc.)
+		if (GameBananaClient.isExternalBrowserMirrorUrl(raw))
+		{
+			var extUrl = GameBananaClient.sanitizeExternalMirrorUrl(raw);
+			var hostLbl = GameBananaClient.getMirrorHostLabel(extUrl);
+			openSubState(new ModDownloadFilesSubState(0, hostLbl + ' (Beta)', extUrl, onModInstalled));
 			return;
 		}
 		if (resetPage) _page = 1;

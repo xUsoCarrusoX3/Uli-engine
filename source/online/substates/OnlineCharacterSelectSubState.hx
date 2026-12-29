@@ -2442,7 +2442,7 @@ class OnlineCharacterSelectSubState extends MusicBeatSubstate
 			}
 			_outgoingChar = outChar;
 			FlxTween.cancelTweensOf(outChar);
-			_outgoingSlideTween = FlxTween.tween(outChar, {x: outChar.x - slideDir * 165.0, y: outChar.y + 18.0, alpha: 0.0}, 0.16, {
+			_outgoingSlideTween = FlxTween.tween(outChar, {x: outChar.x - slideDir * (FlxG.width * 0.78), y: outChar.y, alpha: 0.0}, 0.22, {
 				ease: FlxEase.expoIn,
 				onComplete: function(_)
 				{
@@ -3101,14 +3101,14 @@ class OnlineCharacterSelectSubState extends MusicBeatSubstate
 					var tgtX:Float = previewChar.x;
 					var tgtY:Float = previewChar.y;
 					var tgtAlpha:Float = previewChar.alpha;
-					previewChar.x = tgtX + slideDir * 145.0;
-					previewChar.y = tgtY + 16.0;
+					previewChar.x = tgtX + slideDir * (FlxG.width * 0.78);
+					previewChar.y = tgtY;
 					previewChar.alpha = 0.0;
-					_charSlideTween = FlxTween.tween(previewChar, {x: tgtX, y: tgtY, alpha: tgtAlpha}, 0.24, {
+					_charSlideTween = FlxTween.tween(previewChar, {x: tgtX, y: tgtY, alpha: tgtAlpha}, 0.34, {
 						ease: FlxEase.expoOut,
 						onComplete: function(_) { _charSlideTween = null; }
 					});
-					_camKickX = slideDir * 22.0;
+					_camKickX = slideDir * 38.0;
 				}
 
 				#if flxanimate

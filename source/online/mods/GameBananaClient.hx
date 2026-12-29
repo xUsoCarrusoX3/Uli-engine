@@ -420,11 +420,483 @@ class GameBananaClient
 		return 'https://drive.google.com/file/d/' + id + '/view';
 	}
 
+	/**
+	 * Validates any external http/https mirror URL for the floating browser + Downloads watcher (beta).
+	 * Rejects non-http schemes, local/loopback hosts, and control/quote/shell chars.
+	 */
+	public static function sanitizeExternalMirrorUrl(raw:String):String
+	{
+		if (raw == null) return '';
+		var s = raw.trim();
+		if (s.length < 10 || s.length > 1024) return '';
+		for (i in 0...s.length)
+		{
+			var c = s.charCodeAt(i);
+			if (c <= 32 || c == 127 || c == 34 || c == 39 || c == 96 || c == 92) return '';
+		}
+		var urlRe = ~/^https?:\/\/([A-Za-z0-9.-]+)(:\d{1,5})?(\/[^\s"'<>]*)?$/i;
+		if (!urlRe.match(s)) return '';
+		var host = urlRe.matched(1).toLowerCase();
+		if (host.length < 3 || host.indexOf('.') < 0 || host.startsWith('.') || host.endsWith('.'))
+			return '';
+		if (host == 'localhost' || host.endsWith('.localhost') || host.startsWith('127.')
+			|| host.startsWith('10.') || host.startsWith('192.168.') || host.startsWith('169.254.') || host == '0.0.0.0')
+			return '';
+		return s;
+	}
+
+	public static function getMirrorHostLabel(raw:String):String
+	{
+		var clean = sanitizeExternalMirrorUrl(raw);
+		if (clean.length == 0) return 'Browser Mirror';
+		var re = ~/^https?:\/\/([^\/:]+)/i;
+		if (!re.match(clean)) return 'Browser Mirror';
+		var host = re.matched(1).toLowerCase();
+		if (host.startsWith('www.')) host = host.substr(4);
+		if (host.indexOf('mediafire.com') >= 0) return 'MediaFire';
+		if (host.indexOf('mega.nz') >= 0 || host.indexOf('mega.co.nz') >= 0) return 'MEGA';
+		if (host.indexOf('gofile.io') >= 0) return 'Gofile';
+		if (host.indexOf('pixeldrain.com') >= 0) return 'Pixeldrain';
+		if (host.indexOf('dropbox.com') >= 0) return 'Dropbox';
+		if (host.indexOf('catbox.moe') >= 0) return 'Catbox';
+		if (host.indexOf('onedrive.live.com') >= 0 || host.indexOf('1drv.ms') >= 0) return 'OneDrive';
+		if (host.indexOf('github.com') >= 0) return 'GitHub';
+		if (host.indexOf('archive.org') >= 0) return 'Internet Archive';
+		return host;
+	}
+
+	public static function isExternalBrowserMirrorUrl(raw:String):Bool
+	{
+		var clean = sanitizeExternalMirrorUrl(raw);
+		if (clean.length == 0) return false;
+		if (sanitizeModPageUrl(clean).length > 0) return false;
+		if (isGoogleDriveFolderUrl(clean) || isGoogleDriveUrl(clean)) return false;
+		return true;
+	}
+
+	public static function sanitizeMediaFireUrl(raw:String):String
+	{
+		var clean = sanitizeExternalMirrorUrl(raw);
+		if (clean.length == 0 || clean.length > 512) return '';
+		var hostRe = ~/^https?:\/\/([A-Za-z0-9.-]+)(?::\d{1,5})?(\/[^\s"'<>]*)?$/i;
+		if (!hostRe.match(clean)) return '';
+		var host = hostRe.matched(1).toLowerCase();
+		if (host != 'mediafire.com' && !host.endsWith('.mediafire.com')) return '';
+		if (clean.toLowerCase().startsWith('http://'))
+			clean = 'https://' + clean.substr(7);
+		return clean;
+	}
+
+	public static function isMediaFireUrl(raw:String):Bool
+	{
+		return sanitizeMediaFireUrl(raw).length > 0;
+	}
+
+	public static function isMediaFireFolderUrl(raw:String):Bool
+	{
+		var clean = sanitizeMediaFireUrl(raw);
+		return clean.length > 0 && clean.toLowerCase().indexOf('/folder/') >= 0;
+	}
+
+	#if sys
+	static var _mirrorProcesses:Map<String, sys.io.Process> = new Map();
+
+	static function terminateMirrorProcess(sessionDir:String):sys.io.Process
+	{
+		if (sessionDir == null || sessionDir.length == 0) return null;
+		var key = '';
+		try key = FileSystem.absolutePath(sessionDir).replace('\\', '/') catch (_:Dynamic) key = sessionDir.replace('\\', '/');
+		var proc:sys.io.Process = _mirrorProcesses.get(key);
+		if (proc == null) return null;
+		_mirrorProcesses.remove(key);
+		#if linux
+		var pid = try proc.getPid() catch (_:Dynamic) -1;
+		if (pid > 0)
+		{
+			try
+			{
+				var k = new sys.io.Process('kill', ['-TERM', Std.string(pid)]);
+				try k.exitCode() catch (_:Dynamic) {}
+				try k.close() catch (_:Dynamic) {}
+			}
+			catch (_:Dynamic)
+			{
+				try proc.kill() catch (_:Dynamic) {}
+			}
+		}
+		else
+		{
+			try proc.kill() catch (_:Dynamic) {}
+		}
+		#else
+		try proc.kill() catch (_:Dynamic) {}
+		#end
+		return proc;
+	}
+
+	static function reapMirrorProcess(proc:sys.io.Process)
+	{
+		if (proc == null) return;
+		try proc.exitCode(true) catch (_:Dynamic) {}
+		try proc.close() catch (_:Dynamic) {}
+	}
+
+	static function deleteDirTree(dir:String)
+	{
+		if (dir == null || dir.length == 0) return;
+		try
+		{
+			if (!FileSystem.exists(dir)) return;
+			if (!FileSystem.isDirectory(dir))
+			{
+				try FileSystem.deleteFile(dir) catch (_:Dynamic) {}
+				return;
+			}
+			for (entry in FileSystem.readDirectory(dir))
+				deleteDirTree(haxe.io.Path.join([dir, entry]));
+			try FileSystem.deleteDirectory(dir) catch (_:Dynamic) {}
+		}
+		catch (_:Dynamic) {}
+	}
+
+	public static function cleanupMirrorSession(sessionDir:String, ?blocking:Bool = false)
+	{
+		if (sessionDir == null || sessionDir.length == 0) return;
+		var norm = sessionDir.replace('\\', '/');
+		if (norm.indexOf('/.gb_tmp/mirror_') < 0) return;
+		var proc = terminateMirrorProcess(sessionDir);
+		if (blocking)
+		{
+			Sys.sleep(0.55);
+			reapMirrorProcess(proc);
+			deleteDirTree(sessionDir);
+			if (FileSystem.exists(sessionDir))
+			{
+				Sys.sleep(0.6);
+				deleteDirTree(sessionDir);
+			}
+		}
+		else
+		{
+			var target = sessionDir;
+			Thread.create(function() {
+				Sys.sleep(0.55);
+				reapMirrorProcess(proc);
+				deleteDirTree(target);
+				if (FileSystem.exists(target))
+				{
+					Sys.sleep(0.6);
+					deleteDirTree(target);
+				}
+			});
+		}
+	}
+
+	static function cleanupStaleMirrorSessions(tmpDir:String)
+	{
+		if (tmpDir == null || tmpDir.length == 0) return;
+		try
+		{
+			if (!FileSystem.exists(tmpDir) || !FileSystem.isDirectory(tmpDir)) return;
+			var nowSec:Float = Date.now().getTime() / 1000.0;
+			for (entry in FileSystem.readDirectory(tmpDir))
+			{
+				if (entry == null || !entry.startsWith('mirror_')) continue;
+				var full = haxe.io.Path.join([tmpDir, entry]);
+				try
+				{
+					var st = FileSystem.stat(full);
+					if (nowSec - (st.mtime.getTime() / 1000.0) > 7200.0)
+						deleteDirTree(full);
+				}
+				catch (_:Dynamic) {}
+			}
+		}
+		catch (_:Dynamic) {}
+	}
+
+	static function findFloatingBrowserBinary():String
+	{
+		var candidates:Array<String> = [];
+		#if linux
+		candidates = [
+			'/usr/bin/google-chrome',
+			'/usr/bin/google-chrome-stable',
+			'/usr/bin/chromium',
+			'/usr/bin/chromium-browser',
+			'/usr/bin/brave-browser',
+			'/usr/bin/microsoft-edge',
+			'/usr/bin/vivaldi',
+			'/snap/bin/chromium'
+		];
+		#elseif windows
+		var pf = Sys.getEnv('ProgramFiles');
+		var pf86 = Sys.getEnv('ProgramFiles(x86)');
+		var la = Sys.getEnv('LocalAppData');
+		for (base in [pf, pf86, la])
+		{
+			if (base == null || base.length == 0) continue;
+			candidates.push(base + '\\Microsoft\\Edge\\Application\\msedge.exe');
+			candidates.push(base + '\\Google\\Chrome\\Application\\chrome.exe');
+			candidates.push(base + '\\BraveSoftware\\Brave-Browser\\Application\\brave.exe');
+		}
+		#elseif mac
+		candidates = [
+			'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+			'/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+			'/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',
+			'/Applications/Chromium.app/Contents/MacOS/Chromium'
+		];
+		#end
+		for (bin in candidates)
+		{
+			try { if (bin != null && bin.length > 0 && FileSystem.exists(bin)) return bin; } catch (_:Dynamic) {}
+		}
+		return '';
+	}
+
+	static function seedBrowserDownloadPrefs(profileDir:String, dlDir:String)
+	{
+		var absDlDir = FileSystem.absolutePath(dlDir);
+		if (!FileSystem.exists(absDlDir))
+			FileSystem.createDirectory(absDlDir);
+		var defDir = haxe.io.Path.join([profileDir, 'Default']);
+		if (!FileSystem.exists(defDir))
+			FileSystem.createDirectory(defDir);
+		var prefs:Dynamic = {
+			download: {
+				default_directory: absDlDir,
+				prompt_for_download: false,
+				directory_upgrade: true
+			},
+			savefile: {
+				default_directory: absDlDir
+			}
+		};
+		File.saveContent(haxe.io.Path.join([defDir, 'Preferences']), Json.stringify(prefs));
+	}
+	#end
+
+	/**
+	 * Opens a standard visible floating Chromium-family browser window with an isolated temp profile
+	 * whose download folder points solely to a per-session folder inside .gb_tmp/ (never ~/Downloads).
+	 * Uses no headless, stealth, or anti-bot bypass flags.
+	 */
+	public static function createIsolatedMirrorSession(rawUrl:String):{ok:Bool, mode:String, error:String, sessionDir:String, downloadDir:String}
+	{
+		var cleanUrl = sanitizeExternalMirrorUrl(rawUrl);
+		if (cleanUrl.length == 0)
+			return {ok: false, mode: '', error: 'Invalid URL', sessionDir: '', downloadDir: ''};
+		#if (sys && !mobile)
+		var bin = findFloatingBrowserBinary();
+		if (bin.length == 0)
+			return {ok: false, mode: '', error: 'Install Chrome, Chromium, Brave, or Edge to use isolated mirror import.', sessionDir: '', downloadDir: ''};
+		var tmpDir = FileSystem.absolutePath(mobile.StorageUtil.getModsDirectory() + '.gb_tmp');
+		try
+		{
+			if (!FileSystem.exists(tmpDir))
+				FileSystem.createDirectory(tmpDir);
+		}
+		catch (_:Dynamic) {}
+		cleanupStaleMirrorSessions(tmpDir);
+		var stampTag = Std.string(Std.int(haxe.Timer.stamp() * 1000) & 0x7FFFFFFF) + '_' + Std.random(999999);
+		var sessionDir = FileSystem.absolutePath(haxe.io.Path.join([tmpDir, 'mirror_' + stampTag]));
+		var profileDir = FileSystem.absolutePath(haxe.io.Path.join([sessionDir, 'profile']));
+		var dlDir = FileSystem.absolutePath(haxe.io.Path.join([sessionDir, 'dl']));
+		try
+		{
+			FileSystem.createDirectory(sessionDir);
+			FileSystem.createDirectory(profileDir);
+			FileSystem.createDirectory(dlDir);
+			seedBrowserDownloadPrefs(profileDir, dlDir);
+			var proc = new sys.io.Process(bin, [
+				'--user-data-dir=' + profileDir,
+				'--no-first-run',
+				'--no-default-browser-check',
+				'--app=' + cleanUrl,
+				'--window-size=960,720',
+				'--new-window'
+			]);
+			_mirrorProcesses.set(sessionDir.replace('\\', '/'), proc);
+			return {ok: true, mode: 'isolated', error: '', sessionDir: sessionDir, downloadDir: dlDir};
+		}
+		catch (e:Dynamic)
+		{
+			cleanupMirrorSession(sessionDir);
+			return {ok: false, mode: '', error: Std.string(e), sessionDir: '', downloadDir: ''};
+		}
+		#else
+		backend.CoolUtil.browserLoad(cleanUrl);
+		return {ok: true, mode: 'external', error: '', sessionDir: '', downloadDir: ''};
+		#end
+	}
+
+	public static function reopenIsolatedMirrorBrowser(rawUrl:String, sessionDir:String):{ok:Bool, mode:String, error:String}
+	{
+		var cleanUrl = sanitizeExternalMirrorUrl(rawUrl);
+		if (cleanUrl.length == 0)
+			return {ok: false, mode: '', error: 'Invalid URL'};
+		#if (sys && !mobile)
+		var bin = findFloatingBrowserBinary();
+		if (bin.length == 0)
+			return {ok: false, mode: '', error: 'No Chromium-based browser found.'};
+		if (sessionDir == null || sessionDir.length == 0)
+			return {ok: false, mode: '', error: 'Session expired.'};
+		var absSession = FileSystem.absolutePath(sessionDir);
+		var profileDir = FileSystem.absolutePath(haxe.io.Path.join([absSession, 'profile']));
+		var dlDir = FileSystem.absolutePath(haxe.io.Path.join([absSession, 'dl']));
+		try
+		{
+			if (!FileSystem.exists(profileDir)) FileSystem.createDirectory(profileDir);
+			if (!FileSystem.exists(dlDir)) FileSystem.createDirectory(dlDir);
+			seedBrowserDownloadPrefs(profileDir, dlDir);
+			var oldProc = terminateMirrorProcess(absSession);
+			if (oldProc != null) Thread.create(function() reapMirrorProcess(oldProc));
+			var proc = new sys.io.Process(bin, [
+				'--user-data-dir=' + profileDir,
+				'--no-first-run',
+				'--no-default-browser-check',
+				'--app=' + cleanUrl,
+				'--window-size=960,720',
+				'--new-window'
+			]);
+			_mirrorProcesses.set(absSession.replace('\\', '/'), proc);
+			return {ok: true, mode: 'isolated', error: ''};
+		}
+		catch (e:Dynamic)
+		{
+			return {ok: false, mode: '', error: Std.string(e)};
+		}
+		#else
+		backend.CoolUtil.browserLoad(cleanUrl);
+		return {ok: true, mode: 'external', error: ''};
+		#end
+	}
+
+	/**
+	 * Copies a downloaded archive from the isolated mirror folder into .gb_tmp, cleans up the session
+	 * folder afterwards, and runs standard ModImporter inspection/extraction.
+	 */
+	public static function startLocalArchiveImport(
+		sourcePath:String,
+		modTitle:String,
+		modUrl:String,
+		?onInstalled:String->Void,
+		?onFailed:String->Void,
+		?cleanupDir:String = ''
+	):GBDownloadTask
+	{
+		var fileName = (sourcePath != null) ? haxe.io.Path.withoutDirectory(sourcePath) : 'mod.zip';
+		var task = new GBDownloadTask(modUrl != null ? modUrl : '', fileName, modTitle, modUrl, onInstalled, onFailed);
+		task.phase = 'Preparing $fileName...';
+		task.progress = 1.0;
+		activeDownloads.push(task);
+		var kept:Array<GBDownloadTask> = [];
+		for (t in activeDownloads)
+			if (t != null && !t.dismissed) kept.push(t);
+		activeDownloads = kept;
+		GameBananaToastOverlay.ensureActive();
+		#if sys
+		var srcCopy = sourcePath;
+		var sessionCleanup = (cleanupDir != null) ? cleanupDir : '';
+		Thread.create(function() {
+			var tmpDir = mobile.StorageUtil.getModsDirectory() + '.gb_tmp';
+			try
+			{
+				if (!FileSystem.exists(tmpDir))
+					FileSystem.createDirectory(tmpDir);
+			}
+			catch (_:Dynamic) {}
+			var safeName = sanitizeTempFileName(task.fileName);
+			var stampTag = Std.string(Std.int(haxe.Timer.stamp() * 1000) & 0x7FFFFFFF) + '_' + Std.random(999999);
+			var destPath = tmpDir + '/' + stampTag + '_' + safeName;
+			try
+			{
+				var termProc:sys.io.Process = null;
+				if (sessionCleanup.length > 0)
+				{
+					// Close isolated browser first so it disappears and stops locking/writing files.
+					termProc = terminateMirrorProcess(sessionCleanup);
+					Sys.sleep(0.25);
+					reapMirrorProcess(termProc);
+				}
+				if (srcCopy == null || !FileSystem.exists(srcCopy))
+				{
+					if (sessionCleanup.length > 0) cleanupMirrorSession(sessionCleanup, true);
+					queueMain(function() failDownloadTask(task, '', 'File not found'));
+					return;
+				}
+				var totalBytes:Float = FileSystem.stat(srcCopy).size;
+				task.total = totalBytes;
+				var moved = false;
+				try
+				{
+					FileSystem.rename(srcCopy, destPath);
+					moved = FileSystem.exists(destPath);
+				}
+				catch (_:Dynamic)
+				{
+					moved = false;
+				}
+				if (moved)
+				{
+					task.got = totalBytes;
+					task.progress = 1.0;
+				}
+				else
+				{
+					// Fallback copy only for cross-device moves
+					task.phase = 'Importing $fileName...';
+					task.progress = 0.0;
+					var inp = File.read(srcCopy, true);
+					var out = File.write(destPath, true);
+					var buf = Bytes.alloc(WRITE_BUF_BYTES);
+					var copied:Float = 0;
+					while (true)
+					{
+						if (task.cancelled)
+						{
+							try inp.close() catch (_:Dynamic) {}
+							try out.close() catch (_:Dynamic) {}
+							if (sessionCleanup.length > 0) cleanupMirrorSession(sessionCleanup, true);
+							queueMain(function() failDownloadTask(task, destPath, 'cancelled'));
+							return;
+						}
+						var n = try inp.readBytes(buf, 0, WRITE_BUF_BYTES) catch (_:haxe.io.Eof) 0;
+						if (n <= 0) break;
+						out.writeFullBytes(buf, 0, n);
+						copied += n;
+						task.got = copied;
+						task.progress = (totalBytes > 0) ? Math.min(0.99, copied / totalBytes) : 0.5;
+					}
+					inp.close();
+					out.close();
+				}
+				if (sessionCleanup.length > 0) cleanupMirrorSession(sessionCleanup, true);
+				queueMain(function() inspectAndInstallDownloadedArchive(task, destPath));
+			}
+			catch (e:Dynamic)
+			{
+				var msg = Std.string(e);
+				if (sessionCleanup.length > 0) cleanupMirrorSession(sessionCleanup, true);
+				queueMain(function() failDownloadTask(task, destPath, msg));
+			}
+		});
+		#else
+		failDownloadTask(task, '', 'Not supported on this platform');
+		#end
+		return task;
+	}
+
 	public static function sanitizeMirrorUrl(raw:String):String
 	{
 		var gb = sanitizeModPageUrl(raw);
 		if (gb.length > 0) return gb;
-		return sanitizeGoogleDriveUrl(raw);
+		var driveFile = sanitizeGoogleDriveUrl(raw);
+		if (driveFile.length > 0) return driveFile;
+		var driveFolder = sanitizeGoogleDriveFolderUrl(raw);
+		if (driveFolder.length > 0) return driveFolder;
+		return sanitizeMediaFireUrl(raw);
 	}
 
 	public static function buildGoogleDriveDownloadUrl(fileId:String):String
@@ -1198,6 +1670,456 @@ class GameBananaClient
 		var cleanOverride = sanitizeMirrorUrl(modPageUrlOverride);
 		var saveModUrl = (cleanOverride.length > 0) ? cleanOverride : cleanUrl;
 		return startBackgroundDownload(buildGoogleDriveDownloadUrl(fileId), fn, title, saveModUrl, onInstalled, onFailed);
+	}
+
+	static function sanitizeDriveRelSegment(raw:String):String
+	{
+		if (raw == null) return '';
+		var s = raw.trim();
+		if (s.length == 0 || s == '.' || s == '..') return '';
+		var out = new StringBuf();
+		for (i in 0...s.length)
+		{
+			var c = s.charCodeAt(i);
+			if (c < 32 || c == 127 || c == 47 || c == 92 || c == 58 || c == 42 || c == 63 || c == 34 || c == 60 || c == 62 || c == 124)
+				out.addChar(95);
+			else
+				out.addChar(c);
+		}
+		var res = out.toString().trim();
+		while (res.endsWith('.') || res.endsWith(' '))
+			res = res.substr(0, res.length - 1);
+		if (res.length == 0 || res == '.' || res == '..') return '';
+		return res.length > 120 ? res.substr(0, 120) : res;
+	}
+
+	static function isBlockedDriveFolderFile(name:String):Bool
+	{
+		if (name == null) return true;
+		var low = name.trim().toLowerCase();
+		if (low.length == 0) return true;
+		var blocked = [
+			'.exe', '.bat', '.cmd', '.com', '.msi', '.scr', '.pif',
+			'.vbs', '.vbe', '.ps1', '.sh', '.dll', '.so', '.dylib',
+			'.jar', '.appimage', '.apk'
+		];
+		for (ext in blocked)
+			if (low.endsWith(ext)) return true;
+		return false;
+	}
+
+	#if sys
+	static function ensureDirTree(dir:String)
+	{
+		if (dir == null || dir.length == 0) return;
+		var norm = dir.replace('\\', '/');
+		var parts = norm.split('/');
+		var cur = norm.startsWith('/') ? '/' : '';
+		for (p in parts)
+		{
+			if (p == null || p.length == 0) continue;
+			if (cur.length == 0) cur = p;
+			else if (cur == '/') cur = '/' + p;
+			else cur = cur + '/' + p;
+			if (cur.length == 2 && cur.charCodeAt(1) == 58) continue;
+			try
+			{
+				if (!FileSystem.exists(cur))
+					FileSystem.createDirectory(cur);
+			}
+			catch (_:Dynamic) {}
+		}
+	}
+
+	static function copyDirTree(src:String, dst:String)
+	{
+		ensureDirTree(dst);
+		for (entry in FileSystem.readDirectory(src))
+		{
+			var s = haxe.io.Path.join([src, entry]);
+			var d = haxe.io.Path.join([dst, entry]);
+			if (FileSystem.isDirectory(s))
+				copyDirTree(s, d);
+			else
+				File.copy(s, d);
+		}
+	}
+
+	static function looksLikeModRoot(dir:String):Bool
+	{
+		var markers = ['pack.json', 'data', 'songs', 'images', 'weeks', 'characters', 'stages', 'scripts', '_polymod_meta.json'];
+		for (m in markers)
+		{
+			try
+			{
+				if (FileSystem.exists(haxe.io.Path.join([dir, m])))
+					return true;
+			}
+			catch (_:Dynamic) {}
+		}
+		return false;
+	}
+	#end
+
+	/**
+	 * Recursively downloads a public Google Drive mod folder (no ZIP required) into a staged
+	 * .gb_tmp directory, then moves it into mods/<folderName>/ and registers it like a normal install.
+	 */
+	public static function startGoogleDriveFolderDownload(
+		folderUrlOrId:String,
+		?folderTitle:String = '',
+		?onInstalled:String->Void,
+		?onFailed:String->Void,
+		?modPageUrlOverride:String = ''
+	):GBDownloadTask
+	{
+		var folderId = extractGoogleDriveFolderId(folderUrlOrId);
+		if (folderId.length == 0 && folderUrlOrId != null)
+		{
+			var rawId = folderUrlOrId.trim();
+			var idOnlyRe = ~/^[A-Za-z0-9_-]{10,128}$/;
+			if (idOnlyRe.match(rawId)) folderId = rawId;
+		}
+		var cleanUrl = (folderId.length > 0) ? ('https://drive.google.com/drive/folders/' + folderId) : '';
+		if (cleanUrl.length == 0)
+		{
+			var bad = new GBDownloadTask(folderUrlOrId != null ? folderUrlOrId : '', 'drive_folder', folderTitle, '');
+			bad.done = true;
+			bad.ok = false;
+			bad.error = 'Invalid Google Drive folder URL';
+			bad.phase = 'Error: Invalid Google Drive folder URL';
+			bad.finishStamp = haxe.Timer.stamp();
+			if (onFailed != null) onFailed(bad.error);
+			return bad;
+		}
+		var title = (folderTitle != null && folderTitle.trim().length > 0) ? folderTitle.trim() : ('Drive_' + folderId.substr(0, 8));
+		var cleanOverride = sanitizeMirrorUrl(modPageUrlOverride);
+		var saveModUrl = (cleanOverride.length > 0) ? cleanOverride : cleanUrl;
+		var task = new GBDownloadTask(cleanUrl, title, title, saveModUrl, onInstalled, onFailed);
+		task.phase = 'Scanning Drive folder...';
+		task.progress = 0.0;
+		activeDownloads.push(task);
+		var kept:Array<GBDownloadTask> = [];
+		for (t in activeDownloads)
+			if (t != null && !t.dismissed) kept.push(t);
+		activeDownloads = kept;
+		GameBananaToastOverlay.ensureActive();
+
+		#if sys
+		var isCancelledFn = function():Bool return task.cancelled;
+		Thread.create(function() {
+			var MAX_DEPTH = 10;
+			var MAX_FILES = 2500;
+			var MAX_TOTAL_BYTES:Float = 2.0 * 1024.0 * 1024.0 * 1024.0;
+			var tmpDir = FileSystem.absolutePath(mobile.StorageUtil.getModsDirectory() + '.gb_tmp');
+			var stampTag = Std.string(Std.int(haxe.Timer.stamp() * 1000) & 0x7FFFFFFF) + '_' + Std.random(999999);
+			var stageDir = FileSystem.absolutePath(haxe.io.Path.join([tmpDir, 'gdfolder_' + stampTag]));
+			try
+			{
+				ensureDirTree(stageDir);
+				var visited:Map<String, Bool> = new Map();
+				var files:Array<{id:String, relPath:String, name:String}> = [];
+				var skippedBlocked = 0;
+				var rootName = sanitizeDriveRelSegment(folderTitle);
+				var queue:Array<{id:String, relDir:String, depth:Int}> = [{id: folderId, relDir: '', depth: 0}];
+				var scanErr = '';
+				while (queue.length > 0)
+				{
+					if (task.cancelled)
+					{
+						deleteDirTree(stageDir);
+						queueMain(function() failDownloadTask(task, '', 'cancelled'));
+						return;
+					}
+					var cur = queue.shift();
+					if (cur == null || visited.exists(cur.id)) continue;
+					if (cur.depth > MAX_DEPTH) continue;
+					visited.set(cur.id, true);
+
+					var listUrl = 'https://drive.google.com/embeddedfolderview?id=' + cur.id + '#list';
+					var res = httpGetBytes(listUrl, 15.0, null, isCancelledFn, null);
+					if (!res.ok || res.bytes == null)
+					{
+						if (cur.depth == 0)
+						{
+							scanErr = (res.error != null && res.error.length > 0) ? res.error : 'Failed to scan Drive folder';
+							break;
+						}
+						continue;
+					}
+					var parsed = parseGoogleDriveFolderHtml(res.bytes.toString());
+					if (parsed.error != null)
+					{
+						if (cur.depth == 0)
+						{
+							scanErr = parsed.error;
+							break;
+						}
+						continue;
+					}
+					if (cur.depth == 0 && rootName.length == 0 && parsed.title != null && parsed.title.length > 0)
+						rootName = sanitizeDriveRelSegment(parsed.title);
+
+					for (entry in parsed.entries)
+					{
+						var seg = sanitizeDriveRelSegment(entry.name);
+						if (seg.length == 0) continue;
+						var rel = (cur.relDir.length > 0) ? (cur.relDir + '/' + seg) : seg;
+						if (entry.isFolder)
+						{
+							if (cur.depth + 1 <= MAX_DEPTH && !visited.exists(entry.id))
+								queue.push({id: entry.id, relDir: rel, depth: cur.depth + 1});
+						}
+						else
+						{
+							if (isBlockedDriveFolderFile(seg))
+							{
+								skippedBlocked++;
+								continue;
+							}
+							if (files.length >= MAX_FILES)
+							{
+								scanErr = 'Folder has more than $MAX_FILES files (limit exceeded).';
+								break;
+							}
+							files.push({id: entry.id, relPath: rel, name: seg});
+						}
+					}
+					if (scanErr.length > 0) break;
+					var countSnap = files.length;
+					queueMain(function() {
+						if (!task.done) task.phase = 'Scanning Drive folder... ($countSnap files)';
+					});
+				}
+
+				if (scanErr.length > 0)
+				{
+					deleteDirTree(stageDir);
+					queueMain(function() failDownloadTask(task, '', scanErr));
+					return;
+				}
+				if (files.length == 0)
+				{
+					deleteDirTree(stageDir);
+					queueMain(function() failDownloadTask(task, '', 'No downloadable mod files found in Drive folder.'));
+					return;
+				}
+
+				var totalFiles = files.length;
+				var nextIdx = 0;
+				var doneFiles = 0;
+				var failedFiles = 0;
+				var bytesTotal:Float = 0;
+				var firstErr = '';
+				var sizeExceeded = false;
+				var mtx = new Mutex();
+				var workerCount = totalFiles < 3 ? totalFiles : 3;
+				var workersFinished = 0;
+				var doneLock = new Mutex();
+				var startStamp = Sys.time();
+				var lastEmit = 0.0;
+
+				for (_ in 0...workerCount)
+				{
+					Thread.create(function() {
+						while (true)
+						{
+							if (task.cancelled) break;
+							var idx = -1;
+							mtx.acquire();
+							if (!sizeExceeded && nextIdx < totalFiles)
+							{
+								idx = nextIdx;
+								nextIdx++;
+							}
+							mtx.release();
+							if (idx < 0) break;
+
+							var f = files[idx];
+							var absDest = haxe.io.Path.join([stageDir, f.relPath]);
+							ensureDirTree(haxe.io.Path.directory(absDest));
+							var dlUrl = buildGoogleDriveDownloadUrl(f.id);
+							var ok = false;
+							var lastErr = '';
+							for (attempt in 0...2)
+							{
+								if (task.cancelled) break;
+								var dl = httpGetBytes(dlUrl, 45.0, absDest, isCancelledFn, null);
+								if (dl.ok && FileSystem.exists(absDest))
+								{
+									ok = true;
+									break;
+								}
+								lastErr = (dl.error != null) ? dl.error : 'download failed';
+								try { if (FileSystem.exists(absDest)) FileSystem.deleteFile(absDest); } catch (_:Dynamic) {}
+								if (attempt == 0 && !task.cancelled && lastErr != 'cancelled')
+									Sys.sleep(0.5);
+							}
+							var fSize:Float = 0;
+							if (ok)
+								try fSize = FileSystem.stat(absDest).size catch (_:Dynamic) {}
+
+							var emit = false;
+							var dSnap = 0;
+							var bSnap:Float = 0;
+							var now = Sys.time();
+							mtx.acquire();
+							doneFiles++;
+							if (ok) bytesTotal += fSize;
+							else
+							{
+								failedFiles++;
+								if (firstErr.length == 0) firstErr = lastErr;
+							}
+							if (bytesTotal > MAX_TOTAL_BYTES) sizeExceeded = true;
+							dSnap = doneFiles;
+							bSnap = bytesTotal;
+							if (now - lastEmit >= 0.1 || dSnap == totalFiles)
+							{
+								lastEmit = now;
+								emit = true;
+							}
+							mtx.release();
+
+							if (emit)
+							{
+								var elapsedSec = Math.max(0.1, now - startStamp);
+								var spd = bSnap / elapsedSec;
+								var fname = f.name;
+								queueMain(function() {
+									if (task.done) return;
+									task.got = bSnap;
+									task.speedBps = spd;
+									task.progress = Math.min(0.98, dSnap / totalFiles);
+									task.phase = 'Downloading folder ($dSnap/$totalFiles) · $fname';
+								});
+							}
+						}
+						doneLock.acquire();
+						workersFinished++;
+						doneLock.release();
+					});
+				}
+
+				while (true)
+				{
+					doneLock.acquire();
+					var fin = (workersFinished >= workerCount);
+					doneLock.release();
+					if (fin) break;
+					Sys.sleep(0.05);
+				}
+
+				if (task.cancelled)
+				{
+					deleteDirTree(stageDir);
+					queueMain(function() failDownloadTask(task, '', 'cancelled'));
+					return;
+				}
+				if (sizeExceeded)
+				{
+					deleteDirTree(stageDir);
+					queueMain(function() failDownloadTask(task, '', 'Drive folder exceeded 2 GB limit.'));
+					return;
+				}
+				if (doneFiles - failedFiles <= 0 || failedFiles > Math.max(3, Math.ceil(totalFiles * 0.1)))
+				{
+					deleteDirTree(stageDir);
+					var errMsg = (firstErr.length > 0 ? firstErr : 'Drive folder download failed') + ' ($failedFiles/$totalFiles failed)';
+					queueMain(function() failDownloadTask(task, '', errMsg));
+					return;
+				}
+
+				// Unwrap single wrapper folder (e.g. "Mod Pack" -> "vswhitty/") when outer dir has no mod files
+				var srcRoot = stageDir;
+				if (rootName.length == 0) rootName = 'Drive_' + folderId.substr(0, 8);
+				var targetFolder = rootName;
+				if (!looksLikeModRoot(stageDir))
+				{
+					var topItems = FileSystem.readDirectory(stageDir);
+					if (topItems.length == 1)
+					{
+						var only = haxe.io.Path.join([stageDir, topItems[0]]);
+						if (FileSystem.isDirectory(only) && looksLikeModRoot(only))
+						{
+							srcRoot = only;
+							var innerSeg = sanitizeDriveRelSegment(topItems[0]);
+							if (innerSeg.length > 0) targetFolder = innerSeg;
+						}
+					}
+				}
+
+				var modsDir = mobile.StorageUtil.getModsDirectory();
+				var finalName = targetFolder;
+				var finalDir = haxe.io.Path.join([modsDir, finalName]);
+				var suffix = 2;
+				while (FileSystem.exists(finalDir) && suffix < 100)
+				{
+					finalName = targetFolder + '_' + suffix;
+					finalDir = haxe.io.Path.join([modsDir, finalName]);
+					suffix++;
+				}
+
+				var moved = false;
+				try
+				{
+					FileSystem.rename(srcRoot, finalDir);
+					moved = FileSystem.exists(finalDir);
+				}
+				catch (_:Dynamic)
+				{
+					moved = false;
+				}
+				if (!moved)
+					copyDirTree(srcRoot, finalDir);
+				deleteDirTree(stageDir);
+
+				var installedName = finalName;
+				var skippedNote = (skippedBlocked > 0) ? ' ($skippedBlocked blocked)' : '';
+				var partialNote = (failedFiles > 0) ? ' ($failedFiles skipped)' : '';
+				queueMain(function() {
+					if (saveModUrl.length > 0)
+						saveLocalModUrl(installedName, saveModUrl);
+					online.OnlineModSync.ensureModRegisteredAndEnabled(installedName);
+					if (online.competitive.CompetitiveClient.getAuthToken().length > 0)
+					{
+						var idxFolder = installedName;
+						var idxUrl = saveModUrl;
+						Thread.create(function() {
+							try
+							{
+								var hashes = online.competitive.ChartHasher.collectModChartHashes(idxFolder, 120);
+								if (hashes.length > 0)
+									online.competitive.CompetitiveClient.indexModAsync(idxUrl, hashes, null, null);
+							}
+							catch (_:Dynamic) {}
+						});
+					}
+					task.done = true;
+					task.ok = true;
+					task.progress = 1.0;
+					task.speedBps = 0;
+					task.etaSec = -1;
+					task.folderName = installedName;
+					task.phase = 'Installed: $installedName$skippedNote$partialNote';
+					task.finishStamp = haxe.Timer.stamp();
+					try { flixel.FlxG.sound.play(backend.Paths.sound('confirmMenu'), 0.6); } catch (_:Dynamic) {}
+					var cb = task.onInstalled;
+					task.onInstalled = null;
+					if (cb != null) cb(installedName);
+				});
+			}
+			catch (e:Dynamic)
+			{
+				var msg = Std.string(e);
+				deleteDirTree(stageDir);
+				queueMain(function() failDownloadTask(task, '', msg));
+			}
+		});
+		#else
+		failDownloadTask(task, '', 'Not supported on this platform');
+		#end
+		return task;
 	}
 
 	static function sanitizeTempFileName(raw:String):String

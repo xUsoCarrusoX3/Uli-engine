@@ -236,7 +236,45 @@ class CompetitiveRecorder
 		var isRankedLocal = false; // Server is authoritative for ranked status (prevents spoofed local Drive links)
 		// In online play let the server accept charts already ranked/mirrored in its catalog even without a local link
 		var hasValidSource = isOnlineMatchPlay || (modFolder.length == 0 || modUrl.length > 0);
-		var willSubmit = validMods && hasValidSource && accPct >= 5 && CompetitiveClient.getAuthToken().length > 0;
+		var hasToken = CompetitiveClient.getAuthToken().length > 0;
+		var willSubmit = validMods && hasValidSource && accPct >= 5 && hasToken;
+		var skipReason = '';
+		if (!willSubmit)
+		{
+			if (!validMods) skipReason = 'Disallowed modifier';
+			else if (!hasToken) skipReason = 'Not signed in';
+			else if (!hasValidSource) skipReason = 'Missing mod link';
+			else if (accPct < 5) skipReason = 'Accuracy below 5%';
+			trace('[Competitive] Score not submitted: ' + skipReason);
+		}
+
+		var recSkin:String = online.OnlineManager.getSkin().trim();
+		var recSkinModUrl:String = '';
+		#if sys
+		if (recSkin.length > 0)
+		{
+			var skSrc = online.OnlineCharPreviewUtil.findSkinSourceAnywhere(recSkin, modFolder);
+			if (skSrc != null && skSrc.modFolder != null && skSrc.modFolder.length > 0)
+				recSkinModUrl = online.mods.GameBananaClient.getLocalModUrl(skSrc.modFolder);
+			if (recSkinModUrl.length == 0)
+			{
+				var sKey = online.OnlineCharPreviewUtil.sanitizeSkinKey(recSkin);
+				if (sKey.length > 0)
+				{
+					var cachedUrlFile = mobile.StorageUtil.getModsCacheDirectory() + '_peer_skins/_online_skins/' + sKey + '/mod_url.txt';
+					if (sys.FileSystem.exists(cachedUrlFile))
+						recSkinModUrl = online.mods.GameBananaClient.sanitizeMirrorUrl(try sys.io.File.getContent(cachedUrlFile) catch (_:Dynamic) '');
+				}
+			}
+		}
+		#end
+
+		var recBuildCommit:String = (backend.UpdateChecker.BUILD_GIT_HASH != null && backend.UpdateChecker.BUILD_GIT_HASH.length >= 7)
+			? backend.UpdateChecker.BUILD_GIT_HASH.substr(0, 7).toLowerCase()
+			: '';
+		var recBuildHash:String = backend.UpdateChecker.ONLINE_INTEGRITY_HASH != null ? backend.UpdateChecker.ONLINE_INTEGRITY_HASH : '';
+		var recBuildVer:String = states.MainMenuState.ulisegasVersion != null ? states.MainMenuState.ulisegasVersion : '';
+		var recBuildPlat:String = #if android 'Android' #elseif windows 'Windows' #elseif linux 'Linux' #elseif mac 'macOS' #else 'Desktop' #end;
 
 		var payloadObj:Dynamic = {
 			version: 4,
@@ -251,6 +289,12 @@ class CompetitiveRecorder
 			keys: keys,
 			portkeys: portkeys,
 			opponent_mode: opponentMode,
+			skin: recSkin,
+			skin_mod_url: recSkinModUrl,
+			build_version: recBuildVer,
+			build_commit: recBuildCommit,
+			build_hash: recBuildHash,
+			build_platform: recBuildPlat,
 			mod_url: modUrl,
 			gameplay_modifiers: modsObj,
 			ghost_tapping: ClientPrefs.data.ghostTapping,
@@ -295,7 +339,7 @@ class CompetitiveRecorder
 			maxCombo: maxCombo,
 			score: score,
 			submitting: willSubmit,
-			errorMsg: '',
+			errorMsg: skipReason,
 			updateRev: 0
 		};
 
@@ -347,7 +391,9 @@ class CompetitiveReplayPlayer
 		keys = replayData != null && replayData.keys != null ? Std.int(replayData.keys) : 4;
 		if (keys <= 0) keys = 4;
 		var repOff:Float = replayData != null && replayData.note_offset != null ? Std.parseFloat(Std.string(replayData.note_offset)) : 0;
-		noteOffsetDiff = localNoteOffset - repOff;
+		if (!Math.isFinite(repOff)) repOff = 0;
+		var locOff:Float = Math.isFinite(localNoteOffset) ? localNoteOffset : 0;
+		noteOffsetDiff = locOff - repOff;
 	}
 
 	public function pollDueEvents(songPosMs:Float, onLane:(Int, Bool, Float)->Void)

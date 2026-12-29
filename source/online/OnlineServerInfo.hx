@@ -21,6 +21,42 @@ typedef ServerCustomButton =
 	@:optional var sha256:String;
 }
 
+typedef ServerLayoutButton =
+{
+	var btn:ServerCustomButton;
+	var x:Float;
+	var y:Float;
+	var w:Int;
+	var h:Int;
+	var bgHex:String;
+	var fgHex:String;
+}
+
+typedef ServerRoomLayout =
+{
+	var dockOffsetY:Float;
+	var stageZoom:Null<Float>;
+	var stageCenterX:Null<Float>;
+	var stageFloorY:Null<Float>;
+	var stageFloorScreenY:Null<Float>;
+	var charScale:Float;
+	var charOffsetX:Float;
+	var charOffsetY:Float;
+	var showNameplates:Bool;
+	var showChatBubbles:Bool;
+	var showStage:Bool;
+	var showDock:Bool;
+}
+
+typedef ServerUiLayout =
+{
+	var showHub:Bool;
+	var showLeaderboard:Bool;
+	var room:Null<ServerRoomLayout>;
+	var menuButtons:Array<ServerLayoutButton>;
+	var roomButtons:Array<ServerLayoutButton>;
+}
+
 typedef ServerFormFieldAction =
 {
 	var label:String;
@@ -66,6 +102,7 @@ typedef ServerInfoData =
 	var lobbySlot:Null<ServerCustomButton>;
 	var allowedModHosts:Array<String>;
 	var customButtons:Array<ServerCustomButton>;
+	var uiLayout:Null<ServerUiLayout>;
 }
 
 /**
@@ -99,6 +136,111 @@ class OnlineServerInfo
 	{
 		if (current == null || current.transports == null || current.transports.length == 0) return true;
 		return current.transports.indexOf('websocket') >= 0;
+	}
+
+	public static function shouldShowHub():Bool
+	{
+		return current == null || current.uiLayout == null || current.uiLayout.showHub;
+	}
+
+	public static function shouldShowLeaderboard():Bool
+	{
+		return current == null || current.uiLayout == null || current.uiLayout.showLeaderboard;
+	}
+
+	public static function getRoomLayout():Null<ServerRoomLayout>
+	{
+		return (current != null && current.uiLayout != null) ? current.uiLayout.room : null;
+	}
+
+	public static function getMenuLayoutButtons():Array<ServerLayoutButton>
+	{
+		return (current != null && current.uiLayout != null && current.uiLayout.menuButtons != null) ? current.uiLayout.menuButtons : [];
+	}
+
+	public static function getRoomLayoutButtons():Array<ServerLayoutButton>
+	{
+		return (current != null && current.uiLayout != null && current.uiLayout.roomButtons != null) ? current.uiLayout.roomButtons : [];
+	}
+
+	static function clampFloat(raw:Dynamic, minVal:Float, maxVal:Float, fallback:Float):Float
+	{
+		if (raw == null) return fallback;
+		var n = Std.parseFloat(Std.string(raw));
+		if (Math.isNaN(n) || !Math.isFinite(n)) return fallback;
+		if (n < minVal) return minVal;
+		if (n > maxVal) return maxVal;
+		return n;
+	}
+
+	static function clampOptFloat(raw:Dynamic, minVal:Float, maxVal:Float):Null<Float>
+	{
+		if (raw == null) return null;
+		var n = Std.parseFloat(Std.string(raw));
+		if (Math.isNaN(n) || !Math.isFinite(n)) return null;
+		if (n < minVal) return minVal;
+		if (n > maxVal) return maxVal;
+		return n;
+	}
+
+	static function parseHexOpt(raw:Dynamic):String
+	{
+		if (raw == null) return '';
+		var s = Std.string(raw).trim();
+		return ~/^#[0-9a-fA-F]{6}$/.match(s) ? s : '';
+	}
+
+	static function parseLayoutButtons(raw:Dynamic):Array<ServerLayoutButton>
+	{
+		var out:Array<ServerLayoutButton> = [];
+		if (raw == null || !Std.isOfType(raw, Array)) return out;
+		for (rb in (cast raw : Array<Dynamic>))
+		{
+			if (out.length >= 12) break;
+			var btn = parseCustomButton(rb);
+			if (btn == null) continue;
+			out.push({
+				btn: btn,
+				x: clampFloat(rb.x, 0.0, 1232.0, 24.0),
+				y: clampFloat(rb.y, 0.0, 696.0, 640.0),
+				w: Std.int(Math.round(clampFloat(rb.w, 48.0, 360.0, 140.0))),
+				h: Std.int(Math.round(clampFloat(rb.h, 24.0, 96.0, 38.0))),
+				bgHex: parseHexOpt(rb.bg),
+				fgHex: parseHexOpt(rb.fg)
+			});
+		}
+		return out;
+	}
+
+	static function parseUiLayout(raw:Dynamic):Null<ServerUiLayout>
+	{
+		if (raw == null) return null;
+		var roomLayout:ServerRoomLayout = null;
+		if (raw.room != null)
+		{
+			var rr:Dynamic = raw.room;
+			roomLayout = {
+				dockOffsetY: clampFloat(rr.dockOffsetY, -420.0, 220.0, 0.0),
+				stageZoom: clampOptFloat(rr.stageZoom, 0.35, 2.2),
+				stageCenterX: clampOptFloat(rr.stageCenterX, -1500.0, 3000.0),
+				stageFloorY: clampOptFloat(rr.stageFloorY, -1000.0, 2000.0),
+				stageFloorScreenY: clampOptFloat(rr.stageFloorScreenY, 120.0, 700.0),
+				charScale: clampFloat(rr.charScale, 0.25, 2.5, 1.0),
+				charOffsetX: clampFloat(rr.charOffsetX, -600.0, 600.0, 0.0),
+				charOffsetY: clampFloat(rr.charOffsetY, -600.0, 600.0, 0.0),
+				showNameplates: rr.showNameplates != false,
+				showChatBubbles: rr.showChatBubbles != false,
+				showStage: rr.showStage != false,
+				showDock: rr.showDock != false
+			};
+		}
+		return {
+			showHub: raw.showHub != false,
+			showLeaderboard: raw.showLeaderboard != false,
+			room: roomLayout,
+			menuButtons: parseLayoutButtons(raw.menuButtons),
+			roomButtons: parseLayoutButtons(raw.roomButtons)
+		};
 	}
 
 	static function sanitizeRelativeApiPath(raw:String):String
@@ -290,7 +432,8 @@ class OnlineServerInfo
 			authForm: parseAuthForm(raw.authForm),
 			lobbySlot: parseCustomButton(raw.lobbySlot),
 			allowedModHosts: allowedModHosts,
-			customButtons: buttons
+			customButtons: buttons,
+			uiLayout: parseUiLayout(raw.uiLayout)
 		};
 	}
 

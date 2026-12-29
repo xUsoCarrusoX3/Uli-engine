@@ -57,6 +57,27 @@ class OnlineEmojiUtil
 	];
 
 	static var _gfxCache:Map<String, FlxGraphic> = new Map();
+	static var _gfxOrder:Array<String> = [];
+	static inline var MAX_EMOJI_CACHE:Int = 64;
+
+	public static function clearCache():Void
+	{
+		for (k => g in _gfxCache)
+		{
+			if (g != null)
+			{
+				try
+				{
+					g.persist = false;
+					g.destroyOnNoUse = true;
+					backend.Paths.destroyGraphic(g);
+				}
+				catch (_:Dynamic) {}
+			}
+		}
+		_gfxCache.clear();
+		_gfxOrder = [];
+	}
 
 	public static function normalizeUnicodeToCodes(raw:String):String
 	{
@@ -343,6 +364,24 @@ class OnlineEmojiUtil
 			gfx.persist = true;
 			gfx.destroyOnNoUse = false;
 			_gfxCache.set(key, gfx);
+			_gfxOrder.remove(key);
+			_gfxOrder.push(key);
+			while (_gfxOrder.length > MAX_EMOJI_CACHE)
+			{
+				var oldKey = _gfxOrder.shift();
+				var oldGfx = _gfxCache.get(oldKey);
+				_gfxCache.remove(oldKey);
+				if (oldGfx != null)
+				{
+					try
+					{
+						oldGfx.persist = false;
+						oldGfx.destroyOnNoUse = true;
+						backend.Paths.destroyGraphic(oldGfx);
+					}
+					catch (_:Dynamic) {}
+				}
+			}
 		}
 		return gfx;
 	}

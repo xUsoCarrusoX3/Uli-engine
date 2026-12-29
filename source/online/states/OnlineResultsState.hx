@@ -1825,15 +1825,35 @@ class OnlineResultsState extends MusicBeatState
 				}
 				else if (_rankFpTxt != null)
 				{
+					var errLow = rp.errorMsg != null ? rp.errorMsg.toLowerCase() : '';
 					if (rp.verdict == 'rejected_modifiers')
 					{
 						_rankFpTxt.text = 'UNRANKED (MOD)';
 						_rankFpTxt.color = 0xFFFCA5A5;
 					}
-					else if (rp.verdict != 'error' || (rp.errorMsg != null && rp.errorMsg.toLowerCase().indexOf('mod link') >= 0))
+					else if (rp.verdict == 'local')
 					{
-						_rankFpTxt.text = 'UNRANKED';
+						if (errLow.indexOf('not signed') >= 0)
+							_rankFpTxt.text = 'SIGN IN TO RANK';
+						else if (errLow.indexOf('mod link') >= 0)
+							_rankFpTxt.text = 'UNRANKED (NO LINK)';
+						else if (errLow.indexOf('accuracy') >= 0)
+							_rankFpTxt.text = 'UNRANKED (<5% ACC)';
+						else
+							_rankFpTxt.text = 'UNRANKED';
 						_rankFpTxt.color = 0xFFB8AEBE;
+					}
+					else if (errLow.indexOf('mod link') >= 0)
+					{
+						_rankFpTxt.text = 'UNRANKED (NO LINK)';
+						_rankFpTxt.color = 0xFFB8AEBE;
+					}
+					else if (rp.verdict == 'error')
+					{
+						_rankFpTxt.text = 'SUBMIT FAILED';
+						_rankFpTxt.color = 0xFFFCA5A5;
+						if (rp.errorMsg != null && rp.errorMsg.length > 0)
+							trace('[OnlineResults] Submit failed: ' + rp.errorMsg);
 					}
 					else
 					{

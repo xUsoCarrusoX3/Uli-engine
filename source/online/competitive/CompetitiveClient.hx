@@ -247,11 +247,11 @@ class CompetitiveClient
 			catch (_:haxe.io.Eof) {}
 			try { sock.close(); } catch (_:Dynamic) {}
 
-			var all = raw.getBytes().toString();
-			var sep = all.indexOf('\r\n\r\n');
+			var allBytes = raw.getBytes();
+			var sep = findHeaderEndBytes(allBytes);
 			if (sep < 0) return {status: 0, body: '', error: 'Malformed HTTP response', etag: ''};
-			var head = all.substr(0, sep);
-			var body = all.substr(sep + 4);
+			var head = allBytes.sub(0, sep).toString();
+			var bodyBytesResp = allBytes.sub(sep + 4, allBytes.length - (sep + 4));
 			var lines = head.split('\r\n');
 			var parts = lines.length > 0 ? lines[0].split(' ') : [];
 			var status = parts.length >= 2 ? Std.parseInt(parts[1]) : 0;
@@ -270,9 +270,10 @@ class CompetitiveClient
 			}
 
 			if (status != 304 && head.toLowerCase().indexOf('transfer-encoding: chunked') >= 0)
-				body = decodeChunked(body);
+				bodyBytesResp = decodeChunkedBytes(bodyBytesResp);
 
-			return {status: status, body: status == 304 ? '' : body, error: '', etag: respEtag};
+			var body = (status == 304) ? '' : bodyBytesResp.toString();
+			return {status: status, body: body, error: '', etag: respEtag};
 		}
 		catch (e:Dynamic)
 		{
@@ -281,23 +282,48 @@ class CompetitiveClient
 		}
 	}
 
-	static function decodeChunked(raw:String):String
+	static function findHeaderEndBytes(data:Bytes):Int
 	{
-		var out = new StringBuf();
-		var pos = 0;
-		while (pos < raw.length)
+		if (data == null || data.length < 4) return -1;
+		for (i in 0...(data.length - 3))
 		{
-			var eol = raw.indexOf('\r\n', pos);
+			if (data.get(i) == 13 && data.get(i + 1) == 10 && data.get(i + 2) == 13 && data.get(i + 3) == 10)
+				return i;
+		}
+		return -1;
+	}
+
+	static function decodeChunkedBytes(raw:Bytes):Bytes
+	{
+		if (raw == null || raw.length == 0) return Bytes.alloc(0);
+		var out = new BytesBuffer();
+		var pos = 0;
+		var total = raw.length;
+		while (pos < total)
+		{
+			var eol = -1;
+			for (i in pos...(total - 1))
+			{
+				if (raw.get(i) == 13 && raw.get(i + 1) == 10)
+				{
+					eol = i;
+					break;
+				}
+			}
 			if (eol < 0) break;
-			var lenLine = raw.substr(pos, eol - pos).trim();
+			var lenLine = raw.sub(pos, eol - pos).toString().trim();
 			var semi = lenLine.indexOf(';');
 			if (semi >= 0) lenLine = lenLine.substr(0, semi).trim();
 			var len = Std.parseInt('0x' + lenLine);
 			if (len == null || len <= 0) break;
-			out.add(raw.substr(eol + 2, len));
-			pos = eol + 2 + len + 2;
+			var start = eol + 2;
+			var avail = total - start;
+			if (avail <= 0) break;
+			var take = len <= avail ? len : avail;
+			out.addBytes(raw, start, take);
+			pos = start + len + 2;
 		}
-		return out.toString();
+		return out.getBytes();
 	}
 	#end
 
@@ -424,12 +450,16 @@ class CompetitiveClient
 		});
 	}
 
-	public static function fetchLeaderboardAsync(chartHash:String, page:Int, keysFilter:Int, onDone:Dynamic->String->Void, ?period:String = 'all')
+	public static function fetchLeaderboardAsync(chartHash:String, page:Int, keysFilter:Int, onDone:Dynamic->String->Void, ?period:String = 'all', ?side:String = 'all', ?sort:String = 'fp')
 	{
 		#if sys
 		var cleanPeriod = (period == 'week' || period == 'month') ? period : 'all';
+		var cleanSide = (side == 'bf' || side == 'dad') ? side : 'all';
+		var cleanSort = (sort == 'score' || sort == 'acc' || sort == 'recent') ? sort : 'fp';
 		var url = getBaseUrl() + '/api/competitive/leaderboard?chartHash=' + StringTools.urlEncode(chartHash)
-			+ '&page=$page&keys=$keysFilter&period=' + StringTools.urlEncode(cleanPeriod);
+			+ '&page=$page&keys=$keysFilter&period=' + StringTools.urlEncode(cleanPeriod)
+			+ '&side=' + StringTools.urlEncode(cleanSide)
+			+ '&sort=' + StringTools.urlEncode(cleanSort);
 		Thread.create(function() {
 			var res = httpRequest('GET', url, null, 8.0);
 			queueMain(function() {
@@ -437,6 +467,8 @@ class CompetitiveClient
 				var parsed:Dynamic = try Json.parse(res.body) catch (_:Dynamic) null;
 				if (res.status == 200 && parsed != null && parsed.ok == true)
 					{ if (onDone != null) onDone(parsed, null); }
+				else if (res.status == 200 && parsed == null)
+					{ if (onDone != null) onDone(null, 'Invalid JSON'); }
 				else
 					{ if (onDone != null) onDone(null, parsed != null && parsed.error != null ? Std.string(parsed.error) : 'HTTP ${res.status}'); }
 			});
@@ -561,6 +593,86 @@ class CompetitiveClient
 				var parsed:Dynamic = try Json.parse(res.body) catch (_:Dynamic) null;
 				if (res.status == 200 && parsed != null && parsed.ok == true)
 					{ if (onDone != null) onDone(parsed, null); }
+				else if (res.status == 200 && parsed == null)
+					{ if (onDone != null) onDone(null, 'Invalid JSON'); }
+				else
+					{ if (onDone != null) onDone(null, parsed != null && parsed.error != null ? Std.string(parsed.error) : 'HTTP ${res.status}'); }
+			});
+		});
+		#else
+		if (onDone != null) onDone(null, 'Unsupported platform');
+		#end
+	}
+
+	public static function fetchHubOverviewAsync(onDone:Dynamic->String->Void)
+	{
+		#if sys
+		var url = getBaseUrl() + '/api/hub/overview';
+		Thread.create(function() {
+			var res = httpRequest('GET', url, null, 10.0);
+			queueMain(function() {
+				if (res.error.length > 0) { if (onDone != null) onDone(null, res.error); return; }
+				var parsed:Dynamic = try Json.parse(res.body) catch (_:Dynamic) null;
+				if (res.status == 200 && parsed != null && parsed.ok == true)
+					{ if (onDone != null) onDone(parsed, null); }
+				else if (res.status == 200 && parsed == null)
+					{ if (onDone != null) onDone(null, 'Invalid JSON'); }
+				else
+					{ if (onDone != null) onDone(null, parsed != null && parsed.error != null ? Std.string(parsed.error) : 'HTTP ${res.status}'); }
+			});
+		});
+		#else
+		if (onDone != null) onDone(null, 'Unsupported platform');
+		#end
+	}
+
+	public static function fetchHubPlayerAsync(username:String, page:Int, sort:String, period:String, keysFilter:Int, onDone:Dynamic->String->Void)
+	{
+		#if sys
+		var cleanUser = (username != null ? username.trim() : '');
+		if (cleanUser.startsWith('@')) cleanUser = cleanUser.substr(1);
+		var cleanSort = (sort == 'score' || sort == 'acc' || sort == 'recent') ? sort : 'fp';
+		var cleanPeriod = (period == 'week' || period == 'month') ? period : 'all';
+		var url = getBaseUrl() + '/api/hub/player?username=' + StringTools.urlEncode(cleanUser)
+			+ '&page=$page&sort=' + StringTools.urlEncode(cleanSort)
+			+ '&period=' + StringTools.urlEncode(cleanPeriod)
+			+ '&keys=$keysFilter';
+		Thread.create(function() {
+			var res = httpRequest('GET', url, null, 10.0);
+			queueMain(function() {
+				if (res.error.length > 0) { if (onDone != null) onDone(null, res.error); return; }
+				var parsed:Dynamic = try Json.parse(res.body) catch (_:Dynamic) null;
+				if (res.status == 200 && parsed != null && parsed.ok == true)
+					{ if (onDone != null) onDone(parsed, null); }
+				else if (res.status == 200 && parsed == null)
+					{ if (onDone != null) onDone(null, 'Invalid JSON'); }
+				else
+					{ if (onDone != null) onDone(null, parsed != null && parsed.error != null ? Std.string(parsed.error) : 'HTTP ${res.status}'); }
+			});
+		});
+		#else
+		if (onDone != null) onDone(null, 'Unsupported platform');
+		#end
+	}
+
+	public static function fetchHubChartsAsync(query:String, ranked:String, keysFilter:Int, sort:String, page:Int, onDone:Dynamic->String->Void)
+	{
+		#if sys
+		var cleanRank = (ranked == 'ranked' || ranked == 'unranked') ? ranked : 'all';
+		var cleanSort = (sort == 'recent' || sort == 'name') ? sort : 'plays';
+		var url = getBaseUrl() + '/api/hub/charts?q=' + StringTools.urlEncode(query != null ? query.trim() : '')
+			+ '&ranked=' + StringTools.urlEncode(cleanRank)
+			+ '&keys=$keysFilter&sort=' + StringTools.urlEncode(cleanSort)
+			+ '&page=$page';
+		Thread.create(function() {
+			var res = httpRequest('GET', url, null, 10.0);
+			queueMain(function() {
+				if (res.error.length > 0) { if (onDone != null) onDone(null, res.error); return; }
+				var parsed:Dynamic = try Json.parse(res.body) catch (_:Dynamic) null;
+				if (res.status == 200 && parsed != null && parsed.ok == true)
+					{ if (onDone != null) onDone(parsed, null); }
+				else if (res.status == 200 && parsed == null)
+					{ if (onDone != null) onDone(null, 'Invalid JSON'); }
 				else
 					{ if (onDone != null) onDone(null, parsed != null && parsed.error != null ? Std.string(parsed.error) : 'HTTP ${res.status}'); }
 			});

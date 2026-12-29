@@ -268,6 +268,11 @@ class OnlineMenuState extends MusicBeatState
 	// header dynamic controls
 	var headerGroup:FlxGroup;
 	var _lobbySlotGroup:FlxGroup;
+	var _serverMenuBtnsGroup:FlxGroup;
+	var _headerLbGroup:FlxGroup;
+	var _headerGlobeGroup:FlxGroup;
+	var _baseLbX:Float = 0;
+	var _baseGlobeX:Float = 0;
 	var _lobbySlotAnchorX:Float = 0;
 	var _prevOnServerInfoUpdated:Void->Void = null;
 	var headerSubTxt:FlxText;
@@ -1200,6 +1205,9 @@ class OnlineMenuState extends MusicBeatState
 
 		var lbW = 148;
 		var lbX:Float = pillX - 12 - lbW;
+		_baseLbX = lbX;
+		_headerLbGroup = new FlxGroup();
+		headerGroup.add(_headerLbGroup);
 		var headerLbBtn = styleHubGlassBtn(new MiuixButton(lbX, _oy + 8, lbW, 40, '', function()
 		{
 			PsychUIInputText.focusOn = null;
@@ -1207,17 +1215,38 @@ class OnlineMenuState extends MusicBeatState
 			openSubState(new online.substates.OnlineLeaderboardSubState());
 		}, 0xB0141926, 0xD0222B3F, 0xFFFCD34D, 14, 13, camUI),
 			0xB0141926, 0xD0222B3F, 0x60F59E0B, 0xA8FCD34D, 0xFFFCD34D, 14);
-		headerGroup.add(headerLbBtn);
+		_headerLbGroup.add(headerLbBtn);
 		var lbSpr = new FlxSprite(lbX + 13, _oy + 19).loadGraphic(makeHubVectorIconGraphic('bars', 18, 0xFFFCD34D));
 		lbSpr.antialiasing = true;
 		lbSpr.scrollFactor.set();
 		lbSpr.cameras = [camUI];
-		headerGroup.add(lbSpr);
-		headerGroup.add(makeHubText(lbX + 38, _oy + 18, lbW - 46, tr('leaderboard_title', 'Leaderboard'), 13, 0xFFFDE68A, true, LEFT));
+		_headerLbGroup.add(lbSpr);
+		_headerLbGroup.add(makeHubText(lbX + 38, _oy + 18, lbW - 46, tr('leaderboard_title', 'Leaderboard'), 13, 0xFFFDE68A, true, LEFT));
 
-		_lobbySlotAnchorX = lbX - 12;
+		var globeW = 40;
+		var globeX:Float = lbX - 10 - globeW;
+		_baseGlobeX = globeX;
+		_headerGlobeGroup = new FlxGroup();
+		headerGroup.add(_headerGlobeGroup);
+		var headerGlobeBtn = styleHubGlassBtn(new MiuixButton(globeX, _oy + 8, globeW, 40, '', function()
+		{
+			PsychUIInputText.focusOn = null;
+			FlxG.sound.play(Paths.sound('scrollMenu'), 0.55);
+			MusicBeatState.switchState(new online.states.OnlineHubState());
+		}, 0xB0141926, 0xD0222B3F, 0xFF7DD3FC, 14, 12, camUI),
+			0xB0141926, 0xD0222B3F, 0x6638BDF8, 0xAA7DD3FC, 0xFF7DD3FC, 14);
+		_headerGlobeGroup.add(headerGlobeBtn);
+		var globeSpr = new FlxSprite(globeX + 8, _oy + 16).loadGraphic(online.states.OnlineHubState.makeGlobeIconGraphic(24));
+		globeSpr.antialiasing = true;
+		globeSpr.scrollFactor.set();
+		globeSpr.cameras = [camUI];
+		_headerGlobeGroup.add(globeSpr);
+
+		_lobbySlotAnchorX = globeX - 12;
 		_lobbySlotGroup = new FlxGroup();
 		headerGroup.add(_lobbySlotGroup);
+		_serverMenuBtnsGroup = new FlxGroup();
+		headerGroup.add(_serverMenuBtnsGroup);
 
 		statusDot = OnlineUiKit.makeDot(pillX + 14, _oy + 24, 8, OnlineUiKit.ACCENT_AMBER, camUI);
 		statusDot.active = true;
@@ -1229,6 +1258,40 @@ class OnlineMenuState extends MusicBeatState
 
 	function refreshLobbySlotButton()
 	{
+		if (_headerLbGroup != null)
+		{
+			var showLb = OnlineManager.isLanMode || online.OnlineServerInfo.shouldShowLeaderboard();
+			_headerLbGroup.visible = _headerLbGroup.active = showLb;
+		}
+		if (_headerGlobeGroup != null)
+		{
+			var showHub = OnlineManager.isLanMode || online.OnlineServerInfo.shouldShowHub();
+			_headerGlobeGroup.visible = _headerGlobeGroup.active = showHub;
+			_lobbySlotAnchorX = showHub ? (_baseGlobeX - 12) : (_baseLbX - 10);
+		}
+		if (_serverMenuBtnsGroup != null)
+		{
+			clearGroupDestroy(_serverMenuBtnsGroup);
+			if (!OnlineManager.isLanMode)
+			{
+				for (lb in online.OnlineServerInfo.getMenuLayoutButtons())
+				{
+					var capBtn = lb.btn;
+					var bgCol:Int = (online.OnlineServerInfo.parseAccentColor(lb.bgHex) != null) ? online.OnlineServerInfo.parseAccentColor(lb.bgHex) : 0xD8141926;
+					var fgCol:Int = (online.OnlineServerInfo.parseAccentColor(lb.fgHex) != null) ? online.OnlineServerInfo.parseAccentColor(lb.fgHex) : 0xFFE2E8F0;
+					var hovCol:Int = 0xFF222B3F;
+					var uiBtn = styleHubGlassBtn(new MiuixButton(lb.x, lb.y, lb.w, lb.h, capBtn.label, function()
+					{
+						PsychUIInputText.focusOn = null;
+						FlxG.sound.play(Paths.sound('scrollMenu'), 0.55);
+						online.OnlineServerInfo.executeButton(capBtn, function(msg:String) {
+							OnlineGlobalBanner.show(msg, false);
+						}, null, null, openSubState);
+					}, bgCol, hovCol, fgCol, 12, 12, camUI), bgCol, hovCol, 0x55FFFFFF, 0x99FFFFFF, fgCol, 12);
+					_serverMenuBtnsGroup.add(uiBtn);
+				}
+			}
+		}
 		if (_lobbySlotGroup == null) return;
 		clearGroupDestroy(_lobbySlotGroup);
 		if (OnlineManager.isLanMode) return;

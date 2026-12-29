@@ -170,6 +170,7 @@ class OnlineInGameChat extends FlxGroup
 	public static function isPointOverChatButton(sx:Float, sy:Float):Bool
 	{
 		if (OnlineEmoteWheel.isAnyOpen()) return true;
+		if (OnlineEmoteWheel.isPointOverSoloButton(sx, sy)) return true;
 		if (activeInstance == null || !activeInstance.exists) return false;
 		var bx = getChatButtonX();
 		var by = getChatButtonY();
@@ -205,7 +206,7 @@ class OnlineInGameChat extends FlxGroup
 		if (emoteBtnIcon != null) emoteBtnIcon.visible = show;
 	}
 
-	static function makeEmoteIconBitmap(size:Int):BitmapData
+	public static function makeEmoteIconBitmap(size:Int):BitmapData
 	{
 		var sc = 2;
 		var sz = size * sc;
@@ -1937,7 +1938,7 @@ class OnlineInGameChat extends FlxGroup
 		return bmp;
 	}
 
-	static function makeMiuixMicCircleBg(size:Int, state:Int):BitmapData
+	public static function makeMiuixMicCircleBg(size:Int, state:Int):BitmapData
 	{
 		var sc = 2;
 		var bmp = new BitmapData(size * sc, size * sc, true, 0x00000000);

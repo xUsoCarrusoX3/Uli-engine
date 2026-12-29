@@ -231,8 +231,15 @@ class OnlineUiKit
 			_gfxCache.set(key, g);
 			_gfxOrder.remove(key);
 			_gfxOrder.push(key);
+			var maxBytes:Float = #if mobile 12 * 1024 * 1024 #else 28 * 1024 * 1024 #end;
+			var totalBytes:Float = 0;
+			for (ck in _gfxOrder)
+			{
+				var cg = _gfxCache.get(ck);
+				if (cg != null && !cg.isDestroyed) totalBytes += (cg.width * cg.height * 4.0);
+			}
 			var scanIdx = 0;
-			while (_gfxOrder.length > MAX_CACHED_GFX && scanIdx < _gfxOrder.length)
+			while ((_gfxOrder.length > MAX_CACHED_GFX || totalBytes > maxBytes) && scanIdx < _gfxOrder.length)
 			{
 				var candKey = _gfxOrder[scanIdx];
 				var og = _gfxCache.get(candKey);
@@ -243,6 +250,7 @@ class OnlineUiKit
 				}
 				else if (candKey != key && og != g && og.useCount <= 0)
 				{
+					totalBytes -= (og.width * og.height * 4.0);
 					_gfxOrder.splice(scanIdx, 1);
 					_gfxCache.remove(candKey);
 					backend.Paths.destroyGraphic(og);

@@ -973,7 +973,18 @@ class FreeplayReplayCard extends FlxSpriteGroup
 			if (_destroyed || hash != _pendingHash || reqPeriod != _period) return;
 			if (err != null || res == null || !Std.isOfType(res.scores, Array))
 			{
-				_emptyTitleTxt.text = Language.getPhrase('leaderboard_offline', 'OFFLINE');
+				trace('[FreeplayReplayCard] leaderboard error for $hash: ${err != null ? err : "empty"}');
+				var eLow = (err != null) ? err.toLowerCase() : '';
+				if (eLow.indexOf('update required') >= 0 || eLow.indexOf('outdated') >= 0 || eLow.indexOf('426') >= 0)
+					_emptyTitleTxt.text = Language.getPhrase('leaderboard_outdated', 'UPDATE REQ.');
+				else if (eLow.indexOf('429') >= 0 || eLow.indexOf('too many') >= 0)
+					_emptyTitleTxt.text = 'RATE LIMIT';
+				else if (eLow.indexOf('timeout') >= 0 || eLow.indexOf('timed out') >= 0)
+					_emptyTitleTxt.text = 'TIMEOUT';
+				else if (eLow.indexOf('404') >= 0 || eLow.indexOf('not found') >= 0)
+					_emptyTitleTxt.text = 'NO DATA';
+				else
+					_emptyTitleTxt.text = Language.getPhrase('leaderboard_offline', 'OFFLINE');
 				_pageTxt.text = '0/0';
 				renderPageRows();
 				return;

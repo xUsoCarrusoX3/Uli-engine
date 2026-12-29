@@ -34,6 +34,7 @@ class LocalCoopSubState extends MusicBeatSubstate
 	var _p2DevBtn:MiuixButton;
 	var _p2BindBtn:MiuixButton;
 	var _p2SkinBtn:MiuixButton;
+	var _p2TeamBtn:MiuixButton;
 	var _p2KeyBtns:Array<MiuixButton> = [];
 	var _p2PadLeds:Array<FlxSprite> = [];
 	var _p2PadLedTxts:Array<FlxText> = [];
@@ -94,7 +95,7 @@ class LocalCoopSubState extends MusicBeatSubstate
 		add(scrim);
 
 		var pw = Std.int(Math.min(940, FlxG.width - 80));
-		var ph = Std.int(Math.min(520, FlxG.height - 72));
+		var ph = Std.int(Math.min(560, FlxG.height - 56));
 		var px:Float = Math.floor((FlxG.width - pw) * 0.5);
 		var py:Float = Math.floor((FlxG.height - ph) * 0.5);
 
@@ -161,7 +162,7 @@ class LocalCoopSubState extends MusicBeatSubstate
 
 		var keyGap = 10;
 		var keyW = Math.floor((innerW - keyGap * 3) / 4);
-		var ledY:Float = cardY + 230;
+		var ledY:Float = cardY + 266;
 		for (i in 0...4)
 		{
 			var lx:Float = p1X + 18 + i * (keyW + keyGap);
@@ -235,6 +236,20 @@ class LocalCoopSubState extends MusicBeatSubstate
 			if (cb != null) cb(1);
 		}, OnlineUiKit.BG_PANEL, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.TXT_PRIMARY, 11, 14, overlayCam), 11);
 		add(_p2SkinBtn);
+
+		_p2TeamBtn = OnlineUiKit.styleMiuixSecondary(new MiuixButton(p2X + 18, cardY + 216, innerW, 38, '', function()
+		{
+			FlxG.sound.play(Paths.sound('scrollMenu'), 0.55);
+			if (!LocalCoopManager.enabled)
+			{
+				LocalCoopManager.enabled = true;
+				LocalCoopManager.autoConfigureDefaults();
+			}
+			LocalCoopManager.p2SameTeam = !LocalCoopManager.p2SameTeam;
+			if (onChanged != null) onChanged();
+			refreshUi();
+		}, OnlineUiKit.BG_PANEL, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.TXT_PRIMARY, 11, 14, overlayCam), 11);
+		add(_p2TeamBtn);
 
 		// 4 keycap buttons (when P2 uses keyboard) OR 4 live full-controller test LEDs
 		for (i in 0...4)
@@ -369,6 +384,20 @@ class LocalCoopSubState extends MusicBeatSubstate
 		{
 			_p2SkinBtn.setText((es ? 'Skin P2: ' : 'P2 Skin: ') + LocalCoopManager.getP2SkinLabel(es));
 			_p2SkinBtn.alpha = on ? 1.0 : 0.45;
+		}
+
+		if (_p2TeamBtn != null)
+		{
+			var same:Bool = LocalCoopManager.p2SameTeam;
+			_p2TeamBtn.setText(same
+				? tr('online_local_team_coop', 'Team: Same Team (Co-op)', 'Equipo: Mismo equipo (Co-op)')
+				: tr('online_local_team_vs', 'Team: Versus (Opposite)', 'Equipo: Versus (Opuesto)'));
+			_p2TeamBtn.alpha = on ? 1.0 : 0.45;
+			OnlineUiKit.styleModernButton(_p2TeamBtn,
+				same ? 0xFF143528 : OnlineUiKit.BG_PANEL,
+				same ? 0xFF1B4A38 : OnlineUiKit.BTN_SECONDARY_HOVER,
+				same ? 0xFF22C55E : OnlineUiKit.BORDER_SUBTLE,
+				same ? 0xFF86EFAC : OnlineUiKit.TXT_PRIMARY, 11);
 		}
 
 		for (i in 0...4)

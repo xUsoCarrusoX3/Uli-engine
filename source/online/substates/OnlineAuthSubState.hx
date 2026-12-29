@@ -72,28 +72,74 @@ class OnlineAuthSubState extends MusicBeatSubstate
 	var _emailBtn:MiuixButton;
 
 	var _loggedUserTxt:FlxText;
+	var _loggedBadgeGroup:FlxGroup;
 	var _loggedSkinTxt:FlxText;
 	var _avatarStatusTxt:FlxText;
+	var _photoBtn:MiuixButton;
 	var _photoRemoveBtn:MiuixButton;
 	var _loggedIconGroup:FlxGroup;
+	var _hasAvatarPhoto:Bool = false;
 	var _iconCenterX:Float = 0;
 	var _iconCenterY:Float = 0;
 	var _lastAvatarVer:Int = -1;
 	var _statWinsTxt:FlxText;
 	var _statMatchesTxt:FlxText;
 	var _statRateTxt:FlxText;
+	var _compRankValTxt:FlxText;
+	var _compFpValTxt:FlxText;
+	var _compAccValTxt:FlxText;
+	var _compJoinedValTxt:FlxText;
+	var _compProfileRequestedFor:String = '';
+	var _compRole:String = '';
 	var _bioField:MiuixInputField;
 	var _bioStatusTxt:FlxText;
 	var _extGroup:FlxGroup;
 	var _mx:Float = 0;
 	var _my:Float = 0;
-	var _mw:Int = 540;
+	var _mw:Int = 590;
+	var _mh:Int = 532;
 	var _wasLoggedInOnOpen:Bool = false;
 
 	var _prevOnAccountUpdated:Void->Void = null;
 	var _prevOnAuthError:String->Void = null;
 	var _prevOnExtUpdated:Void->Void = null;
 	var _prevOnAvatarResult:Bool->String->String->Void = null;
+	var _prevOnUserProfileLoaded:Bool->online.OnlineManager.OnlineUserProfile->String->Void = null;
+
+	inline static function isEs():Bool
+	{
+		var l:String = (backend.ClientPrefs.data != null && backend.ClientPrefs.data.language != null) ? backend.ClientPrefs.data.language.toLowerCase() : '';
+		return l.startsWith('es');
+	}
+
+	static function formatJoinedDate(ms:Null<Float>):String
+	{
+		if (ms == null || ms <= 0) return '—';
+		try
+		{
+			var dt = Date.fromTime(ms);
+			var dd = StringTools.lpad(Std.string(dt.getDate()), '0', 2);
+			var mm = StringTools.lpad(Std.string(dt.getMonth() + 1), '0', 2);
+			var yy = StringTools.lpad(Std.string(dt.getFullYear() % 100), '0', 2);
+			return '$dd/$mm/$yy';
+		}
+		catch (_:Dynamic)
+		{
+			return '—';
+		}
+	}
+
+	static function formatSkinLabel(raw:String):String
+	{
+		if (raw == null || raw.trim().length == 0) return 'Song Default';
+		var s = raw.trim();
+		var sep = s.indexOf('::');
+		if (sep >= 0 && sep + 2 < s.length) s = s.substr(sep + 2);
+		var slash = s.lastIndexOf('/');
+		if (slash >= 0 && slash + 1 < s.length) s = s.substr(slash + 1);
+		if (s.length > 22) s = s.substr(0, 20) + '..';
+		return s;
+	}
 
 	inline static function tr(key:String, def:String, ?vals:Array<Dynamic>):String
 		return Language.getPhrase(key, def, vals);
@@ -129,20 +175,25 @@ class OnlineAuthSubState extends MusicBeatSubstate
 		backdrop.cameras = [_camModal];
 		add(backdrop);
 
-		var mw = 540;
-		var mh = 516;
+		var dark:Bool = OnlineUiKit.isDarkMode;
+		var es:Bool = isEs();
+		var mw = 590;
+		var mh = 532;
 		var mx:Float = Math.floor((FlxG.width - mw) * 0.5);
 		var my:Float = Math.floor((FlxG.height - mh) * 0.5);
 		var innerW:Int = mw - 56;
 		_mx = mx;
 		_my = my;
 		_mw = mw;
+		_mh = mh;
 
-		// Miuix SuperDialog floating window (24px squircle)
-		add(OnlineUiKit.makeGlassPanel(mx, my, mw, mh, 0xD8121622, 24, 0x4EFFFFFF, 1.15, false, _camModal));
+		// Miuix SuperDialog floating window (24px squircle, high opacity frosted glass)
+		add(OnlineUiKit.makeGlassPanel(mx, my, mw, mh, dark ? 0xEB121622 : 0xF2FFFFFF, 24, dark ? 0x4EFFFFFF : 0x260F172A, 1.25, false, _camModal));
 
-		var closeBtn = OnlineUiKit.styleMiuixSecondary(new MiuixButton(mx + mw - 58, my + 16, 36, 36, 'X', function() finish(),
-			OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.BTN_SECONDARY_TXT, 12, 14, _camModal), 12);
+		var closeBtn = OnlineUiKit.styleMiuixSecondary(
+			new MiuixButton(mx + mw - 56, my + 18, 34, 34, '×', function() finish(),
+				dark ? 0x1EFFFFFF : 0x120F172A, dark ? 0x36FFFFFF : 0x220F172A, OnlineUiKit.TXT_SECONDARY, 17, 16, _camModal),
+			17);
 
 		_guestGroup = new FlxGroup();
 		add(_guestGroup);
@@ -278,33 +329,51 @@ class OnlineAuthSubState extends MusicBeatSubstate
 			if (_drawerPage + 1 < maxPages) { _drawerPage++; rebuildDrawerPage(); }
 		}, OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.BTN_SECONDARY_TXT, 9, 10, _camModal), 9));
 
-		// logged-in view (Miuix neutral hierarchy, zero dark-blue hero block)
+		// logged-in view (Miuix frosted glass profile layout matching OnlineUserProfileSubState)
 		_loggedGroup = new FlxGroup();
 		add(_loggedGroup);
 
-		_loggedGroup.add(OnlineUiKit.makeDivider(mx + 28, my + 232, innerW, OnlineUiKit.BORDER_SUBTLE, _camModal));
-		_loggedGroup.add(MiuixUI.makeText(mx + 28, my + 18, 210, tr('online_your_account_hdr', 'Your Account'), 20, OnlineUiKit.TXT_PRIMARY, true, LEFT, _camModal));
+		var insetFill:Int = dark ? 0x16FFFFFF : 0x0C0F172A;
+		var insetRim:Int = dark ? 0x2CFFFFFF : 0x1E0F172A;
+		var x0:Float = mx + 28;
 
+		// Top bar: title + no-email warning + server ext pills + close circle
+		_loggedGroup.add(MiuixUI.makeText(x0, my + 21, 160, tr('online_your_account_hdr', 'Your Account'), 20, OnlineUiKit.TXT_PRIMARY, true, LEFT, _camModal));
 		_extGroup = new FlxGroup();
 		_loggedGroup.add(_extGroup);
 
-		// avatar well + username + equipped skin + photo controls
-		var avX:Float = mx + 28;
-		var avY:Float = my + 60;
-		var avS = 66;
+		_loggedGroup.add(OnlineUiKit.makeDivider(x0, my + 60, innerW, insetRim, _camModal));
+
+		// Profile Hero Card: avatar + @username + ADMIN badge + equipped skin + Photo/Remove side-by-side
+		var heroY:Float = my + 72;
+		var heroH = 94;
+		_loggedGroup.add(OnlineUiKit.makeGlassPanel(x0, heroY, innerW, heroH, insetFill, 18, insetRim, 1.0, false, _camModal));
+
+		var avS = 72;
+		var avX:Float = x0 + 12;
+		var avY:Float = heroY + 11;
 		_iconCenterX = avX + avS * 0.5;
 		_iconCenterY = avY + avS * 0.5;
 		_loggedIconGroup = new FlxGroup();
 		_loggedGroup.add(_loggedIconGroup);
 
-		_loggedUserTxt = MiuixUI.makeText(avX + avS + 16, avY + 2, innerW - avS - 134, '', 21, OnlineUiKit.TXT_PRIMARY, true, LEFT, _camModal);
+		_loggedUserTxt = new FlxText(avX + avS + 16, heroY + 15, 250, '', 23);
+		_loggedUserTxt.setFormat(Paths.font('loadScreenBold.ttf'), 23, OnlineUiKit.TXT_PRIMARY, LEFT);
+		_loggedUserTxt.antialiasing = true;
+		_loggedUserTxt.wordWrap = false;
+		_loggedUserTxt.scrollFactor.set();
+		_loggedUserTxt.cameras = [_camModal];
 		_loggedGroup.add(_loggedUserTxt);
-		_loggedSkinTxt = MiuixUI.makeText(avX + avS + 16, avY + 30, innerW - avS - 134, '', 11, OnlineUiKit.ACCENT_BLUE_TXT, false, LEFT, _camModal);
+
+		_loggedBadgeGroup = new FlxGroup();
+		_loggedGroup.add(_loggedBadgeGroup);
+
+		_loggedSkinTxt = MiuixUI.makeText(avX + avS + 16, heroY + 46, 250, '', 12, OnlineUiKit.ACCENT_BLUE_TXT, false, LEFT, _camModal);
 		_loggedGroup.add(_loggedSkinTxt);
-		_avatarStatusTxt = MiuixUI.makeText(avX + avS + 16, avY + 48, innerW - avS - 20, '', 10, OnlineUiKit.ACCENT_AMBER_TXT, true, LEFT, _camModal);
+		_avatarStatusTxt = MiuixUI.makeText(avX + avS + 16, heroY + 65, 260, '', 10, OnlineUiKit.ACCENT_AMBER_TXT, true, LEFT, _camModal);
 		_loggedGroup.add(_avatarStatusTxt);
 
-		var photoBtn = OnlineUiKit.styleMiuixTertiary(new MiuixButton(mx + mw - 28 - 88, avY + 6, 88, 28, tr('online_photo_btn', 'Photo'), function()
+		_photoBtn = OnlineUiKit.styleMiuixTertiary(new MiuixButton(x0 + innerW - 12 - 76, heroY + 31, 76, 32, tr('online_photo_btn', 'Photo'), function()
 		{
 			PsychUIInputText.focusOn = null;
 			FlxG.sound.play(Paths.sound('scrollMenu'), 0.55);
@@ -318,106 +387,187 @@ class OnlineAuthSubState extends MusicBeatSubstate
 				}
 				rebuildEquippedAvatar();
 			});
-		}, OnlineUiKit.ACCENT_BLUE_BG, OnlineUiKit.ACCENT_BLUE_BG, OnlineUiKit.ACCENT_BLUE_TXT, 10, 11, _camModal), 10);
-		_loggedGroup.add(photoBtn);
+		}, OnlineUiKit.ACCENT_BLUE_BG, dark ? 0x453B82F6 : 0xFFDCEBFF, OnlineUiKit.ACCENT_BLUE_TXT, 11, 11, _camModal), 11);
+		_loggedGroup.add(_photoBtn);
 
-		_photoRemoveBtn = OnlineUiKit.styleMiuixDangerSoft(new MiuixButton(mx + mw - 28 - 88, avY + 38, 88, 24, tr('online_photo_remove', 'Remove'), function()
+		_photoRemoveBtn = OnlineUiKit.styleMiuixDangerSoft(new MiuixButton(x0 + innerW - 12 - 78, heroY + 31, 78, 32, tr('online_photo_remove', 'Remove'), function()
 		{
 			PsychUIInputText.focusOn = null;
 			FlxG.sound.play(Paths.sound('cancelMenu'), 0.5);
 			online.OnlineAvatarManager.clearLocalPreview();
 			OnlineManager.removeAvatar();
-		}, OnlineUiKit.ACCENT_RED_BG, OnlineUiKit.ACCENT_RED_BG, OnlineUiKit.ACCENT_RED_TXT, 9, 10, _camModal), 9);
+		}, OnlineUiKit.ACCENT_RED_BG, dark ? 0x52DC2626 : 0xFFFAD8D4, OnlineUiKit.ACCENT_RED_TXT, 11, 11, _camModal), 11);
 		_photoRemoveBtn.visible = false;
 		_photoRemoveBtn.active = false;
 		_loggedGroup.add(_photoRemoveBtn);
 
-		// 3 stat tiles: WINS | MATCHES | WIN RATE
+		// STATISTICS divider header
+		var stDivY:Float = my + 180;
+		var stSecTxt = new FlxText(x0, stDivY, 0, es ? 'ESTADÍSTICAS' : 'STATISTICS', 11);
+		stSecTxt.setFormat(Paths.font('loadScreenBold.ttf'), 11, OnlineUiKit.TXT_MUTED, LEFT);
+		stSecTxt.antialiasing = true;
+		stSecTxt.scrollFactor.set();
+		stSecTxt.cameras = [_camModal];
+		stSecTxt.autoSize = true;
+		stSecTxt.drawFrame(true);
+		var stSecW:Float = (stSecTxt.textField != null && stSecTxt.textField.textWidth > 0) ? Math.ceil(stSecTxt.textField.textWidth) : 84;
+		_loggedGroup.add(stSecTxt);
+		_loggedGroup.add(OnlineUiKit.makeDivider(x0 + stSecW + 12, stDivY + 7, Std.int(Math.max(12, innerW - stSecW - 12)), insetRim, _camModal));
+
+		// 3 stat tiles with Miuix left vertical accent bars: WINS | MATCHES | WIN RATE
 		var stGap = 12;
 		var stW = Std.int((innerW - stGap * 2) / 3);
-		var stY:Float = my + 144;
-		var stH = 70;
+		var stY:Float = my + 200;
+		var stH = 68;
+		var tileDefs:Array<{label:String, barCol:Int, valCol:Int}> = [
+			{label: tr('online_stat_wins', 'WINS'), barCol: OnlineUiKit.ACCENT_GREEN, valCol: OnlineUiKit.ACCENT_GREEN_TXT},
+			{label: tr('online_stat_matches', 'MATCHES'), barCol: OnlineUiKit.ACCENT_BLUE_TXT, valCol: OnlineUiKit.ACCENT_BLUE_TXT},
+			{label: tr('online_stat_winrate', 'WIN RATE'), barCol: OnlineUiKit.ACCENT_AMBER, valCol: OnlineUiKit.ACCENT_AMBER_TXT}
+		];
 		for (i in 0...3)
 		{
-			var sx:Float = mx + 28 + i * (stW + stGap);
-			_loggedGroup.add(OnlineUiKit.makeGlassPanel(sx, stY, stW, stH, 0x1EFFFFFF, 16, 0x2CFFFFFF, 1.0, false, _camModal));
+			var td = tileDefs[i];
+			var sx:Float = x0 + i * (stW + stGap);
+			_loggedGroup.add(OnlineUiKit.makeGlassPanel(sx, stY, stW, stH, insetFill, 16, insetRim, 1.0, false, _camModal));
+
+			var bar = new FlxSprite(sx + 15, stY + 14).makeGraphic(3, 11, td.barCol);
+			bar.scrollFactor.set();
+			bar.cameras = [_camModal];
+			_loggedGroup.add(bar);
+
+			var lblT = new FlxText(sx + 25, stY + 12, stW - 34, td.label, 10);
+			lblT.setFormat(Paths.font('loadScreenBold.ttf'), 10, OnlineUiKit.TXT_MUTED, LEFT);
+			lblT.antialiasing = true;
+			lblT.scrollFactor.set();
+			lblT.cameras = [_camModal];
+			_loggedGroup.add(lblT);
+
+			var valT = new FlxText(sx + 15, stY + 30, stW - 26, i == 2 ? '—' : '0', 22);
+			valT.setFormat(Paths.font('loadScreenBold.ttf'), 22, td.valCol, LEFT);
+			valT.antialiasing = true;
+			valT.wordWrap = false;
+			valT.scrollFactor.set();
+			valT.cameras = [_camModal];
+			_loggedGroup.add(valT);
+			switch (i)
+			{
+				case 0: _statWinsTxt = valT;
+				case 1: _statMatchesTxt = valT;
+				default: _statRateTxt = valT;
+			}
 		}
-		_statWinsTxt = MiuixUI.makeText(mx + 28, stY + 12, stW, '0', 22, OnlineUiKit.ACCENT_GREEN, true, CENTER, _camModal);
-		_loggedGroup.add(_statWinsTxt);
-		_loggedGroup.add(MiuixUI.makeText(mx + 28, stY + 44, stW, tr('online_stat_wins', 'WINS'), 10, OnlineUiKit.TXT_MUTED, true, CENTER, _camModal));
 
-		var sx2:Float = mx + 28 + stW + stGap;
-		_statMatchesTxt = MiuixUI.makeText(sx2, stY + 12, stW, '0', 22, OnlineUiKit.ACCENT_BLUE, true, CENTER, _camModal);
-		_loggedGroup.add(_statMatchesTxt);
-		_loggedGroup.add(MiuixUI.makeText(sx2, stY + 44, stW, tr('online_stat_matches', 'MATCHES'), 10, OnlineUiKit.TXT_MUTED, true, CENTER, _camModal));
+		// Competitive summary strip (rank, FP, avg accuracy, joined date — loaded via getProfile)
+		var compY:Float = my + 278;
+		var compH = 38;
+		_loggedGroup.add(OnlineUiKit.makeGlassPanel(x0, compY, innerW, compH, insetFill, 12, insetRim, 1.0, false, _camModal));
+		var segW:Float = innerW / 4;
+		var compDefs:Array<{lbl:String, col:Int}> = [
+			{lbl: es ? 'RANGO' : 'RANK', col: OnlineUiKit.TXT_PRIMARY},
+			{lbl: 'FP', col: OnlineUiKit.ACCENT_BLUE_TXT},
+			{lbl: es ? 'PREC.' : 'ACC.', col: OnlineUiKit.ACCENT_GREEN_TXT},
+			{lbl: es ? 'ALTA' : 'JOINED', col: OnlineUiKit.TXT_PRIMARY}
+		];
+		for (i in 0...4)
+		{
+			var cd = compDefs[i];
+			var cx:Float = x0 + i * segW;
+			if (i > 0)
+			{
+				var vSep = new FlxSprite(cx, compY + 10).makeGraphic(1, compH - 20, insetRim);
+				vSep.scrollFactor.set();
+				vSep.cameras = [_camModal];
+				_loggedGroup.add(vSep);
+			}
+			var cLbl = new FlxText(cx + 8, compY + 11, 46, cd.lbl, 9);
+			cLbl.setFormat(Paths.font('loadScreenBold.ttf'), 9, OnlineUiKit.TXT_MUTED, LEFT);
+			cLbl.antialiasing = true;
+			cLbl.scrollFactor.set();
+			cLbl.cameras = [_camModal];
+			_loggedGroup.add(cLbl);
 
-		var sx3:Float = mx + 28 + (stW + stGap) * 2;
-		_statRateTxt = MiuixUI.makeText(sx3, stY + 12, stW, '--', 22, OnlineUiKit.ACCENT_AMBER, true, CENTER, _camModal);
-		_loggedGroup.add(_statRateTxt);
-		_loggedGroup.add(MiuixUI.makeText(sx3, stY + 44, stW, tr('online_stat_winrate', 'WIN RATE'), 10, OnlineUiKit.TXT_MUTED, true, CENTER, _camModal));
+			var cVal = new FlxText(cx + 46, compY + 9, segW - 54, '—', 13);
+			cVal.setFormat(Paths.font('loadScreenBold.ttf'), 13, cd.col, RIGHT);
+			cVal.antialiasing = true;
+			cVal.wordWrap = false;
+			cVal.scrollFactor.set();
+			cVal.cameras = [_camModal];
+			_loggedGroup.add(cVal);
+			switch (i)
+			{
+				case 0: _compRankValTxt = cVal;
+				case 1: _compFpValTxt = cVal;
+				case 2: _compAccValTxt = cVal;
+				default: _compJoinedValTxt = cVal;
+			}
+		}
 
 		// ABOUT ME section
-		_loggedGroup.add(MiuixUI.makeText(mx + 28, my + 248, 220, tr('online_about_me_lbl', 'ABOUT ME'), 11, OnlineUiKit.TXT_MUTED, true, LEFT, _camModal));
-		_bioStatusTxt = MiuixUI.makeText(mx + 28 + 200, my + 248, innerW - 200, '', 11, OnlineUiKit.ACCENT_GREEN_TXT, true, RIGHT, _camModal);
+		_loggedGroup.add(MiuixUI.makeText(x0, my + 328, 220, tr('online_about_me_lbl', 'ABOUT ME'), 11, OnlineUiKit.TXT_MUTED, true, LEFT, _camModal));
+		_bioStatusTxt = MiuixUI.makeText(x0 + 200, my + 328, innerW - 200, '', 11, OnlineUiKit.ACCENT_GREEN_TXT, true, RIGHT, _camModal);
 		_loggedGroup.add(_bioStatusTxt);
 
-		_bioField = OnlineUiKit.themeInput(new MiuixInputField(mx + 28, my + 268, innerW - 104, 42, '', tr('online_bio_ph', 'Write something about yourself...'), 13, _camModal));
+		_bioField = OnlineUiKit.themeInput(new MiuixInputField(x0, my + 346, innerW - 102, 40, '', tr('online_bio_ph', 'Write something about yourself...'), 13, _camModal));
 		_bioField.maxLength = 200;
 		_bioField.onSubmit = saveBio;
 		_loggedGroup.add(_bioField);
 
-		var saveBioBtn = OnlineUiKit.styleMiuixPrimary(new MiuixButton(mx + 28 + innerW - 94, my + 268, 94, 42, tr('online_save_btn', 'Save'), saveBio,
-			OnlineUiKit.ACCENT_BLUE, OnlineUiKit.ACCENT_BLUE_HOVER, 0xFFFFFFFF, 14, 13, _camModal), 14);
+		var saveBioBtn = OnlineUiKit.styleModernButton(
+			new MiuixButton(x0 + innerW - 92, my + 346, 92, 40, tr('online_save_btn', 'Save'), saveBio,
+				0xFF277AF7, 0xFF3E8BFF, 0xFFFFFFFF, 12, 13, _camModal),
+			0xFF277AF7, 0xFF3E8BFF, 0x4EFFFFFF, 0xFFFFFFFF, 12);
 		_loggedGroup.add(saveBioBtn);
 
-		// three compact action buttons: Change Password | Recovery Email | Report a Bug
+		// three compact action pills: Password | Email Linked | Report a Bug
 		var thirdGap = 10;
 		var thirdW = Std.int((innerW - thirdGap * 2) / 3);
-		var actY:Float = my + 332;
-		var passBtn = OnlineUiKit.styleMiuixSecondary(new MiuixButton(mx + 28, actY, thirdW, 54, tr('online_change_pass_short', 'Password'), function()
+		var actY:Float = my + 402;
+		var passBtn = OnlineUiKit.styleMiuixSecondary(new MiuixButton(x0, actY, thirdW, 44, tr('online_change_pass_short', 'Password'), function()
 		{
 			PsychUIInputText.focusOn = null;
 			FlxG.sound.play(Paths.sound('scrollMenu'), 0.6);
 			persistentUpdate = false;
 			openSubState(new OnlineChangePasswordSubState());
-		}, OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.BTN_SECONDARY_TXT, 14, 12, _camModal), 14);
+		}, dark ? 0x1EFFFFFF : 0x120F172A, dark ? 0x36FFFFFF : 0x220F172A, OnlineUiKit.TXT_PRIMARY, 13, 12, _camModal), 13);
 		_loggedGroup.add(passBtn);
 
-		_emailBtn = OnlineUiKit.styleMiuixSecondary(new MiuixButton(mx + 28 + thirdW + thirdGap, actY, thirdW, 54, tr('online_email_btn_add', '! Add Email'), function()
+		_emailBtn = OnlineUiKit.styleMiuixSecondary(new MiuixButton(x0 + thirdW + thirdGap, actY, thirdW, 44, tr('online_email_btn_add', '! Add Email'), function()
 		{
 			PsychUIInputText.focusOn = null;
 			FlxG.sound.play(Paths.sound('scrollMenu'), 0.6);
 			persistentUpdate = false;
 			openSubState(new OnlineEmailRecoverySubState('bind'));
-		}, 0x3DF59E0B, 0x5CF59E0B, 0xFFFDE68A, 14, 12, _camModal), 14);
+		}, 0x3DF59E0B, 0x5CF59E0B, 0xFFFDE68A, 13, 12, _camModal), 13);
 		_loggedGroup.add(_emailBtn);
 
-		var bugBtn = OnlineUiKit.styleMiuixSecondary(new MiuixButton(mx + 28 + (thirdW + thirdGap) * 2, actY, innerW - (thirdW + thirdGap) * 2, 54, tr('online_report_bug_btn', 'Report a Bug'), function()
+		var bugBtn = OnlineUiKit.styleMiuixSecondary(new MiuixButton(x0 + (thirdW + thirdGap) * 2, actY, innerW - (thirdW + thirdGap) * 2, 44, tr('online_report_bug_btn', 'Report a Bug'), function()
 		{
 			PsychUIInputText.focusOn = null;
 			FlxG.sound.play(Paths.sound('scrollMenu'), 0.6);
 			persistentUpdate = false;
 			openSubState(new OnlineReportSubState('bug'));
-		}, OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.BTN_SECONDARY_TXT, 14, 12, _camModal), 14);
+		}, dark ? 0x1EFFFFFF : 0x120F172A, dark ? 0x36FFFFFF : 0x220F172A, OnlineUiKit.TXT_PRIMARY, 13, 12, _camModal), 13);
 		_loggedGroup.add(bugBtn);
 
-		// warning badge next to "Your Account" when account has no recovery email linked
-		_emailWarnBadge = makeWarnTriangleBadge(mx + 28 + 162, my + 20, 22);
+		// warning badge next to "Your Account" when account has no recovery email linked (clear of Staff pill)
+		_emailWarnBadge = makeWarnTriangleBadge(x0 + 150, my + 22, 20);
 		_loggedGroup.add(_emailWarnBadge);
-		_emailWarnTxt = MiuixUI.makeText(mx + 28 + 188, my + 23, 120, 'No email', 11, 0xFFFBBF24, true, LEFT, _camModal);
+		_emailWarnTxt = MiuixUI.makeText(x0 + 175, my + 25, 86, 'No email', 11, 0xFFFBBF24, true, LEFT, _camModal);
 		_loggedGroup.add(_emailWarnTxt);
 
-		_loggedGroup.add(OnlineUiKit.makeDivider(mx + 28, my + mh - 74, innerW, OnlineUiKit.BORDER_SUBTLE, _camModal));
+		_loggedGroup.add(OnlineUiKit.makeDivider(x0, my + mh - 66, innerW, insetRim, _camModal));
 
-		_loggedGroup.add(MiuixUI.makeText(mx + 28, my + mh - 49, innerW - 140, tr('online_signed_in_footer', 'Signed in on Uli Online'), 12, OnlineUiKit.TXT_MUTED, false, LEFT, _camModal));
+		_loggedGroup.add(MiuixUI.makeText(x0, my + mh - 45, innerW - 140, tr('online_signed_in_footer', 'Signed in on Uli Online'), 12, OnlineUiKit.TXT_MUTED, false, LEFT, _camModal));
 
-		var logoutBtn = OnlineUiKit.styleMiuixDangerSoft(new MiuixButton(mx + mw - 28 - 120, my + mh - 58, 120, 38, tr('online_auth_logout', 'Log Out'), function()
+		var logoutBtn = OnlineUiKit.styleMiuixDangerSoft(new MiuixButton(mx + mw - 28 - 114, my + mh - 52, 114, 36, tr('online_auth_logout', 'Log Out'), function()
 		{
 			FlxG.sound.play(Paths.sound('cancelMenu'), 0.6);
 			_wasLoggedInOnOpen = false;
+			_compProfileRequestedFor = '';
+			_compRole = '';
 			OnlineManager.logoutAccount();
 			refreshView();
-		}, OnlineUiKit.ACCENT_RED_BG, OnlineUiKit.ACCENT_RED_BG, OnlineUiKit.ACCENT_RED_TXT, 12, 13, _camModal), 12);
+		}, OnlineUiKit.ACCENT_RED_BG, dark ? 0x52DC2626 : 0xFFFAD8D4, OnlineUiKit.ACCENT_RED_TXT, 12, 13, _camModal), 12);
 		_loggedGroup.add(logoutBtn);
 
 		add(closeBtn);
@@ -440,6 +590,32 @@ class OnlineAuthSubState extends MusicBeatSubstate
 		syncServerInfoMode();
 		if (!OnlineManager.isLanMode)
 			online.OnlineServerInfo.fetchAsync(OnlineManager.getConnectedHttpBaseUrl());
+		_prevOnUserProfileLoaded = OnlineManager.onUserProfileLoaded;
+		OnlineManager.onUserProfileLoaded = function(ok:Bool, prof:online.OnlineManager.OnlineUserProfile, err:String)
+		{
+			if (_prevOnUserProfileLoaded != null) _prevOnUserProfileLoaded(ok, prof, err);
+			if (!exists || !alive || _closing || !ok || prof == null || OnlineManager.account == null) return;
+			if (prof.username == null || OnlineManager.account.username == null
+				|| prof.username.toLowerCase() != OnlineManager.account.username.toLowerCase()) return;
+			if (_compRankValTxt != null)
+				_compRankValTxt.text = (prof.globalRank != null && prof.globalRank > 0) ? '#${prof.globalRank}' : '—';
+			if (_compFpValTxt != null)
+			{
+				var fpInt:Int = (prof.globalFP != null && prof.globalFP > 0) ? Std.int(Math.floor(prof.globalFP)) : 0;
+				_compFpValTxt.text = fpInt > 0 ? '$fpInt' : '0';
+			}
+			if (_compAccValTxt != null)
+			{
+				if (prof.avgAccuracy != null && prof.avgAccuracy > 0)
+					_compAccValTxt.text = '${Math.round(prof.avgAccuracy * 100) / 100}%';
+				else
+					_compAccValTxt.text = '—';
+			}
+			if (_compJoinedValTxt != null)
+				_compJoinedValTxt.text = formatJoinedDate(prof.createdAt);
+			_compRole = prof.role != null ? prof.role : '';
+			layoutHeroHeader(_hasAvatarPhoto);
+		};
 		_prevOnAvatarResult = OnlineManager.onAvatarResult;
 		OnlineManager.onAvatarResult = function(ok:Bool, status:String, msg:String)
 		{
@@ -573,6 +749,59 @@ class OnlineAuthSubState extends MusicBeatSubstate
 		}
 	}
 
+	function layoutHeroHeader(hasPhoto:Bool)
+	{
+		_hasAvatarPhoto = hasPhoto;
+		var x0:Float = _mx + 28;
+		var innerW:Int = _mw - 56;
+		var hasAnyPhoto:Bool = (_photoRemoveBtn != null && _photoRemoveBtn.visible);
+		var rightBtnsW:Float = hasAnyPhoto ? (76 + 8 + 78 + 12) : (76 + 12);
+		var textX:Float = hasPhoto ? (x0 + 12 + 72 + 16) : (x0 + 18);
+		var maxW:Float = Math.max(120, (x0 + innerW - rightBtnsW - 10) - textX);
+
+		if (_photoBtn != null)
+		{
+			_photoBtn.x = hasAnyPhoto ? (x0 + innerW - 12 - 78 - 8 - 76) : (x0 + innerW - 12 - 76);
+		}
+		if (_photoRemoveBtn != null)
+			_photoRemoveBtn.x = x0 + innerW - 12 - 78;
+
+		if (_loggedUserTxt != null)
+		{
+			_loggedUserTxt.x = textX;
+			_loggedUserTxt.fieldWidth = maxW;
+			_loggedUserTxt.autoSize = true;
+			_loggedUserTxt.drawFrame(true);
+		}
+		if (_loggedBadgeGroup != null)
+		{
+			clearAndDestroyGroup(_loggedBadgeGroup);
+			if (_compRole != null && _compRole.toLowerCase() == 'admin' && _loggedUserTxt != null)
+			{
+				var nameW:Float = (_loggedUserTxt.textField != null && _loggedUserTxt.textField.textWidth > 0)
+					? Math.ceil(_loggedUserTxt.textField.textWidth)
+					: (_loggedUserTxt.text.length * 13.5);
+				var bw = 62;
+				var bh = 20;
+				var bx:Float = Math.min(x0 + innerW - rightBtnsW - bw - 4, textX + nameW + 10);
+				var by:Float = _loggedUserTxt.y + 4;
+				if (bx > textX + 20)
+				{
+					_loggedBadgeGroup.add(OnlineUiKit.makeGlassPanel(bx, by, bw, bh, 0x34F59E0B, 10, 0x96F59E0B, 1.0, false, _camModal));
+					var bTxt = new FlxText(bx, by + 3, bw, 'ADMIN', 10);
+					bTxt.setFormat(Paths.font('loadScreenBold.ttf'), 10, OnlineUiKit.ACCENT_AMBER_TXT, CENTER);
+					bTxt.antialiasing = true;
+					bTxt.scrollFactor.set();
+					bTxt.cameras = [_camModal];
+					_loggedBadgeGroup.add(bTxt);
+				}
+			}
+		}
+		if (_loggedUserTxt != null) _loggedUserTxt.autoSize = false;
+		if (_loggedSkinTxt != null) { _loggedSkinTxt.x = textX; _loggedSkinTxt.fieldWidth = maxW; }
+		if (_avatarStatusTxt != null) { _avatarStatusTxt.x = textX; _avatarStatusTxt.fieldWidth = maxW; }
+	}
+
 	function rebuildEquippedAvatar()
 	{
 		if (_loggedIconGroup == null) return;
@@ -594,7 +823,7 @@ class OnlineAuthSubState extends MusicBeatSubstate
 			if (pendHash.length > 0)
 			{
 				_avatarStatusTxt.text = tr('online_avatar_pending', 'Photo pending admin approval');
-				_avatarStatusTxt.color = 0xFFFBBF24;
+				_avatarStatusTxt.color = OnlineUiKit.ACCENT_AMBER_TXT;
 			}
 			else if (acc.avatarRejectReason != null && acc.avatarRejectReason.length > 0)
 			{
@@ -609,7 +838,7 @@ class OnlineAuthSubState extends MusicBeatSubstate
 
 		var photoBmp = online.OnlineAvatarManager.getLocalPreview(accUser);
 		var cacheTag = 'local_' + accUser + '_' + _lastAvatarVer;
-		var borderCol:Int = (pendHash.length > 0) ? 0xFFF59E0B : 0xFF38BDF8;
+		var borderCol:Int = (pendHash.length > 0) ? 0xFFF59E0B : 0xAA60A5FA;
 		if (photoBmp == null && pendHash.length > 0)
 		{
 			photoBmp = online.OnlineAvatarManager.getBitmap(accUser, pendHash, true);
@@ -619,24 +848,16 @@ class OnlineAuthSubState extends MusicBeatSubstate
 		{
 			photoBmp = online.OnlineAvatarManager.getBitmap(accUser, appHash, false);
 			cacheTag = 'a_' + accUser + '_' + appHash;
-			borderCol = 0xFF38BDF8;
+			borderCol = 0xAA60A5FA;
 		}
-		var avX:Float = _mx + 28;
-		var innerW:Int = _mw - 56;
-		var avS = 66;
 		if (photoBmp != null)
 		{
-			_loggedIconGroup.add(online.OnlineAvatarManager.makeSquirclePhotoSprite(_iconCenterX, _iconCenterY, 70, photoBmp, cacheTag, borderCol, OnlineUiKit.BG_INSET, _camModal));
-			if (_loggedUserTxt != null) { _loggedUserTxt.x = avX + avS + 16; _loggedUserTxt.fieldWidth = innerW - avS - 134; }
-			if (_loggedSkinTxt != null) { _loggedSkinTxt.x = avX + avS + 16; _loggedSkinTxt.fieldWidth = innerW - avS - 134; }
-			if (_avatarStatusTxt != null) { _avatarStatusTxt.x = avX + avS + 16; _avatarStatusTxt.fieldWidth = innerW - avS - 110; }
+			_loggedIconGroup.add(online.OnlineAvatarManager.makeSquirclePhotoSprite(_iconCenterX, _iconCenterY, 72, photoBmp, cacheTag, borderCol, OnlineUiKit.BG_CARD, _camModal));
+			layoutHeroHeader(true);
 			return;
 		}
 
-		// no profile photo: omit default character icon and align account text flush-left
-		if (_loggedUserTxt != null) { _loggedUserTxt.x = avX; _loggedUserTxt.fieldWidth = innerW - 110; }
-		if (_loggedSkinTxt != null) { _loggedSkinTxt.x = avX; _loggedSkinTxt.fieldWidth = innerW - 110; }
-		if (_avatarStatusTxt != null) { _avatarStatusTxt.x = avX; _avatarStatusTxt.fieldWidth = innerW - 110; }
+		layoutHeroHeader(false);
 	}
 
 	function refreshView()
@@ -651,13 +872,15 @@ class OnlineAuthSubState extends MusicBeatSubstate
 			var wins:Int = OnlineManager.account.wins;
 			var matches:Int = OnlineManager.account.matches;
 			var rateStr:String = (matches > 0) ? (Math.round((wins * 100.0) / matches) + '%') : '--';
-			var sk = OnlineManager.getSkin().trim();
+			var sk = formatSkinLabel(OnlineManager.getSkin());
 			_loggedUserTxt.text = '@' + OnlineManager.account.username;
 			if (_loggedSkinTxt != null)
-				_loggedSkinTxt.text = sk.length > 0 ? tr('online_equipped_skin_inline', 'Equipped Skin: {1}', [sk]) : tr('online_equipped_skin_auto', 'Equipped Skin: Song Default');
+				_loggedSkinTxt.text = tr('online_equipped_skin_inline', 'Equipped Skin: {1}', [sk]);
 			if (_statWinsTxt != null) _statWinsTxt.text = Std.string(wins);
 			if (_statMatchesTxt != null) _statMatchesTxt.text = Std.string(matches);
 			if (_statRateTxt != null) _statRateTxt.text = rateStr;
+			if (_compJoinedValTxt != null && OnlineManager.account.createdAt != null && OnlineManager.account.createdAt > 0)
+				_compJoinedValTxt.text = formatJoinedDate(OnlineManager.account.createdAt);
 			var hasEm:Bool = (OnlineManager.account.hasEmail == true);
 			if (_emailWarnBadge != null) _emailWarnBadge.visible = !hasEm;
 			if (_emailWarnTxt != null) _emailWarnTxt.visible = !hasEm;
@@ -665,12 +888,18 @@ class OnlineAuthSubState extends MusicBeatSubstate
 			{
 				_emailBtn.setText(hasEm ? tr('online_email_btn_set', 'Email Linked') : tr('online_email_btn_add', '! Add Email'));
 				_emailBtn.setColors(
-					hasEm ? OnlineUiKit.BTN_SECONDARY : 0x3DF59E0B,
-					hasEm ? OnlineUiKit.BTN_SECONDARY_HOVER : 0x5CF59E0B,
+					hasEm ? (OnlineUiKit.isDarkMode ? 0x2622C55E : 0xFFE6F7EC) : 0x3DF59E0B,
+					hasEm ? (OnlineUiKit.isDarkMode ? 0x3E22C55E : 0xFFD0F0DC) : 0x5CF59E0B,
 					hasEm ? OnlineUiKit.ACCENT_GREEN_TXT : 0xFFFDE68A
 				);
 			}
 			rebuildEquippedAvatar();
+			if (!OnlineManager.isLanMode && OnlineManager.account.username != null && OnlineManager.account.username.length > 0
+				&& _compProfileRequestedFor != OnlineManager.account.username.toLowerCase())
+			{
+				_compProfileRequestedFor = OnlineManager.account.username.toLowerCase();
+				OnlineManager.requestUserProfile(OnlineManager.account.username);
+			}
 			if (_bioField != null)
 			{
 				var b = OnlineManager.account.bio != null ? OnlineManager.account.bio : '';
@@ -1167,6 +1396,7 @@ class OnlineAuthSubState extends MusicBeatSubstate
 		OnlineManager.onAccountUpdated = _prevOnAccountUpdated;
 		OnlineManager.onAuthError = _prevOnAuthError;
 		OnlineManager.onAvatarResult = _prevOnAvatarResult;
+		OnlineManager.onUserProfileLoaded = _prevOnUserProfileLoaded;
 		#if mobile
 		if (touchPad != null)
 			touchPad.deactivate();
@@ -1237,6 +1467,7 @@ class OnlineAuthSubState extends MusicBeatSubstate
 		online.OnlineServerExt.restoreOnExtUpdated(_prevOnExtUpdated);
 		online.OnlineServerInfo.onUpdated = _prevOnServerInfoUpdated;
 		OnlineManager.onAvatarResult = _prevOnAvatarResult;
+		OnlineManager.onUserProfileLoaded = _prevOnUserProfileLoaded;
 		super.destroy();
 		if (_camModal != null)
 		{

@@ -253,6 +253,13 @@ typedef OnlineUserProfile =
 	@:optional var isFriend:Null<Bool>;
 	@:optional var hasPendingIn:Null<Bool>;
 	@:optional var hasPendingOut:Null<Bool>;
+	@:optional var globalRank:Null<Int>;
+	@:optional var globalFP:Null<Float>;
+	@:optional var avgAccuracy:Null<Float>;
+	@:optional var role:String;
+	@:optional var banned:Null<Bool>;
+	@:optional var lastSeenAt:Null<Float>;
+	@:optional var lastSeenAgoSec:Null<Int>;
 }
 
 typedef OnlineFriendRequest =
@@ -6588,7 +6595,7 @@ class OnlineManager
 					var esLang:Bool = (backend.ClientPrefs.data != null && backend.ClientPrefs.data.language != null
 						&& backend.ClientPrefs.data.language.toLowerCase().startsWith('es'));
 					var p2Name:String = LocalCoopManager.getP2DisplayName(esLang);
-					var p2Bf:Bool = !localWasBf;
+					var p2Bf:Bool = LocalCoopManager.getP2BfSide(localWasBf);
 					var p2Acc:Float = LocalCoopManager.getP2Accuracy();
 					rows.push({
 						id: LocalCoopManager.LOCAL_P2_ID,
