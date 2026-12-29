@@ -165,6 +165,59 @@ function createCompatHandler({ accountStore, competitiveStore, checkIpRateLimit,
       lobbySlot = sanitizeButtonDescriptor(rawSlot);
     } catch (_) {}
 
+    let uiLayout = null;
+    try {
+      const rawLayout = process.env.SERVER_UI_LAYOUT_JSON ? JSON.parse(process.env.SERVER_UI_LAYOUT_JSON) : null;
+      if (rawLayout && typeof rawLayout === 'object') {
+        const clamp = (v, lo, hi, fb) => {
+          const n = Number(v);
+          return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : fb;
+        };
+        const clampOpt = (v, lo, hi) => {
+          if (v === null || v === undefined || v === '') return null;
+          const n = Number(v);
+          return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : null;
+        };
+        const sanitizeLayoutButtons = (arr) => {
+          if (!Array.isArray(arr)) return [];
+          return arr.slice(0, 12).map((rb) => {
+            const base = sanitizeButtonDescriptor(rb);
+            if (!base) return null;
+            return {
+              ...base,
+              x: clamp(rb.x, 0, 1232, 24),
+              y: clamp(rb.y, 0, 696, 640),
+              w: Math.round(clamp(rb.w, 48, 360, 140)),
+              h: Math.round(clamp(rb.h, 24, 96, 38)),
+              bg: sanitizeHexColor(rb.bg, ''),
+              fg: sanitizeHexColor(rb.fg, '')
+            };
+          }).filter(Boolean);
+        };
+        const rr = rawLayout.room && typeof rawLayout.room === 'object' ? rawLayout.room : null;
+        uiLayout = {
+          showHub: rawLayout.showHub !== false,
+          showLeaderboard: rawLayout.showLeaderboard !== false,
+          room: rr ? {
+            dockOffsetY: clamp(rr.dockOffsetY, -420, 220, 0),
+            stageZoom: clampOpt(rr.stageZoom, 0.35, 2.2),
+            stageCenterX: clampOpt(rr.stageCenterX, -1500, 3000),
+            stageFloorY: clampOpt(rr.stageFloorY, -1000, 2000),
+            stageFloorScreenY: clampOpt(rr.stageFloorScreenY, 120, 700),
+            charScale: clamp(rr.charScale, 0.25, 2.5, 1.0),
+            charOffsetX: clamp(rr.charOffsetX, -600, 600, 0),
+            charOffsetY: clamp(rr.charOffsetY, -600, 600, 0),
+            showNameplates: rr.showNameplates !== false,
+            showChatBubbles: rr.showChatBubbles !== false,
+            showStage: rr.showStage !== false,
+            showDock: rr.showDock !== false
+          } : null,
+          menuButtons: sanitizeLayoutButtons(rawLayout.menuButtons),
+          roomButtons: sanitizeLayoutButtons(rawLayout.roomButtons)
+        };
+      }
+    } catch (_) {}
+
     return {
       ok: true,
       name: sanitizePlainText(process.env.SERVER_NAME || 'Uli Online Server', 64),
@@ -181,6 +234,7 @@ function createCompatHandler({ accountStore, competitiveStore, checkIpRateLimit,
       authForm,
       lobbySlot,
       customButtons,
+      uiLayout,
       features: {
         periods: ['all', 'week', 'month'],
         sideFilter: true,

@@ -18,9 +18,34 @@ const EMERGENCY_DROP_DIR = path.join(os.tmpdir(), 'uli-emergency-drops');
 const EMERGENCY_DROP_MAX_BYTES = 16 * 1024 * 1024 + 16 * 1024;
 const EMERGENCY_DROP_TOTAL_CAP = 128 * 1024 * 1024;
 const EMERGENCY_DROP_TTL_MS = 4 * 60 * 1000;
+const EMERGENCY_DROP_IP_WINDOW_MS = 10 * 60 * 1000;
 const emergencyDrops = new Map(); // id -> { file, size, expiresAt }
 const emergencyDropIpHits = new Map(); // ip -> number[]
 let emergencyDropActiveUploads = 0;
+
+function pruneEmergencyDropIpHits(now = Date.now()) {
+  for (const [ip, arr] of emergencyDropIpHits.entries()) {
+    if (!Array.isArray(arr) || arr.length === 0) {
+      emergencyDropIpHits.delete(ip);
+      continue;
+    }
+    const kept = arr.filter((t) => now - t < EMERGENCY_DROP_IP_WINDOW_MS);
+    if (kept.length === 0) emergencyDropIpHits.delete(ip);
+    else if (kept.length !== arr.length) emergencyDropIpHits.set(ip, kept);
+  }
+}
+
+function pruneBugReportIpHits(now = Date.now()) {
+  const dayAgo = now - 86400000;
+  for (const [ip, rec] of bugReportIpHits.entries()) {
+    if (!Array.isArray(rec) || rec.length === 0) {
+      bugReportIpHits.delete(ip);
+      continue;
+    }
+    while (rec.length > 0 && rec[0] < dayAgo) rec.shift();
+    if (rec.length === 0) bugReportIpHits.delete(ip);
+  }
+}
 
 function pruneEmergencyDrops() {
   const now = Date.now();
@@ -2288,10 +2313,25 @@ function handleJsonMessage(client, msg) {
       const isFriend = !!(meAcc && Array.isArray(meAcc.friends) && meAcc.friends.includes(targetAcc.usernameLower));
       const hasPendingOut = !!(meAcc && Array.isArray(meAcc.outgoing) && meAcc.outgoing.some((r) => r.u === targetAcc.usernameLower));
       const hasPendingIn = !!(meAcc && Array.isArray(meAcc.incoming) && meAcc.incoming.some((r) => r.u === targetAcc.usernameLower));
+      const pubRank = competitiveStore.getPlayerPublicRank(targetAcc.usernameLower);
+      const lastSeenAt = Number(targetAcc.lastSeenAt) || 0;
+      const lastSeenAgoSec = (status === 'offline' && lastSeenAt > 0)
+        ? Math.max(0, Math.floor((Date.now() - lastSeenAt) / 1000))
+        : 0;
+      const role = false ? 'admin' : '';
       sendJson(client.ws, {
         t: 'userProfile',
         ok: true,
-        profile: Object.assign({}, prof, { status, roomId, roomName, hasPassword, song, isFriend, hasPendingOut, hasPendingIn })
+        profile: Object.assign({}, prof, {
+          status, roomId, roomName, hasPassword, song, isFriend, hasPendingOut, hasPendingIn,
+          globalRank: pubRank.globalRank || 0,
+          globalFP: pubRank.globalFP || 0,
+          avgAccuracy: pubRank.avgAccuracy || 0,
+          role,
+          banned: !!targetAcc.banned,
+          lastSeenAt,
+          lastSeenAgoSec
+        })
       });
       return;
     }
@@ -4286,6 +4326,7 @@ const bugReportIpHits = new Map();
 const bugReportDupes = new Map();
 function checkBugReportRateLimit(ip) {
   const now = Date.now();
+  if (bugReportIpHits.size > 1000) pruneBugReportIpHits(now);
   let rec = bugReportIpHits.get(ip);
   if (!rec) { rec = []; bugReportIpHits.set(ip, rec); }
   const dayAgo = now - 86400000;
@@ -4312,7 +4353,8 @@ const httpServer = http.createServer((req, res) => {
   if (EMERGENCY_DROP_ENABLED && req.method === 'POST' && req.url === '/api/drop') {
     const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').split(',')[0].trim();
     const now = Date.now();
-    const hits = (emergencyDropIpHits.get(ip) || []).filter((t) => now - t < 10 * 60 * 1000);
+    if (emergencyDropIpHits.size > 500) pruneEmergencyDropIpHits(now);
+    const hits = (emergencyDropIpHits.get(ip) || []).filter((t) => now - t < EMERGENCY_DROP_IP_WINDOW_MS);
     if (hits.length >= 24) {
       res.writeHead(429, { 'Content-Type': 'text/plain' });
       res.end('rate_limited');
@@ -4610,6 +4652,207 @@ const httpServer = http.createServer((req, res) => {
     if (global._uliCompatHandler(req, res)) return;
   }
 
+  if (req.url && req.url.startsWith('/api/hub/')) {
+    const uObj = new URL(req.url, 'http://localhost');
+    const pathname = uObj.pathname;
+    const clientIp = getClientIp(req);
+    const send = (status, obj) => {
+      res.writeHead(status, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(obj));
+    };
+    if (!checkIpRateLimit(clientIp, 'hubRead', 80, 60000)) {
+      send(429, { ok: false, error: 'Too many requests' });
+      return;
+    }
+    const getAuthAccount = () => {
+      const tok = String(req.headers['x-uli-token'] || '').trim();
+      return tok ? accountStore.verifyToken(tok) : null;
+    };
+
+    if (req.method === 'GET' && pathname === '/api/hub/overview') {
+      const attachUserMeta = (row, nameField) => {
+        if (!row) return row;
+        const uname = String(row[nameField] || '').trim().toLowerCase();
+        const a = uname ? accountStore.getAccount(uname) : null;
+        return Object.assign({}, row, {
+          avatarHash: a ? (a.avatarHash || '') : '',
+          banned: !!(a && a.banned)
+        });
+      };
+      const seenAcc = new Set();
+      const onlinePlayers = [];
+      let inGameCount = 0;
+      for (const c of clients.values()) {
+        if (!c || !c.verified || !c.ws || c.ws.readyState !== 1) continue;
+        if (!c.accountLower || seenAcc.has(c.accountLower)) continue;
+        const acc = accountStore.getAccount(c.accountLower);
+        if (!acc) continue;
+        let status = 'online';
+        let roomId = '';
+        let roomName = '';
+        let song = '';
+        let hasPassword = false;
+        if (c.roomId && rooms.has(c.roomId)) {
+          const rm = rooms.get(c.roomId);
+          const mem = rm.members.get(c.id);
+          if (!mem || true) {
+            status = rm.inGame ? 'ingame' : 'lobby';
+            hasPassword = !!(rm.password && rm.password.length > 0);
+            roomId = hasPassword ? '' : rm.id;
+            roomName = hasPassword ? 'Private Room' : (rm.name || rm.id);
+            song = hasPassword ? '' : (rm.song || '');
+            if (rm.inGame) inGameCount++;
+          }
+        }
+        seenAcc.add(c.accountLower);
+        const pubRank = competitiveStore.getPlayerPublicRank(acc.usernameLower);
+        onlinePlayers.push({
+          username: acc.username,
+          role: false ? 'admin' : '',
+          avatarHash: acc.avatarHash || '',
+          banned: !!acc.banned,
+          status,
+          roomId,
+          roomName,
+          song,
+          hasPassword,
+          globalRank: pubRank.globalRank || 0,
+          globalFP: pubRank.globalFP || 0
+        });
+      }
+      onlinePlayers.sort((a, b) => (a.status === 'ingame' ? -1 : (b.status === 'ingame' ? 1 : 0)) || (b.globalFP - a.globalFP) || a.username.localeCompare(b.username));
+
+      const publicRooms = [];
+      for (const rm of rooms.values()) {
+        let visibleMembers = 0;
+        let hostName = '';
+        for (const m of rm.members.values()) {
+          
+          visibleMembers++;
+          if (m.id === rm.hostId) hostName = m.name || '';
+        }
+        if (visibleMembers === 0) continue;
+        const rmPrivate = !!(rm.password && rm.password.length > 0);
+        if (rmPrivate) continue;
+        publicRooms.push({
+          id: rm.id,
+          name: rm.name || rm.id,
+          host: hostName,
+          song: rm.song || '',
+          inGame: !!rm.inGame,
+          hasPassword: false,
+          memberCount: visibleMembers,
+          maxPlayers: rm.maxPlayers || 8
+        });
+      }
+
+      send(200, {
+        ok: true,
+        onlineCount: onlinePlayers.length,
+        inGameCount,
+        onlinePlayers: onlinePlayers.slice(0, 80),
+        publicRooms: publicRooms.slice(0, 20),
+        recentScores: competitiveStore.getRecentScores(15).map((s) => attachUserMeta(s, 'player')),
+        totalCharts: Object.keys(competitiveStore.state.charts || {}).length,
+        totalScores: (competitiveStore.state.scores || []).length
+      });
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/hub/player') {
+      const targetName = sanitizeText(String(uObj.searchParams.get('username') || '').replace(/^@+/, ''), 20);
+      const targetAcc = accountStore.getAccount(targetName);
+      if (!targetAcc) { send(404, { ok: false, error: 'Account not found' }); return; }
+      const prof = accountStore.publicProfile(targetAcc);
+      const liveList = getOnlineClientsForUser(targetAcc.usernameLower);
+      let status = 'offline';
+      let roomId = '';
+      let roomName = '';
+      let hasPassword = false;
+      let song = '';
+      if (liveList.length > 0) {
+        status = 'online';
+        for (const lc of liveList) {
+          if (lc.roomId && rooms.has(lc.roomId)) {
+            const r = rooms.get(lc.roomId);
+            const rm = r.members.get(lc.id);
+            
+            status = r.inGame ? 'ingame' : 'lobby';
+            hasPassword = !!(r.password && r.password.length > 0);
+            roomId = hasPassword ? '' : r.id;
+            roomName = hasPassword ? 'Private Room' : (r.name || r.id);
+            song = hasPassword ? '' : (r.song || '');
+            break;
+          }
+        }
+      }
+      const meAcc = getAuthAccount();
+      const isFriend = !!(meAcc && Array.isArray(meAcc.friends) && meAcc.friends.includes(targetAcc.usernameLower));
+      const hasPendingOut = !!(meAcc && Array.isArray(meAcc.outgoing) && meAcc.outgoing.some((r) => r.u === targetAcc.usernameLower));
+      const hasPendingIn = !!(meAcc && Array.isArray(meAcc.incoming) && meAcc.incoming.some((r) => r.u === targetAcc.usernameLower));
+      const pubRank = competitiveStore.getPlayerPublicRank(targetAcc.usernameLower);
+      const lastSeenAt = Number(targetAcc.lastSeenAt) || 0;
+      const lastSeenAgoSec = (status === 'offline' && lastSeenAt > 0)
+        ? Math.max(0, Math.floor((Date.now() - lastSeenAt) / 1000))
+        : 0;
+      const page = uObj.searchParams.get('page') || '1';
+      const sort = uObj.searchParams.get('sort') || 'fp';
+      const period = uObj.searchParams.get('period') || 'all';
+      const keys = uObj.searchParams.get('keys') || '0';
+      const scorePage = competitiveStore.getPlayerScores(targetAcc.usernameLower, page, sort, period, keys);
+
+      send(200, {
+        ok: true,
+        profile: {
+          username: prof.username,
+          skin: prof.skin,
+          bio: prof.bio,
+          avatarHash: prof.avatarHash,
+          createdAt: prof.createdAt,
+          wins: prof.wins,
+          matches: prof.matches,
+          status, roomId, roomName, hasPassword, song, isFriend, hasPendingOut, hasPendingIn,
+          globalRank: pubRank.globalRank || 0,
+          globalFP: pubRank.globalFP || 0,
+          avgAccuracy: pubRank.avgAccuracy || 0,
+          plays: scorePage.totalPlays,
+          role: false ? 'admin' : '',
+          banned: !!targetAcc.banned,
+          lastSeenAgoSec
+        },
+        scores: scorePage.scores,
+        totalScores: scorePage.total,
+        page: scorePage.page,
+        pageSize: scorePage.pageSize
+      });
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/hub/charts') {
+      const q = uObj.searchParams.get('q') || '';
+      const ranked = uObj.searchParams.get('ranked') || 'all';
+      const keys = uObj.searchParams.get('keys') || '0';
+      const sort = uObj.searchParams.get('sort') || 'plays';
+      const page = uObj.searchParams.get('page') || '1';
+      const resData = competitiveStore.listCharts(q, ranked, keys, sort, page);
+      if (resData && Array.isArray(resData.charts)) {
+        resData.charts = resData.charts.map((ch) => {
+          const uname = String(ch.topPlayer || '').trim().toLowerCase();
+          const a = uname ? accountStore.getAccount(uname) : null;
+          return Object.assign({}, ch, {
+            topAvatarHash: a ? (a.avatarHash || '') : '',
+            topBanned: !!(a && a.banned)
+          });
+        });
+      }
+      send(200, resData);
+      return;
+    }
+
+    send(404, { ok: false, error: 'Unknown hub endpoint' });
+    return;
+  }
+
   if (req.url && req.url.startsWith('/api/competitive/')) {
     const uObj = new URL(req.url, 'http://localhost');
     const pathname = uObj.pathname;
@@ -4666,7 +4909,20 @@ const httpServer = http.createServer((req, res) => {
         const hash = uObj.searchParams.get('chartHash') || '';
         const page = uObj.searchParams.get('page') || '1';
         const keys = uObj.searchParams.get('keys') || '0';
-        const board = competitiveStore.getLeaderboard(hash, page, keys);
+        const period = uObj.searchParams.get('period') || 'all';
+        const side = uObj.searchParams.get('side') || 'all';
+        const sort = uObj.searchParams.get('sort') || 'fp';
+        const board = competitiveStore.getLeaderboard(hash, page, keys, period, side, sort);
+        if (board && Array.isArray(board.scores)) {
+          board.scores = board.scores.map((s) => {
+            const uname = String(s.player || '').trim().toLowerCase();
+            const a = uname ? accountStore.getAccount(uname) : null;
+            return Object.assign({}, s, {
+              avatarHash: a ? (a.avatarHash || '') : '',
+              banned: !!(a && a.banned)
+            });
+          });
+        }
         send(board.ok ? 200 : 400, board);
       }).catch(() => send(500, { ok: false, error: 'Version check failed' }));
       return;
@@ -4679,7 +4935,18 @@ const httpServer = http.createServer((req, res) => {
         const page = uObj.searchParams.get('page') || '1';
         const rawCat = uObj.searchParams.get('category');
         const category = (rawCat === 'week' || rawCat === 'month') ? rawCat : 'all';
-        send(200, competitiveStore.getTopPlayers(page, category));
+        const tp = competitiveStore.getTopPlayers(page, category);
+        if (tp && Array.isArray(tp.players)) {
+          tp.players = tp.players.map((p) => {
+            const uname = String(p.player || p.username || '').trim().toLowerCase();
+            const a = uname ? accountStore.getAccount(uname) : null;
+            return Object.assign({}, p, {
+              avatarHash: a ? (a.avatarHash || '') : '',
+              banned: !!(a && a.banned)
+            });
+          });
+        }
+        send(200, tp);
       }).catch(() => send(500, { ok: false, error: 'Version check failed' }));
       return;
     }
@@ -4923,6 +5190,9 @@ let sweepInterval = null;
 
 function runSweepTick() {
   const now = Date.now();
+  pruneEmergencyDrops();
+  pruneEmergencyDropIpHits(now);
+  pruneBugReportIpHits(now);
   let timedOutAny = false;
   for (const [tid, tr] of transfers.entries()) {
     const hostAlive = clients.has(tr.hostId);

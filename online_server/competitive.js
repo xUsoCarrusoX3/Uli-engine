@@ -32,12 +32,27 @@ function extractGoogleDriveFileId(raw) {
   return '';
 }
 
+const DRIVE_FOLDER_RE = /^https?:\/\/drive\.google\.com\/drive\/(?:u\/\d+\/)?(?:mobile\/)?folders\/([A-Za-z0-9_-]{10,128})(?:[/?#].*)?$/;
+
 function sanitizeMirrorUrl(raw) {
   if (typeof raw !== 'string') return '';
   const s = raw.trim();
+  if (s.length > 512) return '';
   if (GB_MOD_RE.test(s)) return s;
   const driveId = extractGoogleDriveFileId(s);
   if (driveId) return `https://drive.google.com/file/d/${driveId}/view`;
+  const folderMatch = DRIVE_FOLDER_RE.exec(s);
+  if (folderMatch && DRIVE_ID_RE.test(folderMatch[1]))
+    return `https://drive.google.com/drive/folders/${folderMatch[1]}`;
+  try {
+    const u = new URL(s);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return '';
+    const host = u.hostname.toLowerCase();
+    if (host === 'mediafire.com' || host.endsWith('.mediafire.com')) {
+      u.protocol = 'https:';
+      return u.toString();
+    }
+  } catch (_) {}
   return '';
 }
 

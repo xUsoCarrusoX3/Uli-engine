@@ -95,7 +95,12 @@ function getAllTimeRankCache() {
   const board = getRankedTotalsByPlayer(0);
   const byLower = new Map();
   for (let i = 0; i < board.length; i++) {
-    byLower.set(board[i].player.toLowerCase(), { rank: i + 1, totalPoints: board[i].points });
+    byLower.set(board[i].player.toLowerCase(), {
+      rank: i + 1,
+      totalPoints: board[i].points,
+      avgAccuracy: board[i].avgAccuracy || 0,
+      plays: board[i].plays || 0
+    });
   }
   _rankBoardCache = { at: now, board, byLower };
   return _rankBoardCache;
@@ -422,8 +427,13 @@ function getPlayerRankAndTotal(playerLower) {
 function getPlayerPublicRank(playerLower) {
   const cache = getAllTimeRankCache();
   const hit = cache.byLower.get(String(playerLower || '').toLowerCase());
-  if (!hit) return { globalRank: 0, globalFP: 0 };
-  return { globalRank: hit.rank, globalFP: hit.totalPoints };
+  if (!hit) return { globalRank: 0, globalFP: 0, avgAccuracy: 0, plays: 0 };
+  return {
+    globalRank: hit.rank,
+    globalFP: hit.totalPoints,
+    avgAccuracy: hit.avgAccuracy || 0,
+    plays: hit.plays || 0
+  };
 }
 
 async function submitScore(account, body) {
@@ -552,6 +562,12 @@ async function submitScore(account, body) {
     : (effFpMultiplier < 1.0 ? Math.floor(simStats.points * effFpMultiplier) : simStats.points);
   simStats.rawPoints = simStats.points;
   simStats.points = adjustedPoints;
+  const cleanSkin = sanitizePlainText(body.skin || '', 64);
+  const cleanSkinModUrl = sanitizeMirrorUrl(body.skin_mod_url || body.skinModUrl || '');
+  const cleanBuildVersion = sanitizePlainText(body.build_version || body.buildVersion || '', 24);
+  const cleanBuildCommit = sanitizePlainText(body.build_commit || body.buildCommit || '', 16).replace(/[^a-fA-F0-9]/g, '').toLowerCase();
+  const cleanBuildHash = sanitizePlainText(body.build_hash || body.buildHash || '', 64).replace(/[^a-fA-F0-9]/g, '').toLowerCase();
+  const cleanBuildPlatform = sanitizePlainText(body.build_platform || body.buildPlatform || '', 24);
   const entry = {
     id: scoreId,
     chartHash,
@@ -574,6 +590,12 @@ async function submitScore(account, body) {
     keys: simStats.effectiveKeys,
     portkeys: sanitizePlainText(body.portkeys || (body.gameplay_modifiers && body.gameplay_modifiers.portkeys) || 'Off', 16),
     opponentMode: body.opponent_mode === true,
+    skin: cleanSkin,
+    skinModUrl: cleanSkinModUrl,
+    buildVersion: cleanBuildVersion,
+    buildCommit: cleanBuildCommit,
+    buildHash: cleanBuildHash,
+    buildPlatform: cleanBuildPlatform,
     modUrl: cleanMirror || chartRec.mirrorUrl || '',
     audioHash,
     verdict: sim.verdict,
@@ -589,6 +611,12 @@ async function submitScore(account, body) {
   invalidateRankCache();
   await saveReplayGz(scoreId, {
     ...body,
+    skin: cleanSkin,
+    skin_mod_url: cleanSkinModUrl,
+    build_version: cleanBuildVersion,
+    build_commit: cleanBuildCommit,
+    build_hash: cleanBuildHash,
+    build_platform: cleanBuildPlatform,
     chart_hash: chartHash,
     player: account.username,
     canonical_chart: undefined,
@@ -641,7 +669,7 @@ function sanitizePublicChart(chart) {
   };
 }
 
-function getLeaderboard(chartHash, page = 1, keysFilter = 0, period = 'all', side = 'all') {
+function getLeaderboard(chartHash, page = 1, keysFilter = 0, period = 'all', side = 'all', sort = 'fp') {
   const h = normalizeSha256(chartHash);
   if (!h) return { ok: false, error: 'Invalid chartHash' };
   const pageSize = 20;
@@ -649,26 +677,36 @@ function getLeaderboard(chartHash, page = 1, keysFilter = 0, period = 'all', sid
   const k = parseInt(keysFilter, 10) || 0;
   const pMode = (period === 'week' || period === 'month') ? period : 'all';
   const sMode = (side === 'bf' || side === 'dad') ? side : 'all';
+  const sortMode = (sort === 'score' || sort === 'acc' || sort === 'recent') ? sort : 'fp';
   const sinceMs = pMode === 'week'
     ? (Date.now() - 7 * 24 * 60 * 60 * 1000)
     : (pMode === 'month' ? (Date.now() - 30 * 24 * 60 * 60 * 1000) : 0);
   const chart = state.charts[h] || null;
   const ranked = chart ? isChartRanked(chart, chart.mirrorUrl) : BASE_CHART_HASHES.has(h);
 
+  const cmpScore = (a, b) => {
+    if (sortMode === 'score') return b.score - a.score || b.accuracy - a.accuracy || a.misses - b.misses;
+    if (sortMode === 'acc') return b.accuracy - a.accuracy || b.points - a.points || b.score - a.score;
+    if (sortMode === 'recent') return (Number(b.submittedAt) || 0) - (Number(a.submittedAt) || 0);
+    return b.points - a.points || b.accuracy - a.accuracy || a.misses - b.misses || b.score - a.score;
+  };
+
   const sorted = state.scores
     .filter((s) => s.chartHash === h
       && (k <= 0 || s.keys === k)
       && (sinceMs === 0 || (Number(s.submittedAt) || 0) >= sinceMs)
       && (sMode === 'all' || (sMode === 'dad' ? s.opponentMode === true : s.opponentMode !== true)))
-    .sort((a, b) => b.points - a.points || b.accuracy - a.accuracy || a.misses - b.misses || b.score - a.score);
+    .sort(cmpScore);
 
   const seenPlayers = new Set();
   const filtered = [];
   for (const s of sorted) {
-    const pKey = String(s.playerLower || s.player || '').trim().toLowerCase();
-    if (pKey) {
-      if (seenPlayers.has(pKey)) continue;
-      seenPlayers.add(pKey);
+    if (sortMode !== 'recent') {
+      const pKey = String(s.playerLower || s.player || '').trim().toLowerCase();
+      if (pKey) {
+        if (seenPlayers.has(pKey)) continue;
+        seenPlayers.add(pKey);
+      }
     }
     filtered.push(s);
   }
@@ -679,6 +717,7 @@ function getLeaderboard(chartHash, page = 1, keysFilter = 0, period = 'all', sid
     chartHash: h,
     period: pMode,
     side: sMode,
+    sort: sortMode,
     ranked,
     chart: sanitizePublicChart(chart),
     total: filtered.length,
@@ -808,6 +847,14 @@ function addReport(account, targetType, targetId, reason) {
 
 
 
+
+function deleteReportAdmin(reportId) {
+  const idx = state.reports.findIndex((r) => r && r.id === reportId);
+  if (idx < 0) return { status: 404, payload: { ok: false, error: 'Report not found' } };
+  const [removed] = state.reports.splice(idx, 1);
+  scheduleSave();
+  return { status: 200, payload: { ok: true, report: removed } };
+}
 
 function normalizeModHashList(rawList) {
   if (!Array.isArray(rawList)) return [];
@@ -958,6 +1005,173 @@ function matchModByHashes(body) {
   };
 }
 
+function sanitizeHubScore(s) {
+  const ch = state.charts[s.chartHash] || null;
+  return {
+    id: s.id,
+    chartHash: s.chartHash,
+    song: s.song || (ch ? ch.song : 'Unknown'),
+    difficulty: s.difficulty || (ch ? ch.difficulty : 'Normal'),
+    player: s.player || '',
+    score: Number(s.score) || 0,
+    accuracy: Number(s.accuracy) || 0,
+    misses: Number(s.misses) || 0,
+    sicks: Number(s.sicks) || 0,
+    goods: Number(s.goods) || 0,
+    bads: Number(s.bads) || 0,
+    shits: Number(s.shits) || 0,
+    maxCombo: Number(s.maxCombo) || 0,
+    points: Number(s.points) || 0,
+    ranked: s.ranked === true,
+    playbackRate: Number(s.playbackRate) || 1.0,
+    keys: Number(s.keys) || 4,
+    portkeys: s.portkeys || 'Off',
+    opponentMode: s.opponentMode === true,
+    modUrl: s.modUrl || (ch ? ch.mirrorUrl : '') || '',
+    verdict: s.verdict || '',
+    hasReplay: s.hasReplay === true,
+    submittedAt: Number(s.submittedAt) || 0
+  };
+}
+
+function getPlayerScores(playerLower, page = 1, sort = 'fp', period = 'all', keysFilter = 0) {
+  const pLow = String(playerLower || '').trim().toLowerCase();
+  const pageSize = 15;
+  const p = Math.max(1, parseInt(page, 10) || 1);
+  const k = parseInt(keysFilter, 10) || 0;
+  const pMode = (period === 'week' || period === 'month') ? period : 'all';
+  const sortMode = (sort === 'score' || sort === 'acc' || sort === 'recent') ? sort : 'fp';
+  const sinceMs = pMode === 'week'
+    ? (Date.now() - 7 * 24 * 60 * 60 * 1000)
+    : (pMode === 'month' ? (Date.now() - 30 * 24 * 60 * 60 * 1000) : 0);
+
+  const allPlayer = state.scores.filter((s) => String(s.playerLower || s.player || '').trim().toLowerCase() === pLow);
+  const filteredRaw = allPlayer.filter((s) =>
+    (k <= 0 || Number(s.keys) === k) &&
+    (sinceMs === 0 || (Number(s.submittedAt) || 0) >= sinceMs)
+  );
+
+  const cmp = (a, b) => {
+    if (sortMode === 'score') return b.score - a.score || b.accuracy - a.accuracy;
+    if (sortMode === 'acc') return b.accuracy - a.accuracy || b.points - a.points;
+    if (sortMode === 'recent') return (Number(b.submittedAt) || 0) - (Number(a.submittedAt) || 0);
+    return b.points - a.points || b.accuracy - a.accuracy || b.score - a.score;
+  };
+  filteredRaw.sort(cmp);
+
+  const list = [];
+  if (sortMode === 'recent') {
+    for (const s of filteredRaw) list.push(s);
+  } else {
+    const seen = new Set();
+    for (const s of filteredRaw) {
+      const key = `${s.chartHash}|${s.opponentMode === true ? 1 : 0}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      list.push(s);
+    }
+  }
+
+  return {
+    ok: true,
+    totalPlays: allPlayer.length,
+    total: list.length,
+    page: p,
+    pageSize,
+    sort: sortMode,
+    period: pMode,
+    scores: list.slice((p - 1) * pageSize, p * pageSize).map(sanitizeHubScore)
+  };
+}
+
+function getRecentScores(limit = 15) {
+  const n = Math.max(1, Math.min(40, parseInt(limit, 10) || 15));
+  return state.scores
+    .slice()
+    .sort((a, b) => (Number(b.submittedAt) || 0) - (Number(a.submittedAt) || 0))
+    .slice(0, n)
+    .map(sanitizeHubScore);
+}
+
+function listCharts(query = '', rankedFilter = 'all', keysFilter = 0, sort = 'plays', page = 1) {
+  const q = String(query || '').trim().toLowerCase();
+  const rFilter = (rankedFilter === 'ranked' || rankedFilter === 'unranked') ? rankedFilter : 'all';
+  const k = parseInt(keysFilter, 10) || 0;
+  const sortMode = (sort === 'recent' || sort === 'name') ? sort : 'plays';
+  const pageSize = 14;
+  const p = Math.max(1, parseInt(page, 10) || 1);
+
+  const statsMap = new Map();
+  for (const s of state.scores) {
+    const h = s.chartHash;
+    if (!h) continue;
+    let st = statsMap.get(h);
+    if (!st) {
+      st = { playCount: 0, lastPlayedAt: 0, top: null };
+      statsMap.set(h, st);
+    }
+    st.playCount++;
+    const ts = Number(s.submittedAt) || 0;
+    if (ts > st.lastPlayedAt) st.lastPlayedAt = ts;
+    if (!st.top || s.points > st.top.points || (s.points === st.top.points && s.score > st.top.score)) {
+      st.top = s;
+    }
+  }
+
+  const items = [];
+  for (const h of Object.keys(state.charts)) {
+    const c = state.charts[h];
+    if (!c) continue;
+    const ranked = isChartRanked(c, c.mirrorUrl);
+    if (rFilter === 'ranked' && !ranked) continue;
+    if (rFilter === 'unranked' && ranked) continue;
+    const cKeys = Number(c.keys) || 4;
+    if (k > 0 && cKeys !== k) continue;
+    if (q) {
+      const hay = `${c.song || ''} ${c.difficulty || ''} ${c.mirrorUrl || ''}`.toLowerCase();
+      if (!hay.includes(q)) continue;
+    }
+    const st = statsMap.get(h) || { playCount: 0, lastPlayedAt: 0, top: null };
+    items.push({
+      chartHash: c.chartHash,
+      song: c.song || 'Unknown',
+      difficulty: c.difficulty || 'Normal',
+      keys: cKeys,
+      ranked,
+      verified: false,
+      mirrorUrl: c.mirrorUrl || '',
+      audioHash: c.audioHash || '',
+      createdAt: Number(c.createdAt) || 0,
+      playCount: st.playCount,
+      lastPlayedAt: st.lastPlayedAt,
+      topPlayer: st.top ? (st.top.player || '') : '',
+      topScore: st.top ? (Number(st.top.score) || 0) : 0,
+      topAcc: st.top ? (Number(st.top.accuracy) || 0) : 0,
+      topFP: st.top ? (Number(st.top.points) || 0) : 0,
+      topScoreId: st.top ? (st.top.id || '') : '',
+      topHasReplay: st.top ? (st.top.hasReplay === true) : false
+    });
+  }
+
+  if (sortMode === 'recent') {
+    items.sort((a, b) => (b.lastPlayedAt - a.lastPlayedAt) || (b.playCount - a.playCount));
+  } else if (sortMode === 'name') {
+    items.sort((a, b) => a.song.localeCompare(b.song) || a.difficulty.localeCompare(b.difficulty));
+  } else {
+    items.sort((a, b) => (b.playCount - a.playCount) || (b.lastPlayedAt - a.lastPlayedAt) || a.song.localeCompare(b.song));
+  }
+
+  return {
+    ok: true,
+    total: items.length,
+    page: p,
+    pageSize,
+    sort: sortMode,
+    ranked: rFilter,
+    charts: items.slice((p - 1) * pageSize, p * pageSize)
+  };
+}
+
 module.exports = {
   init,
   state,
@@ -967,12 +1181,16 @@ module.exports = {
   getLeaderboard,
   getTopPlayers,
   getPlayerPublicRank,
+  getPlayerScores,
+  getRecentScores,
+  listCharts,
   getCanonicalChart,
   loadReplayJson,
   getComments,
   addComment,
   deleteComment,
   addReport,
+  deleteReportAdmin,
   BASE_CHART_HASHES,
   isChartRanked,
   isValidMirrorUrl,

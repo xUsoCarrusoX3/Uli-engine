@@ -1324,6 +1324,19 @@ function submitSuggestionReply(suggestionId, deviceIdRaw, authorRaw, platformRaw
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
 module.exports = {
   init,
   register,
@@ -1361,5 +1374,5 @@ module.exports = {
   declineFriend,
   removeFriend,
   flushBackup,
-  getStatusInfo
+  getStatusInfo,
 };

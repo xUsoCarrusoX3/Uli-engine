@@ -119,7 +119,76 @@ Never execute untrusted remote code from server descriptors.
   - `POST /api/transport/send?sid=<sessionId>` — body is any JSON client message (same schema as WebSocket messages).
   - `GET /api/transport/poll?sid=<sessionId>&cursor=<n>` — returns `{ "cursor": <next>, "messages": [ ...serverJsonMessages ] }`.
 
-## 4. Client Integration Points
-- Pre-auth capabilities, dynamic `authForm`, and whitelisted buttons: `source/online/OnlineServerInfo.hx` + `source/online/substates/OnlineAuthSubState.hx`.
+## 4. Server-Driven UI Layout (`uiLayout`)
+`GET /api/server/info` can include an optional `uiLayout` object (or set `SERVER_UI_LAYOUT_JSON` on the Node server) to customize lobby and room layouts without rebuilding the client. All coordinates, scales, and actions are clamped and validated client-side:
+
+```json
+{
+  "uiLayout": {
+    "showHub": false,
+    "showLeaderboard": true,
+    "room": {
+      "dockOffsetY": -20,
+      "stageZoom": 0.72,
+      "stageCenterX": 615,
+      "stageFloorY": 870,
+      "stageFloorScreenY": 486,
+      "charScale": 1.15,
+      "charOffsetX": 0,
+      "charOffsetY": 0,
+      "showNameplates": true,
+      "showChatBubbles": true,
+      "showStage": true,
+      "showDock": true
+    },
+    "menuButtons": [
+      {
+        "id": "discord",
+        "label": "Discord",
+        "action": "openUrl",
+        "target": "https://discord.gg/example",
+        "x": 24,
+        "y": 640,
+        "w": 140,
+        "h": 40,
+        "bg": "#1d2434",
+        "fg": "#e2e8f0"
+      }
+    ],
+    "roomButtons": [
+      {
+        "id": "rules",
+        "label": "Rules",
+        "action": "showToast",
+        "target": "Have fun!",
+        "x": 24,
+        "y": 64,
+        "w": 100,
+        "h": 34
+      }
+    ]
+  }
+}
+```
+
+### Safe Ranges & Behavior
+- **`showHub`** (`bool`, default `true`): hides the globe Hub button in `OnlineMenuState` and redirects `OnlineHubState` back to `OnlineMenuState` if opened directly.
+- **`showLeaderboard`** (`bool`, default `true`): shows/hides the Leaderboard button in the `OnlineMenuState` header.
+- **`room`**:
+  - `dockOffsetY`: `-420`..`220` (clamped vertically within screen bounds).
+  - `stageZoom`: `0.35`..`2.2` (optional; falls back to client default when omitted).
+  - `stageCenterX`: `-1500`..`3000` (optional).
+  - `stageFloorY`: `-1000`..`2000` (optional).
+  - `stageFloorScreenY`: `120`..`700` (optional).
+  - `charScale`: `0.25`..`2.5` (multiplies character preview scale in room lobby).
+  - `charOffsetX` / `charOffsetY`: `-600`..`600`.
+  - `showNameplates` / `showChatBubbles` / `showStage` / `showDock` (`bool`, default `true`).
+- **`menuButtons` / `roomButtons`**: up to `12` buttons per screen using the same whitelisted `customButtons[]` actions (`openUrl`, `showToast`, `sendPacket`, `uiView`, `postEndpoint`, `installMod`).
+  - `x`: `0`..`1232`, `y`: `0`..`696`, `w`: `48`..`360`, `h`: `24`..`96`.
+  - Optional `bg` / `fg`: `#RRGGBB` hex colors.
+- LAN mode ignores remote `uiLayout` overrides.
+
+## 5. Client Integration Points
+- Pre-auth capabilities, dynamic `authForm`, `uiLayout`, and whitelisted buttons: `source/online/OnlineServerInfo.hx` + `source/online/substates/OnlineAuthSubState.hx` + `source/online/states/OnlineMenuState.hx` + `source/online/states/OnlineRoomState.hx` + `source/online/states/OnlineHubState.hx`.
 - Post-auth declarative controls and custom server views (`uiSync` / `uiData` / `uiAct` / `uiSet`): `source/online/OnlineServerExt.hx`.
 - Leaderboard, chart hashing, replay validation, and persistence schema: [COMPETITIVE_PROTOCOL.md](COMPETITIVE_PROTOCOL.md) and [DATABASE.md](DATABASE.md).
