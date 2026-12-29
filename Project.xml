@@ -71,6 +71,7 @@
 	<template path="templates/android/MainActivity.java" rename="app/src/main/java/com/ulisegas/ulisegasengine/MainActivity.java" if="android" />
 	<template path="templates/android/AndroidVideoPlayer.java" rename="app/src/main/java/com/ulisegas/ulisegasengine/AndroidVideoPlayer.java" if="android" />
 	<template path="templates/android/AndroidVoiceCapture.java" rename="app/src/main/java/com/ulisegas/ulisegasengine/AndroidVoiceCapture.java" if="android" />
+	<template path="templates/android/AndroidMirrorBrowser.java" rename="app/src/main/java/com/ulisegas/ulisegasengine/AndroidMirrorBrowser.java" if="android" />
 	<template path="templates/android/MiuixCrashActivity.java" rename="app/src/main/java/com/ulisegas/ulisegasengine/MiuixCrashActivity.java" if="android" />
 	<template path="templates/android/UpdateFileProvider.java" rename="app/src/main/java/com/ulisegas/ulisegasengine/UpdateFileProvider.java" if="android" />
 	<template path="templates/android/res/drawable-ldpi/icon_fnf.png" rename="app/src/main/res/drawable-ldpi/icon_fnf.png" if="android" />

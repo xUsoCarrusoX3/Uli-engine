@@ -486,7 +486,7 @@ class ModDownloadFilesSubState extends MusicBeatSubstate
 		{
 			_listGroup.add(new MiuixButton(
 				rx + rowW - 138, ry - 6, 138, 24,
-				'Download Folder',
+				backend.Language.getPhrase('dl_download_folder', 'Download Folder'),
 				function() { startDriveFolderDownload(curFolderUrl, curFolderName); },
 				MiuixUI.COL_SUCCESS, MiuixUI.COL_PRIMARY_HOVER, FlxColor.WHITE, 8, 10, _camModal
 			));
@@ -512,7 +512,7 @@ class ModDownloadFilesSubState extends MusicBeatSubstate
 
 			var sub = entry.isFolder
 				? 'Subfolder — open or download recursively'
-				: (entry.supported ? 'Google Drive archive ready for auto-install' : 'Individual mod file (use Download Folder above)');
+				: (entry.supported ? backend.Language.getPhrase('dl_drive_ready', 'Google Drive archive ready for auto-install') : backend.Language.getPhrase('dl_drive_item', 'Individual mod file (use Download Folder above)'));
 			var subCol = entry.isFolder ? MiuixUI.COL_PRIMARY : (entry.supported ? MiuixUI.COL_SUMMARY : MiuixUI.COL_WARN);
 			_listGroup.add(MiuixUI.makeText(rx + 14, ry + 28, txtW, sub, 11, subCol, false, LEFT, _camModal));
 
@@ -559,7 +559,7 @@ class ModDownloadFilesSubState extends MusicBeatSubstate
 		var clean = GameBananaClient.sanitizeExternalMirrorUrl(mfUrl);
 		if (clean.length == 0) return;
 		var hostLabel = GameBananaClient.getMirrorHostLabel(clean);
-		#if (sys && !mobile)
+		#if (sys && (!mobile || android))
 		if (_mfSessionDir.length > 0 && !_mfImported)
 		{
 			GameBananaClient.cleanupMirrorSession(_mfSessionDir);
@@ -598,20 +598,24 @@ class ModDownloadFilesSubState extends MusicBeatSubstate
 		var rowTint = MiuixUI.isDarkMode ? 0xB01D2332 : 0xDDF4F7FB;
 		var rimCol = MiuixUI.isDarkMode ? 0x2CFFFFFF : 0x20000000;
 
-		_listGroup.add(MiuixUI.makeText(rx, ry, rowW, hostLabel.toUpperCase() + '  ·  ISOLATED IMPORT (BETA)', 11, MiuixUI.COL_WARN, true, LEFT, _camModal));
+		_listGroup.add(MiuixUI.makeText(rx, ry, rowW, hostLabel.toUpperCase() + '  ·  ' + backend.Language.getPhrase('dl_isolated_tag', 'ISOLATED IMPORT (BETA)'), 11, MiuixUI.COL_WARN, true, LEFT, _camModal));
 		ry += 24;
 		_listGroup.add(makeFrosted(rx, ry, rowW, 134, 14, rowTint, rimCol));
-		_listGroup.add(MiuixUI.makeText(rx + 18, ry + 14, rowW - 36, 'Click Download in the browser window', 15, MiuixUI.COL_ON_SURFACE, true, LEFT, _camModal));
+		_listGroup.add(MiuixUI.makeText(rx + 18, ry + 14, rowW - 36, backend.Language.getPhrase('dl_click_dl', 'Click Download in the browser window'), 15, MiuixUI.COL_ON_SURFACE, true, LEFT, _camModal));
 		var subMsg = #if (sys && !mobile)
 			(launchRes.ok
-				? 'Isolated window opened. Downloads go to a private temp folder (never ~/Downloads) and auto-clean after import.'
+				? backend.Language.getPhrase('dl_isolated_pc', 'Isolated window opened. Downloads go to a private temp folder (never ~/Downloads) and auto-clean after import.')
 				: ('Could not open isolated browser: ' + launchRes.error))
+			#elseif android
+			(launchRes.ok
+				? backend.Language.getPhrase('dl_isolated_android', 'In-app browser opened. Tap Download and the file imports directly into Uli Engine (auto-cleans temp data).')
+				: ('Could not open in-app browser: ' + launchRes.error))
 			#else
-			'Browser opened. Isolated download watching is desktop-only.'
+			backend.Language.getPhrase('dl_isolated_other', 'Browser opened. Isolated download watching is desktop-only.')
 			#end;
 		_listGroup.add(MiuixUI.makeText(rx + 18, ry + 42, rowW - 36, subMsg, 11, MiuixUI.COL_SUMMARY, false, LEFT, _camModal));
 		_mfInfoTxt = MiuixUI.makeText(rx + 18, ry + 94, rowW - 36,
-			#if (sys && !mobile) (launchRes.ok ? 'Waiting for download...' : 'Unavailable on this PC.') #else 'Waiting...' #end,
+			#if (sys && (!mobile || android)) (launchRes.ok ? backend.Language.getPhrase('dl_waiting', 'Waiting for download...') : backend.Language.getPhrase('dl_unavailable', 'Unavailable on this device.')) #else backend.Language.getPhrase('dl_waiting_short', 'Waiting...') #end,
 			12, launchRes.ok ? MiuixUI.COL_PRIMARY : MiuixUI.COL_ERROR, true, LEFT, _camModal);
 		_listGroup.add(_mfInfoTxt);
 
@@ -620,7 +624,7 @@ class ModDownloadFilesSubState extends MusicBeatSubstate
 		{
 			_listGroup.add(new MiuixButton(
 				rx, by, 156, 36,
-				'Open Browser',
+				backend.Language.getPhrase('dl_open_browser', 'Open Browser'),
 				function() {
 					var re = GameBananaClient.reopenIsolatedMirrorBrowser(_mfUrl, _mfSessionDir);
 					if (!re.ok && _mfInfoTxt != null) { _mfInfoTxt.text = re.error; _mfInfoTxt.color = MiuixUI.COL_ERROR; }
@@ -642,7 +646,7 @@ class ModDownloadFilesSubState extends MusicBeatSubstate
 		_mfSessionDir = '';
 		if (_mfInfoTxt != null)
 		{
-			_mfInfoTxt.text = 'Download complete — installing ' + haxe.io.Path.withoutDirectory(filePath) + '...';
+			_mfInfoTxt.text = backend.Language.getPhrase('dl_complete_installing', 'Download complete — installing {1}...', [haxe.io.Path.withoutDirectory(filePath)]);
 			_mfInfoTxt.color = MiuixUI.COL_SUCCESS;
 		}
 		_activeTask = GameBananaClient.startLocalArchiveImport(filePath, useTitle, sourceMirrorUrl, _onInstalled, function(err:String) {
@@ -656,7 +660,71 @@ class ModDownloadFilesSubState extends MusicBeatSubstate
 
 	function pollMediaFireDownloads(elapsed:Float)
 	{
-		#if (sys && !mobile)
+		#if android
+		if (!_mfActive || _mfImported || _mfWatchDir.length == 0) return;
+		_mfPollTimer -= elapsed;
+		if (_mfPollTimer > 0) return;
+		_mfPollTimer = 0.25;
+		var st:Dynamic = GameBananaClient.pollAndroidMirrorStatus();
+		var state:String = (st != null && st.state != null) ? Std.string(st.state) : 'idle';
+		if (state == 'downloading')
+		{
+			var fName:String = (st.file != null) ? Std.string(st.file) : 'archive';
+			var gotB:Float = (st.got != null) ? Std.parseFloat(Std.string(st.got)) : 0;
+			var totB:Float = (st.total != null) ? Std.parseFloat(Std.string(st.total)) : 0;
+			if (Math.isNaN(gotB) || gotB < 0) gotB = 0;
+			if (Math.isNaN(totB) || totB < 0) totB = 0;
+			var nowStamp = haxe.Timer.stamp();
+			var speedBps:Float = 0;
+			if (_mfPartialSize >= 0 && _mfPartialStamp > 0 && nowStamp > _mfPartialStamp && gotB >= _mfPartialSize)
+				speedBps = (gotB - _mfPartialSize) / (nowStamp - _mfPartialStamp);
+			_mfPartialSize = gotB;
+			_mfPartialStamp = nowStamp;
+			if (_mfInfoTxt != null)
+			{
+				_mfInfoTxt.text = backend.Language.getPhrase('dl_downloading_direct', 'Downloading {1} directly into Uli Engine...', [fName]);
+				_mfInfoTxt.color = MiuixUI.COL_PRIMARY;
+			}
+			if (_activeTask == null && _progressGroup != null)
+			{
+				_progressGroup.visible = true;
+				_progressBar.progress = (totB > 0)
+					? Math.min(0.98, gotB / totB)
+					: Math.min(0.95, 0.08 + (gotB / (gotB + 16 * 1024 * 1024)) * 0.87);
+				var statTxt = (totB > 0)
+					? '${Math.round(Math.min(100, (gotB / totB) * 100))}%  ·  ${GameBananaClient.formatBytes(gotB)} / ${GameBananaClient.formatBytes(totB)}'
+					: backend.Language.getPhrase('dl_downloading_bytes', 'Downloading  ·  {1}', [GameBananaClient.formatBytes(gotB)]);
+				if (speedBps > 1024)
+					statTxt += '  ·  ${GameBananaClient.formatBytes(speedBps)}/s';
+				_progressTxt.text = statTxt;
+				_progressTxt.color = MiuixUI.COL_ON_SURFACE;
+			}
+		}
+		else if (state == 'done' && st.path != null)
+		{
+			var dlPath = Std.string(st.path);
+			if (dlPath.length > 0 && sys.FileSystem.exists(dlPath))
+				beginMediaFireImport(dlPath);
+		}
+		else if (state == 'error')
+		{
+			var errMsg:String = (st.msg != null) ? Std.string(st.msg) : 'Download failed';
+			if (_mfInfoTxt != null)
+			{
+				_mfInfoTxt.text = errMsg;
+				_mfInfoTxt.color = MiuixUI.COL_ERROR;
+			}
+		}
+		else if (state == 'closed')
+		{
+			if (_mfInfoTxt != null)
+			{
+				_mfInfoTxt.text = backend.Language.getPhrase('dl_browser_closed', 'Browser closed. Tap Open Browser to retry.');
+				_mfInfoTxt.color = MiuixUI.COL_SUMMARY;
+			}
+		}
+		return;
+		#elseif (sys && !mobile)
 		if (!_mfActive || _mfImported || _mfWatchDir.length == 0) return;
 		_mfPollTimer -= elapsed;
 		if (_mfPollTimer > 0) return;
@@ -695,7 +763,7 @@ class ModDownloadFilesSubState extends MusicBeatSubstate
 						try sys.FileSystem.deleteFile(full) catch (_:Dynamic) {}
 						if (_mfInfoTxt != null)
 						{
-							_mfInfoTxt.text = 'Blocked unsupported file: ' + name + ' (only mod archives allowed).';
+							_mfInfoTxt.text = backend.Language.getPhrase('dl_blocked_file', 'Blocked unsupported file: {1} (only mod archives allowed).', [name]);
 							_mfInfoTxt.color = MiuixUI.COL_ERROR;
 						}
 						continue;
@@ -724,7 +792,7 @@ class ModDownloadFilesSubState extends MusicBeatSubstate
 				_mfCandidateStable++;
 				if (_mfInfoTxt != null)
 				{
-					_mfInfoTxt.text = 'Installing $bestName (${GameBananaClient.formatBytes(bestSize)})...';
+					_mfInfoTxt.text = backend.Language.getPhrase('dl_installing', 'Installing {1} ({2})...', [bestName, GameBananaClient.formatBytes(bestSize)]);
 					_mfInfoTxt.color = MiuixUI.COL_PRIMARY;
 				}
 				if (_mfCandidateStable >= 1)
@@ -737,7 +805,7 @@ class ModDownloadFilesSubState extends MusicBeatSubstate
 				_mfCandidateStable = 0;
 				if (_mfInfoTxt != null)
 				{
-					_mfInfoTxt.text = 'Finishing $bestName (${GameBananaClient.formatBytes(bestSize)})...';
+					_mfInfoTxt.text = backend.Language.getPhrase('dl_finishing', 'Finishing {1} ({2})...', [bestName, GameBananaClient.formatBytes(bestSize)]);
 					_mfInfoTxt.color = MiuixUI.COL_PRIMARY;
 				}
 			}
@@ -756,12 +824,12 @@ class ModDownloadFilesSubState extends MusicBeatSubstate
 			for (ext in ['.crdownload', '.part', '.tmp', '.opdownload', '.download'])
 				if (cleanPart.toLowerCase().endsWith(ext))
 					cleanPart = cleanPart.substr(0, cleanPart.length - ext.length);
-			var statTxt = 'Downloading  ·  ${GameBananaClient.formatBytes(activePartialSize)}';
+			var statTxt = backend.Language.getPhrase('dl_downloading_bytes', 'Downloading  ·  {1}', [GameBananaClient.formatBytes(activePartialSize)]);
 			if (speedBps > 1024)
 				statTxt += '  ·  ${GameBananaClient.formatBytes(speedBps)}/s';
 			if (_mfInfoTxt != null)
 			{
-				_mfInfoTxt.text = 'Downloading $cleanPart... (browser closes automatically when done)';
+				_mfInfoTxt.text = backend.Language.getPhrase('dl_downloading_auto_close', 'Downloading {1}... (browser closes automatically when done)', [cleanPart]);
 				_mfInfoTxt.color = MiuixUI.COL_PRIMARY;
 			}
 			if (_activeTask == null && _progressGroup != null)
@@ -778,7 +846,7 @@ class ModDownloadFilesSubState extends MusicBeatSubstate
 	function navigateBack()
 	{
 		_mfActive = false;
-		#if (sys && !mobile)
+		#if (sys && (!mobile || android))
 		if (_mfSessionDir.length > 0 && !_mfImported)
 		{
 			GameBananaClient.cleanupMirrorSession(_mfSessionDir);
@@ -923,7 +991,7 @@ class ModDownloadFilesSubState extends MusicBeatSubstate
 
 	override function destroy()
 	{
-		#if (sys && !mobile)
+		#if (sys && (!mobile || android))
 		if (_mfSessionDir.length > 0 && !_mfImported)
 		{
 			GameBananaClient.cleanupMirrorSession(_mfSessionDir);

@@ -501,6 +501,21 @@ class GameBananaClient
 	#if sys
 	static var _mirrorProcesses:Map<String, sys.io.Process> = new Map();
 
+	static function normalizeNativePath(p:String):String
+	{
+		if (p == null) return '';
+		var out = p;
+		#if windows
+		out = out.replace('/', '\\');
+		while (out.length > 3 && out.endsWith('\\'))
+			out = out.substr(0, out.length - 1);
+		#else
+		while (out.length > 1 && out.endsWith('/'))
+			out = out.substr(0, out.length - 1);
+		#end
+		return out;
+	}
+
 	static function terminateMirrorProcess(sessionDir:String):sys.io.Process
 	{
 		if (sessionDir == null || sessionDir.length == 0) return null;
@@ -528,6 +543,25 @@ class GameBananaClient
 		{
 			try proc.kill() catch (_:Dynamic) {}
 		}
+		#elseif windows
+		var pid = try proc.getPid() catch (_:Dynamic) -1;
+		if (pid > 0)
+		{
+			try
+			{
+				var k = new sys.io.Process('taskkill', ['/PID', Std.string(pid), '/T', '/F']);
+				try k.exitCode(true) catch (_:Dynamic) {}
+				try k.close() catch (_:Dynamic) {}
+			}
+			catch (_:Dynamic)
+			{
+				try proc.kill() catch (_:Dynamic) {}
+			}
+		}
+		else
+		{
+			try proc.kill() catch (_:Dynamic) {}
+		}
 		#else
 		try proc.kill() catch (_:Dynamic) {}
 		#end
@@ -537,7 +571,12 @@ class GameBananaClient
 	static function reapMirrorProcess(proc:sys.io.Process)
 	{
 		if (proc == null) return;
+		#if windows
+		// Avoid hanging indefinitely if Chromium/Edge lingers via a child or background helper.
+		try proc.exitCode(false) catch (_:Dynamic) {}
+		#else
 		try proc.exitCode(true) catch (_:Dynamic) {}
+		#end
 		try proc.close() catch (_:Dynamic) {}
 	}
 
@@ -559,11 +598,64 @@ class GameBananaClient
 		catch (_:Dynamic) {}
 	}
 
-	public static function cleanupMirrorSession(sessionDir:String, ?blocking:Bool = false)
+	#if android
+	static var _jniMirrorOpen:Dynamic = null;
+	static var _jniMirrorClose:Dynamic = null;
+	static var _jniMirrorPoll:Dynamic = null;
+	static var _jniMirrorInit:Bool = false;
+
+	static function ensureAndroidMirrorJni():Bool
+	{
+		if (_jniMirrorInit) return (_jniMirrorOpen != null && _jniMirrorClose != null && _jniMirrorPoll != null);
+		_jniMirrorInit = true;
+		try
+		{
+			var cls = 'com/ulisegas/ulisegasengine/AndroidMirrorBrowser';
+			_jniMirrorOpen = lime.system.JNI.createStaticMethod(cls, 'openSession', '(Ljava/lang/String;Ljava/lang/String;)Z');
+			_jniMirrorClose = lime.system.JNI.createStaticMethod(cls, 'closeSession', '()V');
+			_jniMirrorPoll = lime.system.JNI.createStaticMethod(cls, 'pollStatusJson', '()Ljava/lang/String;');
+		}
+		catch (e:Dynamic)
+		{
+			trace('[MirrorBrowser] Android JNI init failed: $e');
+			_jniMirrorOpen = null;
+			_jniMirrorClose = null;
+			_jniMirrorPoll = null;
+		}
+		return (_jniMirrorOpen != null && _jniMirrorClose != null && _jniMirrorPoll != null);
+	}
+
+	public static function pollAndroidMirrorStatus():Dynamic
+	{
+		if (!ensureAndroidMirrorJni()) return {state: 'idle'};
+		try
+		{
+			var raw:String = _jniMirrorPoll();
+			if (raw == null || raw.length == 0) return {state: 'idle'};
+			return Json.parse(raw);
+		}
+		catch (_:Dynamic)
+		{
+			return {state: 'idle'};
+		}
+	}
+
+	public static function closeAndroidMirrorSession()
+	{
+		if (!ensureAndroidMirrorJni()) return;
+		try _jniMirrorClose() catch (_:Dynamic) {}
+	}
+	#end
+
+	public static function cleanupMirrorSession(sessionDir:String, ?blocking:Bool = false, ?closeAndroidUi:Bool = true)
 	{
 		if (sessionDir == null || sessionDir.length == 0) return;
 		var norm = sessionDir.replace('\\', '/');
 		if (norm.indexOf('/.gb_tmp/mirror_') < 0) return;
+		#if android
+		if (closeAndroidUi)
+			queueMain(function() closeAndroidMirrorSession());
+		#end
 		var proc = terminateMirrorProcess(sessionDir);
 		if (blocking)
 		{
@@ -633,12 +725,17 @@ class GameBananaClient
 		var pf = Sys.getEnv('ProgramFiles');
 		var pf86 = Sys.getEnv('ProgramFiles(x86)');
 		var la = Sys.getEnv('LocalAppData');
+		// Prefer Chrome/Brave over Edge on Windows because Edge Startup Boost can hold locks/ignore temp prefs.
+		for (base in [pf, pf86, la])
+		{
+			if (base == null || base.length == 0) continue;
+			candidates.push(base + '\\Google\\Chrome\\Application\\chrome.exe');
+			candidates.push(base + '\\BraveSoftware\\Brave-Browser\\Application\\brave.exe');
+		}
 		for (base in [pf, pf86, la])
 		{
 			if (base == null || base.length == 0) continue;
 			candidates.push(base + '\\Microsoft\\Edge\\Application\\msedge.exe');
-			candidates.push(base + '\\Google\\Chrome\\Application\\chrome.exe');
-			candidates.push(base + '\\BraveSoftware\\Brave-Browser\\Application\\brave.exe');
 		}
 		#elseif mac
 		candidates = [
@@ -657,7 +754,7 @@ class GameBananaClient
 
 	static function seedBrowserDownloadPrefs(profileDir:String, dlDir:String)
 	{
-		var absDlDir = FileSystem.absolutePath(dlDir);
+		var absDlDir = normalizeNativePath(FileSystem.absolutePath(dlDir));
 		if (!FileSystem.exists(absDlDir))
 			FileSystem.createDirectory(absDlDir);
 		var defDir = haxe.io.Path.join([profileDir, 'Default']);
@@ -671,6 +768,9 @@ class GameBananaClient
 			},
 			savefile: {
 				default_directory: absDlDir
+			},
+			background_mode: {
+				enabled: false
 			}
 		};
 		File.saveContent(haxe.io.Path.join([defDir, 'Preferences']), Json.stringify(prefs));
@@ -700,9 +800,9 @@ class GameBananaClient
 		catch (_:Dynamic) {}
 		cleanupStaleMirrorSessions(tmpDir);
 		var stampTag = Std.string(Std.int(haxe.Timer.stamp() * 1000) & 0x7FFFFFFF) + '_' + Std.random(999999);
-		var sessionDir = FileSystem.absolutePath(haxe.io.Path.join([tmpDir, 'mirror_' + stampTag]));
-		var profileDir = FileSystem.absolutePath(haxe.io.Path.join([sessionDir, 'profile']));
-		var dlDir = FileSystem.absolutePath(haxe.io.Path.join([sessionDir, 'dl']));
+		var sessionDir = normalizeNativePath(FileSystem.absolutePath(haxe.io.Path.join([tmpDir, 'mirror_' + stampTag])));
+		var profileDir = normalizeNativePath(FileSystem.absolutePath(haxe.io.Path.join([sessionDir, 'profile'])));
+		var dlDir = normalizeNativePath(FileSystem.absolutePath(haxe.io.Path.join([sessionDir, 'dl'])));
 		try
 		{
 			FileSystem.createDirectory(sessionDir);
@@ -713,12 +813,44 @@ class GameBananaClient
 				'--user-data-dir=' + profileDir,
 				'--no-first-run',
 				'--no-default-browser-check',
+				'--disable-background-mode',
 				'--app=' + cleanUrl,
 				'--window-size=960,720',
 				'--new-window'
 			]);
 			_mirrorProcesses.set(sessionDir.replace('\\', '/'), proc);
 			return {ok: true, mode: 'isolated', error: '', sessionDir: sessionDir, downloadDir: dlDir};
+		}
+		catch (e:Dynamic)
+		{
+			cleanupMirrorSession(sessionDir);
+			return {ok: false, mode: '', error: Std.string(e), sessionDir: '', downloadDir: ''};
+		}
+		#elseif android
+		if (!ensureAndroidMirrorJni())
+			return {ok: false, mode: '', error: 'Android WebView bridge unavailable.', sessionDir: '', downloadDir: ''};
+		var tmpDir = FileSystem.absolutePath(mobile.StorageUtil.getModsDirectory() + '.gb_tmp');
+		try
+		{
+			if (!FileSystem.exists(tmpDir))
+				FileSystem.createDirectory(tmpDir);
+		}
+		catch (_:Dynamic) {}
+		cleanupStaleMirrorSessions(tmpDir);
+		var stampTag = Std.string(Std.int(haxe.Timer.stamp() * 1000) & 0x7FFFFFFF) + '_' + Std.random(999999);
+		var sessionDir = normalizeNativePath(FileSystem.absolutePath(haxe.io.Path.join([tmpDir, 'mirror_' + stampTag])));
+		var dlDir = normalizeNativePath(FileSystem.absolutePath(haxe.io.Path.join([sessionDir, 'dl'])));
+		try
+		{
+			FileSystem.createDirectory(sessionDir);
+			FileSystem.createDirectory(dlDir);
+			var ok:Bool = _jniMirrorOpen(cleanUrl, dlDir);
+			if (!ok)
+			{
+				cleanupMirrorSession(sessionDir);
+				return {ok: false, mode: '', error: 'Could not open Android WebView.', sessionDir: '', downloadDir: ''};
+			}
+			return {ok: true, mode: 'android_webview', error: '', sessionDir: sessionDir, downloadDir: dlDir};
 		}
 		catch (e:Dynamic)
 		{
@@ -742,9 +874,9 @@ class GameBananaClient
 			return {ok: false, mode: '', error: 'No Chromium-based browser found.'};
 		if (sessionDir == null || sessionDir.length == 0)
 			return {ok: false, mode: '', error: 'Session expired.'};
-		var absSession = FileSystem.absolutePath(sessionDir);
-		var profileDir = FileSystem.absolutePath(haxe.io.Path.join([absSession, 'profile']));
-		var dlDir = FileSystem.absolutePath(haxe.io.Path.join([absSession, 'dl']));
+		var absSession = normalizeNativePath(FileSystem.absolutePath(sessionDir));
+		var profileDir = normalizeNativePath(FileSystem.absolutePath(haxe.io.Path.join([absSession, 'profile'])));
+		var dlDir = normalizeNativePath(FileSystem.absolutePath(haxe.io.Path.join([absSession, 'dl'])));
 		try
 		{
 			if (!FileSystem.exists(profileDir)) FileSystem.createDirectory(profileDir);
@@ -756,12 +888,29 @@ class GameBananaClient
 				'--user-data-dir=' + profileDir,
 				'--no-first-run',
 				'--no-default-browser-check',
+				'--disable-background-mode',
 				'--app=' + cleanUrl,
 				'--window-size=960,720',
 				'--new-window'
 			]);
 			_mirrorProcesses.set(absSession.replace('\\', '/'), proc);
 			return {ok: true, mode: 'isolated', error: ''};
+		}
+		catch (e:Dynamic)
+		{
+			return {ok: false, mode: '', error: Std.string(e)};
+		}
+		#elseif android
+		if (!ensureAndroidMirrorJni())
+			return {ok: false, mode: '', error: 'Android WebView bridge unavailable.'};
+		if (sessionDir == null || sessionDir.length == 0)
+			return {ok: false, mode: '', error: 'Session expired.'};
+		var dlDir = normalizeNativePath(FileSystem.absolutePath(haxe.io.Path.join([sessionDir, 'dl'])));
+		try
+		{
+			if (!FileSystem.exists(dlDir)) FileSystem.createDirectory(dlDir);
+			var ok:Bool = _jniMirrorOpen(cleanUrl, dlDir);
+			return ok ? {ok: true, mode: 'android_webview', error: ''} : {ok: false, mode: '', error: 'Could not open Android WebView.'};
 		}
 		catch (e:Dynamic)
 		{
@@ -848,31 +997,44 @@ class GameBananaClient
 					// Fallback copy only for cross-device moves
 					task.phase = 'Importing $fileName...';
 					task.progress = 0.0;
-					var inp = File.read(srcCopy, true);
-					var out = File.write(destPath, true);
-					var buf = Bytes.alloc(WRITE_BUF_BYTES);
-					var copied:Float = 0;
-					while (true)
+					var inp:sys.io.FileInput = null;
+					var out:sys.io.FileOutput = null;
+					try
 					{
-						if (task.cancelled)
+						inp = File.read(srcCopy, true);
+						out = File.write(destPath, true);
+						var buf = Bytes.alloc(WRITE_BUF_BYTES);
+						var copied:Float = 0;
+						while (true)
 						{
-							try inp.close() catch (_:Dynamic) {}
-							try out.close() catch (_:Dynamic) {}
-							if (sessionCleanup.length > 0) cleanupMirrorSession(sessionCleanup, true);
-							queueMain(function() failDownloadTask(task, destPath, 'cancelled'));
-							return;
+							if (task.cancelled)
+							{
+								try inp.close() catch (_:Dynamic) {}
+								try out.close() catch (_:Dynamic) {}
+								inp = null;
+								out = null;
+								if (sessionCleanup.length > 0) cleanupMirrorSession(sessionCleanup, true);
+								queueMain(function() failDownloadTask(task, destPath, 'cancelled'));
+								return;
+							}
+							var n = try inp.readBytes(buf, 0, WRITE_BUF_BYTES) catch (_:haxe.io.Eof) 0;
+							if (n <= 0) break;
+							out.writeFullBytes(buf, 0, n);
+							copied += n;
+							task.got = copied;
+							task.progress = (totalBytes > 0) ? Math.min(0.99, copied / totalBytes) : 0.5;
 						}
-						var n = try inp.readBytes(buf, 0, WRITE_BUF_BYTES) catch (_:haxe.io.Eof) 0;
-						if (n <= 0) break;
-						out.writeFullBytes(buf, 0, n);
-						copied += n;
-						task.got = copied;
-						task.progress = (totalBytes > 0) ? Math.min(0.99, copied / totalBytes) : 0.5;
 					}
-					inp.close();
-					out.close();
+					catch (copyErr:Dynamic)
+					{
+						if (inp != null) try inp.close() catch (_:Dynamic) {}
+						if (out != null) try out.close() catch (_:Dynamic) {}
+						throw copyErr;
+					}
+					if (inp != null) try inp.close() catch (_:Dynamic) {}
+					if (out != null) try out.close() catch (_:Dynamic) {}
 				}
-				if (sessionCleanup.length > 0) cleanupMirrorSession(sessionCleanup, true);
+				if (sessionCleanup.length > 0) cleanupMirrorSession(sessionCleanup, true, false);
 				queueMain(function() inspectAndInstallDownloadedArchive(task, destPath));
 			}
 			catch (e:Dynamic)
