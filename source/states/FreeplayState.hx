@@ -3248,17 +3248,14 @@ class FreeplayState extends MusicBeatState
 					if (!player.playingMusic && favFilterBG != null && favFilterBG.visible && FlxG.mouse.overlaps(favFilterBG, camHitMob))
 					{
 						swipeActive = false;
-						toggleFavoritesFilter();
 					}
 					else if (!player.playingMusic && favCardBG != null && favCardBG.visible && FlxG.mouse.overlaps(favCardBG, camHitMob))
 					{
 						swipeActive = false;
-						toggleCurrentSongFavorite();
 					}
 					else if (!isPickerSelectMode() && !player.playingMusic && charCardBG != null && charCardBG.visible && FlxG.mouse.overlaps(charCardBG, camHitMob))
 					{
 						swipeActive = false;
-						openSoloCharacterSelector();
 					}
 					else if (!isCurrentRandom() && Difficulty.list.length > 1 && diffText != null && FlxG.mouse.overlaps(diffText, camHitMob))
 					{
