@@ -10,6 +10,8 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Message;
+import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -20,6 +22,7 @@ import android.webkit.CookieManager;
 import android.webkit.DownloadListener;
 import android.webkit.URLUtil;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -42,12 +45,15 @@ import java.util.Locale;
  * directory (never touching /sdcard/Download). Uses no headless, stealth, or bypass logic.
  */
 public class AndroidMirrorBrowser {
+	private static final String TAG = "UliMirror";
 	private static final Handler MAIN = new Handler(Looper.getMainLooper());
 	private static final long MAX_DOWNLOAD_BYTES = 2L * 1024L * 1024L * 1024L;
 	private static final int MAX_REDIRECTS = 8;
 
 	private static Dialog sDialog;
 	private static WebView sWebView;
+	private static WebView sPopupProbe;
+	private static Runnable sPopupCleanup;
 	private static Thread sDownloadThread;
 	private static volatile boolean sCancelled = false;
 
@@ -79,6 +85,7 @@ public class AndroidMirrorBrowser {
 		final int gen = ++sSessionGen;
 		sCancelled = false;
 		setStatus("waiting", "", "", "", 0L, 0L);
+		Log.i(TAG, "openSession host=" + safeHost(cleanUrl));
 
 		MAIN.post(new Runnable() {
 			@Override
@@ -162,26 +169,30 @@ public class AndroidMirrorBrowser {
 		bar.setBackgroundColor(0xFF1A2030);
 
 		final TextView titleTxt = new TextView(act);
-		String host = "";
-		try { host = Uri.parse(startUrl).getHost(); } catch (Throwable ignored) {}
-		titleTxt.setText(host != null && !host.isEmpty() ? host : "Mirror Browser");
+		String host = safeHost(startUrl);
+		titleTxt.setText(!host.isEmpty() ? host : "Mirror Browser");
 		titleTxt.setTextColor(0xFFF1F5F9);
 		titleTxt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
 		titleTxt.setSingleLine(true);
+
+		final int btnSz = dp(act, 32);
+		final int btnGap = dp(act, 6);
+
+		TextView backBtn = makeTopBarButton(act, "<");
+		LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(btnSz, btnSz);
+		bp.rightMargin = btnGap;
+		bar.addView(backBtn, bp);
+
+		TextView reloadBtn = makeTopBarButton(act, "R");
+		LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(btnSz, btnSz);
+		rp.rightMargin = dp(act, 10);
+		bar.addView(reloadBtn, rp);
+
 		LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
 		bar.addView(titleTxt, tp);
 
-		TextView closeBtn = new TextView(act);
-		closeBtn.setText("X");
-		closeBtn.setTextColor(Color.WHITE);
-		closeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-		closeBtn.setGravity(Gravity.CENTER);
-		GradientDrawable cbg = new GradientDrawable();
-		cbg.setColor(0x33FFFFFF);
-		cbg.setCornerRadius(dp(act, 10));
-		closeBtn.setBackground(cbg);
-		int csz = dp(act, 32);
-		LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(csz, csz);
+		TextView closeBtn = makeTopBarButton(act, "X");
+		LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(btnSz, btnSz);
 		bar.addView(closeBtn, cp);
 		root.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -208,6 +219,8 @@ public class AndroidMirrorBrowser {
 		ws.setSupportZoom(true);
 		ws.setBuiltInZoomControls(true);
 		ws.setDisplayZoomControls(false);
+		ws.setSupportMultipleWindows(true);
+		ws.setJavaScriptCanOpenWindowsAutomatically(false);
 
 		final CookieManager cm = CookieManager.getInstance();
 		cm.setAcceptCookie(true);
@@ -228,9 +241,105 @@ public class AndroidMirrorBrowser {
 					titleTxt.setText(title.trim());
 				}
 			}
+
+			@Override
+			public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
+				if (gen != sSessionGen || resultMsg == null || !(resultMsg.obj instanceof WebView.WebViewTransport)) {
+					return false;
+				}
+				destroyPopupProbeOnMain();
+				final WebView probe = new WebView(act);
+				WebSettings ps = probe.getSettings();
+				ps.setJavaScriptEnabled(true);
+				ps.setAllowFileAccess(false);
+				ps.setAllowContentAccess(false);
+				if (Build.VERSION.SDK_INT >= 16) {
+					ps.setAllowFileAccessFromFileURLs(false);
+					ps.setAllowUniversalAccessFromFileURLs(false);
+				}
+				if (Build.VERSION.SDK_INT >= 21) {
+					ps.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+				}
+				final boolean[] handled = {false};
+				final Runnable autoClean = new Runnable() {
+					@Override
+					public void run() {
+						if (sPopupProbe == probe) {
+							destroyPopupProbeOnMain();
+						}
+					}
+				};
+				probe.setWebViewClient(new WebViewClient() {
+					private boolean routePopupUrl(String rawPopupUrl) {
+						if (rawPopupUrl == null) return true;
+						String low = rawPopupUrl.trim().toLowerCase(Locale.ROOT);
+						if (low.isEmpty() || "about:blank".equals(low)) return false;
+						if (handled[0]) return true;
+						handled[0] = true;
+						if ((low.startsWith("https://") || low.startsWith("http://")) && isSameSite(rawPopupUrl, startUrl) && !isPopunderRedirect(rawPopupUrl, startUrl)) {
+							final String target = rawPopupUrl.trim();
+							Log.i(TAG, "popup -> same-site load host=" + safeHost(target));
+							MAIN.post(new Runnable() {
+								@Override
+								public void run() {
+									if (gen == sSessionGen && sWebView == wv) {
+										wv.loadUrl(target);
+									}
+									if (sPopupProbe == probe) destroyPopupProbeOnMain();
+								}
+							});
+						} else {
+							Log.i(TAG, "popup blocked host=" + safeHost(rawPopupUrl));
+							MAIN.post(autoClean);
+						}
+						return true;
+					}
+
+					@Override
+					public boolean shouldOverrideUrlLoading(WebView pv, WebResourceRequest req) {
+						if (Build.VERSION.SDK_INT >= 21 && req != null && req.getUrl() != null) {
+							return routePopupUrl(req.getUrl().toString());
+						}
+						return true;
+					}
+
+					@Override
+					@SuppressWarnings("deprecation")
+					public boolean shouldOverrideUrlLoading(WebView pv, String url) {
+						return routePopupUrl(url);
+					}
+
+					@Override
+					public void onPageStarted(WebView pv, String url, android.graphics.Bitmap favicon) {
+						if (routePopupUrl(url)) {
+							try { pv.stopLoading(); } catch (Throwable ignored) {}
+						}
+					}
+				});
+				sPopupProbe = probe;
+				sPopupCleanup = autoClean;
+				MAIN.postDelayed(autoClean, 4000L);
+				WebView.WebViewTransport transport = (WebView.WebViewTransport) resultMsg.obj;
+				transport.setWebView(probe);
+				resultMsg.sendToTarget();
+				return true;
+			}
 		});
 
 		wv.setWebViewClient(new WebViewClient() {
+			@Override
+			public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+				Log.i(TAG, "pageStarted host=" + safeHost(url));
+			}
+
+			@Override
+			public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+				if (Build.VERSION.SDK_INT >= 23 && request != null && request.isForMainFrame()) {
+					CharSequence desc = error != null ? error.getDescription() : "";
+					Log.w(TAG, "pageError host=" + safeHost(request.getUrl() != null ? request.getUrl().toString() : "") + " err=" + desc);
+				}
+			}
+
 			@Override
 			public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
 				if (Build.VERSION.SDK_INT >= 21 && request != null && request.getUrl() != null) {
@@ -248,7 +357,15 @@ public class AndroidMirrorBrowser {
 			private boolean handleNavUrl(String url) {
 				if (url == null) return true;
 				String low = url.trim().toLowerCase(Locale.ROOT);
-				return !(low.startsWith("https://") || low.startsWith("http://"));
+				if (!(low.startsWith("https://") || low.startsWith("http://"))) {
+					Log.i(TAG, "nav blocked scheme=" + url.substring(0, Math.min(url.length(), 24)));
+					return true;
+				}
+				if (isPopunderRedirect(url, startUrl)) {
+					Log.i(TAG, "nav blocked popunder host=" + safeHost(url));
+					return true;
+				}
+				return false;
 			}
 		});
 
@@ -258,13 +375,16 @@ public class AndroidMirrorBrowser {
 				if (gen != sSessionGen) return;
 				String cleanDl = sanitizeHttpUrl(dlUrl);
 				if (cleanDl.isEmpty()) {
+					Log.w(TAG, "download blocked invalid url");
 					setStatus("error", "", "", "Blocked unsupported download URL.", 0L, 0L);
 					dismissDialogOnMain();
 					return;
 				}
 				String guessed = URLUtil.guessFileName(cleanDl, contentDisposition, mimeType);
 				String safeName = sanitizeFileName(guessed);
+				Log.i(TAG, "onDownloadStart file=" + safeName + " bytes=" + contentLength + " host=" + safeHost(cleanDl));
 				if (!isSupportedArchive(safeName)) {
+					Log.w(TAG, "download blocked unsupported ext=" + safeName);
 					setStatus("error", "", "", "Blocked unsupported file: " + safeName + " (only mod archives allowed).", 0L, 0L);
 					return;
 				}
@@ -279,6 +399,25 @@ public class AndroidMirrorBrowser {
 				setStatus("downloading", safeName, "", "", 0L, Math.max(0L, contentLength));
 				dismissDialogOnMain();
 				startStreamDownload(cleanDl, safeName, downloadDir, cookies, userAgent, referer, contentLength, gen);
+			}
+		});
+
+		backBtn.setOnClickListener(new View.OnClickListener() {
+			@Override
+			public void onClick(View v) {
+				if (wv.canGoBack()) wv.goBack();
+			}
+		});
+
+		reloadBtn.setOnClickListener(new View.OnClickListener() {
+			@Override
+			public void onClick(View v) {
+				String cur = wv.getUrl();
+				if (cur != null && !cur.isEmpty() && !"about:blank".equals(cur) && !isPopunderRedirect(cur, startUrl)) {
+					wv.reload();
+				} else {
+					wv.loadUrl(startUrl);
+				}
 			}
 		});
 
@@ -336,6 +475,7 @@ public class AndroidMirrorBrowser {
 	}
 
 	private static void destroyWebViewOnMain() {
+		destroyPopupProbeOnMain();
 		WebView wv = sWebView;
 		sWebView = null;
 		if (wv == null) return;
@@ -352,6 +492,77 @@ public class AndroidMirrorBrowser {
 			wv.onPause();
 			wv.destroy();
 		} catch (Throwable ignored) {}
+	}
+
+	private static void destroyPopupProbeOnMain() {
+		Runnable r = sPopupCleanup;
+		sPopupCleanup = null;
+		if (r != null) {
+			try { MAIN.removeCallbacks(r); } catch (Throwable ignored) {}
+		}
+		WebView pv = sPopupProbe;
+		sPopupProbe = null;
+		if (pv == null) return;
+		try {
+			pv.stopLoading();
+			pv.setWebChromeClient(null);
+			pv.setWebViewClient(null);
+			pv.setDownloadListener(null);
+			pv.loadUrl("about:blank");
+			pv.removeAllViews();
+			pv.onPause();
+			pv.destroy();
+		} catch (Throwable ignored) {}
+	}
+
+	private static TextView makeTopBarButton(Activity act, String label) {
+		TextView btn = new TextView(act);
+		btn.setText(label);
+		btn.setTextColor(Color.WHITE);
+		btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+		btn.setGravity(Gravity.CENTER);
+		GradientDrawable bg = new GradientDrawable();
+		bg.setColor(0x33FFFFFF);
+		bg.setCornerRadius(dp(act, 10));
+		btn.setBackground(bg);
+		return btn;
+	}
+
+	private static String safeHost(String url) {
+		if (url == null || url.isEmpty()) return "";
+		try {
+			String h = Uri.parse(url).getHost();
+			return h != null ? h.toLowerCase(Locale.ROOT) : "";
+		} catch (Throwable ignored) {
+			return "";
+		}
+	}
+
+	private static String baseDomain(String url) {
+		String h = safeHost(url);
+		if (h.isEmpty()) return "";
+		if (h.startsWith("www.")) h = h.substring(4);
+		String[] parts = h.split("\\.");
+		int n = parts.length;
+		if (n <= 2) return h;
+		String prev = parts[n - 2];
+		String last = parts[n - 1];
+		if (last.length() == 2 && ("co".equals(prev) || "com".equals(prev) || "org".equals(prev) || "net".equals(prev) || "gov".equals(prev) || "edu".equals(prev)) && n >= 3) {
+			return parts[n - 3] + "." + prev + "." + last;
+		}
+		return prev + "." + last;
+	}
+
+	private static boolean isSameSite(String urlA, String urlB) {
+		String a = baseDomain(urlA);
+		String b = baseDomain(urlB);
+		return !a.isEmpty() && a.equals(b);
+	}
+
+	private static boolean isPopunderRedirect(String url, String startUrl) {
+		if (url == null || isSameSite(url, startUrl)) return false;
+		String low = url.toLowerCase(Locale.ROOT);
+		return low.contains("/fp.rb?") || low.contains("/fp.engine?") || (low.contains("abr=") && low.contains("curl="));
 	}
 
 	private static void startStreamDownload(
@@ -465,9 +676,11 @@ public class AndroidMirrorBrowser {
 					conn.disconnect();
 					conn = null;
 					if (gen == sSessionGen && !sCancelled) {
+						Log.i(TAG, "download done file=" + finalName + " bytes=" + got);
 						setStatus("done", finalName, dest.getAbsolutePath(), "", got, got);
 					}
 				} catch (Throwable t) {
+					Log.w(TAG, "download error: " + safeMsg(t));
 					if (out != null) try { out.close(); } catch (Throwable ignored) {}
 					if (dest != null && dest.exists()) try { dest.delete(); } catch (Throwable ignored) {}
 					if (gen == sSessionGen && !sCancelled) {
