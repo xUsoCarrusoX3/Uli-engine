@@ -19,6 +19,8 @@ class KeepPitchUtil
 	#if (lime_cffi && lime_openal)
 	static var _inited:Bool = false;
 	static var _supported:Bool = false;
+	static var _initAttempts:Int = 0;
+	static var _nextRetryAt:Float = 0.0;
 	static var _aux:ALAuxiliaryEffectSlot = null;
 	static var _effect:ALEffect = null;
 	static var _dryMuteFilter:ALFilter = null;
@@ -28,17 +30,25 @@ class KeepPitchUtil
 
 	static function ensureInit():Bool
 	{
-		if (_inited) return _supported;
+		if (_supported) return true;
+		if (_inited && (_initAttempts >= 6 || haxe.Timer.stamp() < _nextRetryAt))
+			return false;
 		_inited = true;
+		_initAttempts++;
+		_nextRetryAt = haxe.Timer.stamp() + 0.5;
 		_supported = false;
+		_lastCoarse = 999;
+		_lastFine = 999;
 		try
 		{
 			while (AL.getError() != AL.NO_ERROR) {}
-			_effect = AL.createEffect();
+			if (_effect == null)
+				_effect = AL.createEffect();
 			var err = AL.getError();
-			if (_effect == null || !AL.isEffect(_effect) || err != AL.NO_ERROR)
+			if (_effect == null || err != AL.NO_ERROR)
 			{
-				backend.DebugTrace.code('KP:ERR', 'createEffect err=' + err + ' isEff=' + (_effect != null ? Std.string(AL.isEffect(_effect)) : 'null'));
+				backend.DebugTrace.code('KP:ERR', 'createEffect err=' + err + ' eff=' + Std.string(_effect) + ' try=' + _initAttempts);
+				_effect = null;
 				return false;
 			}
 
@@ -46,15 +56,17 @@ class KeepPitchUtil
 			err = AL.getError();
 			if (err != AL.NO_ERROR)
 			{
-				backend.DebugTrace.code('KP:ERR', 'EFFECT_PITCH_SHIFTER err=' + err);
+				backend.DebugTrace.code('KP:ERR', 'EFFECT_PITCH_SHIFTER err=' + err + ' isEff=' + AL.isEffect(_effect));
 				return false;
 			}
 
-			_aux = AL.createAux();
+			if (_aux == null)
+				_aux = AL.createAux();
 			err = AL.getError();
-			if (_aux == null || !AL.isAux(_aux) || err != AL.NO_ERROR)
+			if (_aux == null || err != AL.NO_ERROR)
 			{
-				backend.DebugTrace.code('KP:ERR', 'createAux err=' + err + ' isAux=' + (_aux != null ? Std.string(AL.isAux(_aux)) : 'null'));
+				backend.DebugTrace.code('KP:ERR', 'createAux err=' + err + ' aux=' + Std.string(_aux) + ' try=' + _initAttempts);
+				_aux = null;
 				return false;
 			}
 
@@ -63,29 +75,32 @@ class KeepPitchUtil
 			err = AL.getError();
 			if (err != AL.NO_ERROR)
 			{
-				backend.DebugTrace.code('KP:ERR', 'auxi/auxf err=' + err);
+				backend.DebugTrace.code('KP:ERR', 'auxi/auxf err=' + err + ' isAux=' + AL.isAux(_aux));
 				return false;
 			}
 
-			_dryMuteFilter = AL.createFilter();
+			if (_dryMuteFilter == null)
+				_dryMuteFilter = AL.createFilter();
 			err = AL.getError();
-			if (_dryMuteFilter == null || !AL.isFilter(_dryMuteFilter) || err != AL.NO_ERROR)
+			if (_dryMuteFilter == null || err != AL.NO_ERROR)
 			{
-				backend.DebugTrace.code('KP:ERR', 'createFilter err=' + err + ' isFlt=' + (_dryMuteFilter != null ? Std.string(AL.isFilter(_dryMuteFilter)) : 'null'));
+				backend.DebugTrace.code('KP:ERR', 'createFilter err=' + err + ' flt=' + Std.string(_dryMuteFilter) + ' try=' + _initAttempts);
+				_dryMuteFilter = null;
 				return false;
 			}
 
+			// OpenAL Soft may report isFilter=false before FILTER_TYPE is assigned, so configure first then check AL error.
 			AL.filteri(_dryMuteFilter, AL.FILTER_TYPE, AL.FILTER_LOWPASS);
 			AL.filterf(_dryMuteFilter, AL.LOWPASS_GAIN, 0.0);
 			AL.filterf(_dryMuteFilter, AL.LOWPASS_GAINHF, 0.0);
 			err = AL.getError();
 			if (err != AL.NO_ERROR)
 			{
-				backend.DebugTrace.code('KP:ERR', 'lowpass err=' + err);
+				backend.DebugTrace.code('KP:ERR', 'lowpass err=' + err + ' isFlt=' + AL.isFilter(_dryMuteFilter) + ' try=' + _initAttempts);
 				return false;
 			}
 
-			backend.DebugTrace.code('KP:INIT_OK', 'OpenAL EFX pitch shifter ready');
+			backend.DebugTrace.code('KP:INIT_OK', 'OpenAL EFX pitch shifter ready (try=' + _initAttempts + ')');
 			_supported = true;
 		}
 		catch (e:Dynamic)

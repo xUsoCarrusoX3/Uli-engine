@@ -38,6 +38,12 @@ class GameplaySettingsSubState extends BaseOptionsMenu
 			BOOL);
 		addOption(option);
 
+		var option = new Option('Singleplayer Emote Wheel',
+			'Shows the emote wheel button during singleplayer songs\n(Psych, V-Slice, and CNE), just like Online.',
+			'singleplayerEmoteWheel',
+			BOOL);
+		addOption(option);
+
 		var option = new Option('Ghost Tapping',
 			"If checked, you won't get misses from pressing keys\nwhile there are no notes able to be hit.",
 			'ghostTapping',

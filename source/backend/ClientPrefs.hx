@@ -21,6 +21,7 @@ typedef AuxButtonConfig = {
 	public var opponentStrums:Bool = true;
 	public var notesOnly:Bool = false;
 	public var turnCountdown:Bool = true;
+	public var singleplayerEmoteWheel:Bool = true;
 	public var showFPS:Bool = true;
 	public var detailedFPS:Bool = false;
 	public var miuixTheme:Bool = true;

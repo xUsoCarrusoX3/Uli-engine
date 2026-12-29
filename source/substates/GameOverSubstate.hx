@@ -652,6 +652,8 @@ class GameOverSubstate extends MusicBeatSubstate
 				var targetCam = (_notesOnlyCam != null) ? _notesOnlyCam : FlxG.camera;
 				targetCam.fade(FlxColor.BLACK, 0.35, false, function()
 				{
+					if (PlayState.instance != null && @:privateAccess PlayState.instance._isWatchingReplay && online.competitive.CompetitiveReplay.activeReplayData != null)
+						online.competitive.CompetitiveReplay.pendingPlayMode = true;
 					flixel.addons.transition.FlxTransitionableState.skipNextTransIn = true;
 					MusicBeatState.resetState();
 				});
@@ -684,6 +686,8 @@ class GameOverSubstate extends MusicBeatSubstate
 			{
 				FlxG.camera.fade(FlxColor.BLACK, 2, false, function()
 				{
+					if (PlayState.instance != null && @:privateAccess PlayState.instance._isWatchingReplay && online.competitive.CompetitiveReplay.activeReplayData != null)
+						online.competitive.CompetitiveReplay.pendingPlayMode = true;
 					flixel.addons.transition.FlxTransitionableState.skipNextTransIn = true;
 					MusicBeatState.resetState();
 				});
@@ -702,6 +706,12 @@ class GameOverSubstate extends MusicBeatSubstate
 		PlayState.deathCounter = 0;
 		PlayState.seenCutscene = false;
 		PlayState.chartingMode = false;
+		if (PlayState.instance != null && @:privateAccess PlayState.instance._isWatchingReplay)
+		{
+			online.competitive.CompetitiveReplay.pendingPlayMode = false;
+			online.competitive.CompetitiveReplay.activePlayer = null;
+			online.competitive.CompetitiveReplay.activeReplayData = null;
+		}
 
 		if (backend.modchart.ModchartRuntime.pendingPlaytestReturnToEditor && PlayState.instance != null)
 		{
@@ -742,6 +752,8 @@ class GameOverSubstate extends MusicBeatSubstate
 
 	public function vsliceRestartFromSawDeath()
 	{
+		if (PlayState.instance != null && @:privateAccess PlayState.instance._isWatchingReplay && online.competitive.CompetitiveReplay.activeReplayData != null)
+			online.competitive.CompetitiveReplay.pendingPlayMode = true;
 		if (FlxG.sound.music != null) FlxG.sound.music.stop();
 		flixel.addons.transition.FlxTransitionableState.skipNextTransIn = true;
 		MusicBeatState.resetState();

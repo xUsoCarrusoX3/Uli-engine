@@ -481,6 +481,8 @@ class MiuixUI
 		return null;
 	}
 
+	static inline final MAX_ROUNDED_CACHE_BYTES:Float = #if mobile 16 * 1024 * 1024 #else 40 * 1024 * 1024 #end;
+
 	static function storeRoundedCache(key:String, bmp:BitmapData, maxEntries:Int):flixel.graphics.FlxGraphic
 	{
 		var g = flixel.graphics.FlxGraphic.fromBitmapData(bmp, false, key, false);
@@ -491,8 +493,14 @@ class MiuixUI
 			_roundedGfxCache.set(key, g);
 			_roundedGfxKeys.remove(key);
 			_roundedGfxKeys.push(key);
+			var totalBytes:Float = 0;
+			for (ck in _roundedGfxKeys)
+			{
+				var cg = _roundedGfxCache.get(ck);
+				if (cg != null && !cg.isDestroyed) totalBytes += (cg.width * cg.height * 4.0);
+			}
 			var scanIdx = 0;
-			while (_roundedGfxKeys.length > maxEntries && scanIdx < _roundedGfxKeys.length)
+			while ((_roundedGfxKeys.length > maxEntries || totalBytes > MAX_ROUNDED_CACHE_BYTES) && scanIdx < _roundedGfxKeys.length)
 			{
 				var candKey = _roundedGfxKeys[scanIdx];
 				var og = _roundedGfxCache.get(candKey);
@@ -503,6 +511,7 @@ class MiuixUI
 				}
 				else if (candKey != key && og != g && og.useCount <= 0)
 				{
+					totalBytes -= (og.width * og.height * 4.0);
 					_roundedGfxKeys.splice(scanIdx, 1);
 					_roundedGfxCache.remove(candKey);
 					backend.Paths.destroyGraphic(og);

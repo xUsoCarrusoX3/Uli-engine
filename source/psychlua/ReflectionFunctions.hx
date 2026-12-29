@@ -212,9 +212,16 @@ class ReflectionFunctions
 				variable = remapPortedActiveHitPath(variable);
 			}
 			var split:Array<String> = variable.split('.');
+			var targetObjGet:Dynamic = (split.length > 1) ? LuaUtils.getPropertyLoop(split, true, allowMaps) : null;
 			var propRes:Dynamic = (split.length > 1)
-				? LuaUtils.getVarInArray(LuaUtils.getPropertyLoop(split, true, allowMaps), split[split.length-1], allowMaps)
+				? LuaUtils.getVarInArray(targetObjGet, split[split.length-1], allowMaps)
 				: LuaUtils.getVarInArray(LuaUtils.getTargetInstance(), variable, allowMaps);
+			if (split.length == 2 && PlayState.instance != null && CustomSubstate.instance == null && (split[1] == 'x' || split[1] == 'y'))
+			{
+				var virtDeltaGet:Float = PlayState.instance.getOnlineLockedCharVirtDelta(targetObjGet, split[1]);
+				if (virtDeltaGet != 0.0 && Std.isOfType(propRes, Float))
+					propRes = (cast propRes : Float) - virtDeltaGet;
+			}
 			if (PlayState.instance != null && PlayState.instance.isPortedMultikey && CustomSubstate.instance == null && PlayState.instance.getStrumKeyCount() != 4)
 			{
 				var parsedRead = parsePortedStrumMemberPath(variable);
@@ -294,6 +301,15 @@ class ReflectionFunctions
 				var targetObj:Dynamic = LuaUtils.getPropertyLoop(split, true, allowMaps);
 				var propKey:String = split[split.length - 1];
 				var resolvedVal:Dynamic = allowInstances ? parseInstances(value) : value;
+				if (split.length == 2 && PlayState.instance != null && CustomSubstate.instance == null && (propKey == 'x' || propKey == 'y'))
+				{
+					var virtDeltaSet:Float = PlayState.instance.getOnlineLockedCharVirtDelta(targetObj, propKey);
+					if (virtDeltaSet != 0.0)
+					{
+						var nv:Float = Std.parseFloat(Std.string(resolvedVal));
+						if (Math.isFinite(nv)) resolvedVal = nv + virtDeltaSet;
+					}
+				}
 				LuaUtils.setVarInArray(targetObj, propKey, resolvedVal, allowMaps);
 				if (propKey == 'camera' && Std.isOfType(targetObj, flixel.FlxBasic) && Std.isOfType(resolvedVal, flixel.FlxCamera))
 					backend.WidescreenUtil.recenterOnCameraChange(cast targetObj, cast resolvedVal);

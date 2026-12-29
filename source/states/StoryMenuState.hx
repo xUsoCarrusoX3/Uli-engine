@@ -548,8 +548,12 @@ class StoryMenuState extends MusicBeatState
 		var diff:String = Difficulty.getString(curDifficulty, false);
 		var diffSlug = Paths.formatToSongPath(diff);
 		var newImage:FlxGraphic = Paths.image('menudifficulties/' + diffSlug);
+		var isFallback:Bool = false;
 		if(newImage == null)
+		{
 			newImage = buildFallbackDifficultyGraphic(diff, diffSlug);
+			isFallback = (newImage != null);
+		}
 
 		if(newImage == null)
 		{
@@ -561,6 +565,11 @@ class StoryMenuState extends MusicBeatState
 			if(sprDifficulty.graphic != newImage)
 			{
 				sprDifficulty.loadGraphic(newImage);
+				if (isFallback)
+				{
+					newImage.persist = false;
+					newImage.destroyOnNoUse = true;
+				}
 				sprDifficulty.x = leftArrow.x + 60;
 				sprDifficulty.x += (308 - sprDifficulty.width) / 3;
 				sprDifficulty.alpha = 0;
@@ -585,8 +594,9 @@ class StoryMenuState extends MusicBeatState
 		if (_fallbackDiffCache.exists(key))
 		{
 			var existing:FlxGraphic = _fallbackDiffCache.get(key);
-			if (existing != null && existing.bitmap != null)
+			if (Paths.isGraphicValid(existing))
 				return existing;
+			_fallbackDiffCache.remove(key);
 		}
 
 		var label = diff.trim().toUpperCase();
@@ -616,7 +626,9 @@ class StoryMenuState extends MusicBeatState
 			mat.translate((outW - srcBmp.width * s) * 0.5, (outH - srcBmp.height * s) * 0.5);
 			outBmp.draw(srcBmp, mat, null, null, null, true);
 			result = FlxGraphic.fromBitmapData(outBmp, false, key);
-			result.persist = true;
+			// defer destroyOnNoUse=true until after loadGraphic increments useCount
+			result.persist = false;
+			result.destroyOnNoUse = false;
 			_fallbackDiffCache.set(key, result);
 		}
 		tmp.destroy();

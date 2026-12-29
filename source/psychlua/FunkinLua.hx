@@ -2518,6 +2518,31 @@ class FunkinLua {
 			return baseTag;
 		}
 		var target:Dynamic = LuaUtils.tweenPrepare(tag, vars);
+		if (target != null && PlayState.instance != null && CustomSubstate.instance == null && (vars == 'boyfriend' || vars == 'dad'))
+		{
+			var dxVirt:Float = PlayState.instance.getOnlineLockedCharVirtDelta(target, 'x');
+			var dyVirt:Float = PlayState.instance.getOnlineLockedCharVirtDelta(target, 'y');
+			if (dxVirt != 0.0 || dyVirt != 0.0)
+			{
+				var adj:Dynamic = {};
+				for (fld in Reflect.fields(tweenValue))
+				{
+					var fv:Dynamic = Reflect.field(tweenValue, fld);
+					if (fld == 'x' && dxVirt != 0.0)
+					{
+						var fx:Float = Std.parseFloat(Std.string(fv));
+						if (Math.isFinite(fx)) fv = fx + dxVirt;
+					}
+					else if (fld == 'y' && dyVirt != 0.0)
+					{
+						var fy:Float = Std.parseFloat(Std.string(fv));
+						if (Math.isFinite(fy)) fv = fy + dyVirt;
+					}
+					Reflect.setField(adj, fld, fv);
+				}
+				tweenValue = adj;
+			}
+		}
 		var variables = MusicBeatState.getVariables();
 		if(target != null)
 		{

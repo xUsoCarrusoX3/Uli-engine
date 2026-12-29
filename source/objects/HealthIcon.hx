@@ -182,8 +182,14 @@ class HealthIcon extends FlxSprite
 			if (bmp == null) return null;
 			var srcGfx:FlxGraphic = FlxGraphic.fromBitmapData(bmp, false, '__vs_icon_src::' + pngPath, false);
 			var xmlTxt:String = sys.io.File.getContent(xmlPath);
-			if (srcGfx == null || xmlTxt == null) return null;
+			if (srcGfx == null || xmlTxt == null)
+			{
+				if (srcGfx != null) try { srcGfx.destroy(); } catch (_:Dynamic) {}
+				else try { bmp.dispose(); } catch (_:Dynamic) {}
+				return null;
+			}
 			var framesCol:flixel.graphics.frames.FlxAtlasFrames = flixel.graphics.frames.FlxAtlasFrames.fromSparrow(srcGfx, xmlTxt);
+			var painted:BitmapData = null;
 			if (framesCol != null && framesCol.frames != null && framesCol.frames.length > 0)
 			{
 				var chosen:flixel.graphics.frames.FlxFrame = null;
@@ -197,20 +203,19 @@ class HealthIcon extends FlxSprite
 				}
 				if (chosen == null) chosen = framesCol.frames[0];
 				if (chosen != null)
+					painted = chosen.paint();
+			}
+			try { srcGfx.destroy(); } catch (_:Dynamic) {}
+			if (painted != null)
+			{
+				var bakedGfx:FlxGraphic = Paths.cacheBitmap(cacheKey, null, painted, false, cacheKey);
+				if (Paths.isGraphicValid(bakedGfx))
 				{
-					var painted:BitmapData = chosen.paint();
-					try { srcGfx.destroy(); } catch (_:Dynamic) {}
-					if (painted != null)
-					{
-						var bakedGfx:FlxGraphic = Paths.cacheBitmap(cacheKey, null, painted, false, cacheKey);
-						if (Paths.isGraphicValid(bakedGfx))
-						{
-							if (!Paths.localTrackedAssets.contains(cacheKey))
-								Paths.localTrackedAssets.push(cacheKey);
-							return bakedGfx;
-						}
-					}
+					if (!Paths.localTrackedAssets.contains(cacheKey))
+						Paths.localTrackedAssets.push(cacheKey);
+					return bakedGfx;
 				}
+				try { painted.dispose(); } catch (_:Dynamic) {}
 			}
 		}
 		catch (_:Dynamic) {}

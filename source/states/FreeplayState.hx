@@ -60,6 +60,7 @@ class FreeplayState extends MusicBeatState
 	public static var skipHeavyCleanupOnExit:Bool = false;
 	public static var onlineSelectMode:Bool = false;
 	public static var modchartSelectMode:Bool = false;
+	public static var pendingHubReplay:{song:String, difficulty:String, chartHash:String, replay:Dynamic} = null;
 
 	static inline function isPickerSelectMode():Bool
 	{
@@ -1338,6 +1339,87 @@ class FreeplayState extends MusicBeatState
 		changeSelection(0, false);
 		updateTexts();
 		FlxG.mouse.visible = !controls.controllerMode;
+		if (pendingHubReplay != null)
+		{
+			var hubReq = pendingHubReplay;
+			pendingHubReplay = null;
+			var wantSong:String = (hubReq.song != null) ? backend.Paths.formatToSongPath(hubReq.song) : '';
+			var wantSongNorm:String = StringTools.replace(StringTools.replace(wantSong, '-', ''), '_', '').toLowerCase();
+			var wantDiff:String = (hubReq.difficulty != null) ? StringTools.trim(hubReq.difficulty).toLowerCase() : '';
+			var matchedIdx:Int = -1;
+			var matchedDiffIdx:Int = -1;
+			if (wantSongNorm.length > 0 && songs != null && songs.length > 0)
+			{
+				for (si in 0...songs.length)
+				{
+					if (songs[si] == null || songs[si].isRandom) continue;
+					var curSlug:String = backend.Paths.formatToSongPath(songs[si].songName);
+					var curNorm:String = StringTools.replace(StringTools.replace(curSlug, '-', ''), '_', '').toLowerCase();
+					if (curSlug == wantSong || curNorm == wantSongNorm)
+					{
+						if (matchedIdx < 0) matchedIdx = si;
+						if (wantDiff.length > 0)
+						{
+							var prevSel = curSelected;
+							curSelected = si;
+							var prevMod = Mods.currentModDirectory;
+							var prevWeek = PlayState.storyWeek;
+							Mods.currentModDirectory = (songs[si].folder != null) ? songs[si].folder : '';
+							PlayState.storyWeek = songs[si].week;
+							try
+							{
+								backend.Difficulty.loadFromWeek();
+							}
+							catch (_:Dynamic) {}
+							PlayState.storyWeek = prevWeek;
+							Mods.currentModDirectory = prevMod;
+							if (backend.Difficulty.list != null)
+							{
+								for (di in 0...backend.Difficulty.list.length)
+								{
+									if (StringTools.trim(backend.Difficulty.list[di]).toLowerCase() == wantDiff)
+									{
+										matchedIdx = si;
+										matchedDiffIdx = di;
+										break;
+									}
+								}
+							}
+							curSelected = prevSel;
+							if (matchedDiffIdx >= 0) break;
+						}
+						else
+						{
+							break;
+						}
+					}
+				}
+			}
+			if (matchedIdx >= 0 && hubReq.replay != null)
+			{
+				curSelected = matchedIdx;
+				changeSelection(0, false);
+				if (wantDiff.length > 0 && backend.Difficulty.list != null)
+				{
+					for (di in 0...backend.Difficulty.list.length)
+					{
+						if (StringTools.trim(backend.Difficulty.list[di]).toLowerCase() == wantDiff)
+						{
+							curDifficulty = di;
+							changeDiff(0);
+							break;
+						}
+					}
+				}
+				online.competitive.CompetitiveReplay.activeReplayData = hubReq.replay;
+				online.competitive.CompetitiveReplay.pendingPlayMode = true;
+				if (!acceptSelectedSong())
+				{
+					online.competitive.CompetitiveReplay.pendingPlayMode = false;
+					online.competitive.CompetitiveReplay.activeReplayData = null;
+				}
+			}
+		}
 		super.create();
 		#if mobile
 		if (touchPad != null && hudCam != null)

@@ -39,7 +39,20 @@ class NoteSkinUtil
 		_entryMap = null;
 		_lastModListSig = '';
 		for (k in _framesCache.keys()) _framesCache.remove(k);
-		for (k in _graphicCache.keys()) _graphicCache.remove(k);
+		for (k => g in _graphicCache)
+		{
+			if (g != null)
+			{
+				try
+				{
+					g.persist = false;
+					g.destroyOnNoUse = true;
+					Paths.destroyGraphic(g);
+				}
+				catch (_:Dynamic) {}
+			}
+			_graphicCache.remove(k);
+		}
 	}
 
 	static function computeModListSig():String

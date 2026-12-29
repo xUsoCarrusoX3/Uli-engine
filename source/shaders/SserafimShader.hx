@@ -5,16 +5,16 @@ import flixel.util.FlxColor;
 
 class SserafimShader extends FlxShader
 {
-	public var darkenAmount(default, set):Float;
-	public var pulseLightColor(default, set):FlxColor;
-	public var pulseLightStrength(default, set):Float;
-	public var truckLightStrength(default, set):Float;
-	public var isCharacter(default, set):Bool;
+	public var darkenAmount(default, set):Float = 0.0;
+	public var pulseLightColor(default, set):FlxColor = FlxColor.WHITE;
+	public var pulseLightStrength(default, set):Float = 0.0;
+	public var truckLightStrength(default, set):Float = 0.0;
+	public var isCharacter(default, set):Bool = false;
 
-	public var baseHue(default, set):Float;
-	public var baseSaturation(default, set):Float;
-	public var baseBrightness(default, set):Float;
-	public var baseContrast(default, set):Float;
+	public var baseHue(default, set):Float = 0.0;
+	public var baseSaturation(default, set):Float = 0.0;
+	public var baseBrightness(default, set):Float = 0.0;
+	public var baseContrast(default, set):Float = 0.0;
 
 	public function setAdjustColor(b:Float, h:Float, c:Float, s:Float)
 	{
@@ -24,31 +24,104 @@ class SserafimShader extends FlxShader
 		baseSaturation = s;
 	}
 
+	static inline function clamp01(v:Float):Float
+	{
+		return v < 0.0 ? 0.0 : (v > 1.0 ? 1.0 : v);
+	}
+
+	function updateBruhColor():Void
+	{
+		var r:Float = pulseLightColor.red / 255.0;
+		var g:Float = pulseLightColor.green / 255.0;
+		var b:Float = pulseLightColor.blue / 255.0;
+		var cMin:Float = Math.min(Math.min(r, g), b);
+		var cMax:Float = Math.max(Math.max(r, g), b);
+		var delta:Float = cMax - cMin;
+		var h:Float = 0.0;
+		var s:Float = 0.0;
+		var l:Float = (cMax + cMin) * 0.5;
+		if (delta != 0.0)
+		{
+			s = (l < 0.5) ? (delta / (cMax + cMin)) : (delta / (2.0 - cMax - cMin));
+			var deltaR:Float = (((cMax - r) / 6.0) + (delta * 0.5)) / delta;
+			var deltaG:Float = (((cMax - g) / 6.0) + (delta * 0.5)) / delta;
+			var deltaB:Float = (((cMax - b) / 6.0) + (delta * 0.5)) / delta;
+			if (r == cMax)
+				h = deltaB - deltaG;
+			else if (g == cMax)
+				h = (1.0 / 3.0) + deltaR - deltaB;
+			else
+				h = (2.0 / 3.0) + deltaG - deltaR;
+			h = h - Math.floor(h);
+		}
+
+		var ps:Float = Math.isNaN(pulseLightStrength) ? 0.0 : pulseLightStrength;
+		l *= ps;
+
+		if (s == 0.0)
+		{
+			uBruhColor.value = [l, l, l];
+			return;
+		}
+		var bVal:Float = (l < 0.5) ? (l * (1.0 + s)) : (l + s - s * l);
+		var aVal:Float = 2.0 * l - bVal;
+		var hf:Float = h - Math.floor(h);
+		var hr:Float = clamp01(Math.abs(hf * 6.0 - 3.0) - 1.0);
+		var hg:Float = clamp01(2.0 - Math.abs(hf * 6.0 - 2.0));
+		var hb:Float = clamp01(2.0 - Math.abs(hf * 6.0 - 4.0));
+		var span:Float = bVal - aVal;
+		uBruhColor.value = [aVal + hr * span, aVal + hg * span, aVal + hb * span];
+	}
+
 	function set_baseHue(val:Float):Float
 	{
 		baseHue = val;
-		hue.value = [val];
+		var angle:Float = val * Math.PI / 180.0;
+		var c:Float = Math.cos(angle);
+		var s:Float = Math.sin(angle);
+		uHueRow0.value = [
+			0.213 + c * 0.787 - s * 0.213,
+			0.715 - c * 0.715 - s * 0.715,
+			0.072 - c * 0.072 + s * 0.928
+		];
+		uHueRow1.value = [
+			0.213 - c * 0.213 + s * 0.143,
+			0.715 + c * 0.285 + s * 0.140,
+			0.072 - c * 0.072 - s * 0.283
+		];
+		uHueRow2.value = [
+			0.213 - c * 0.213 - s * 0.787,
+			0.715 - c * 0.715 + s * 0.715,
+			0.072 + c * 0.928 + s * 0.072
+		];
 		return val;
 	}
 
 	function set_baseSaturation(val:Float):Float
 	{
 		baseSaturation = val;
-		saturation.value = [val];
+		var v:Float = val > 0.0 ? val * 3.0 : val;
+		uSatFactor.value = [1.0 + (v / 100.0)];
 		return val;
 	}
 
 	function set_baseBrightness(val:Float):Float
 	{
 		baseBrightness = val;
-		brightness.value = [val];
+		uBrightOffset.value = [val / 255.0];
 		return val;
 	}
 
 	function set_baseContrast(val:Float):Float
 	{
 		baseContrast = val;
-		contrast.value = [val];
+		var v:Float = 1.0 + (val / 100.0);
+		if (v > 1.0)
+		{
+			v = (((0.00852259 * Math.exp(4.76454 * (v - 1.0))) * 1.01) - 0.0086078159) * 10.0;
+			v += 1.0;
+		}
+		uContrastFactor.value = [v];
 		return val;
 	}
 
@@ -62,7 +135,7 @@ class SserafimShader extends FlxShader
 	function set_pulseLightColor(col:FlxColor):FlxColor
 	{
 		pulseLightColor = col;
-		lightColor.value = [col.red / 255.0, col.green / 255.0, col.blue / 255.0];
+		updateBruhColor();
 		return col;
 	}
 
@@ -70,6 +143,7 @@ class SserafimShader extends FlxShader
 	{
 		pulseLightStrength = val;
 		pulseStrength.value = [val];
+		updateBruhColor();
 		return val;
 	}
 
@@ -90,116 +164,30 @@ class SserafimShader extends FlxShader
 	@:glFragmentSource('
 		#pragma header
 
-		uniform float hue;
-		uniform float saturation;
-		uniform float brightness;
-		uniform float contrast;
+		uniform vec3 uHueRow0;
+		uniform vec3 uHueRow1;
+		uniform vec3 uHueRow2;
+		uniform float uSatFactor;
+		uniform float uBrightOffset;
+		uniform float uContrastFactor;
 
 		uniform float darkAmt;
-		uniform vec3 lightColor;
+		uniform vec3 uBruhColor;
 		uniform float pulseStrength;
 		uniform float truckStrength;
 		uniform float isCharVal;
 
 		const vec3 grayscaleValues = vec3(0.3098039215686275, 0.607843137254902, 0.0823529411764706);
-		const float e = 2.718281828459045;
-
-		vec3 applyHueRotate(vec3 aColor, float aHue)
-		{
-			float angle = radians(aHue);
-			mat3 m1 = mat3(0.213, 0.213, 0.213, 0.715, 0.715, 0.715, 0.072, 0.072, 0.072);
-			mat3 m2 = mat3(0.787, -0.213, -0.213, -0.715, 0.285, -0.715, -0.072, -0.072, 0.928);
-			mat3 m3 = mat3(-0.213, 0.143, -0.787, -0.715, 0.140, 0.715, 0.928, -0.283, 0.072);
-			mat3 m = m1 + cos(angle) * m2 + sin(angle) * m3;
-			return m * aColor;
-		}
-
-		vec3 applySaturation(vec3 aColor, float value)
-		{
-			if (value > 0.0) { value = value * 3.0; }
-			value = (1.0 + (value / 100.0));
-			vec3 grayscale = vec3(dot(aColor, grayscaleValues));
-			return clamp(mix(grayscale, aColor, value), 0.0, 1.0);
-		}
-
-		vec3 applyContrast(vec3 aColor, float value)
-		{
-			value = (1.0 + (value / 100.0));
-			if (value > 1.0)
-			{
-				value = (((0.00852259 * pow(e, 4.76454 * (value - 1.0))) * 1.01) - 0.0086078159) * 10.0;
-				value += 1.0;
-			}
-			return clamp((aColor - 0.25) * value + 0.25, 0.0, 1.0);
-		}
+		const float lightMultiplier = 0.07;
 
 		vec3 applyHSBCEffect(vec3 color)
 		{
-			color = color + (brightness / 255.0);
-			color = applyHueRotate(color, hue);
-			color = applyContrast(color, contrast);
-			color = applySaturation(color, saturation);
-			return color;
+			color = color + uBrightOffset;
+			color = vec3(dot(uHueRow0, color), dot(uHueRow1, color), dot(uHueRow2, color));
+			color = clamp((color - 0.25) * uContrastFactor + 0.25, 0.0, 1.0);
+			vec3 grayscale = vec3(dot(color, grayscaleValues));
+			return clamp(mix(grayscale, color, uSatFactor), 0.0, 1.0);
 		}
-
-		vec3 hue2rgb(float h)
-		{
-			h = fract(h);
-			return clamp(vec3(
-				abs(h * 6.0 - 3.0) - 1.0,
-				2.0 - abs(h * 6.0 - 2.0),
-				2.0 - abs(h * 6.0 - 4.0)
-			), 0.0, 1.0);
-		}
-
-		vec3 rgb2hsl(vec3 c)
-		{
-			float cMin = min(min(c.r, c.g), c.b);
-			float cMax = max(max(c.r, c.g), c.b);
-			float delta = cMax - cMin;
-			vec3 hsl = vec3(0.0, 0.0, (cMax + cMin) / 2.0);
-			if (delta != 0.0)
-			{
-				if (hsl.z < 0.5)
-					hsl.y = delta / (cMax + cMin);
-				else
-					hsl.y = delta / (2.0 - cMax - cMin);
-
-				float deltaR = (((cMax - c.r) / 6.0) + (delta / 2.0)) / delta;
-				float deltaG = (((cMax - c.g) / 6.0) + (delta / 2.0)) / delta;
-				float deltaB = (((cMax - c.b) / 6.0) + (delta / 2.0)) / delta;
-
-				if (c.r == cMax)
-					hsl.x = deltaB - deltaG;
-				else if (c.g == cMax)
-					hsl.x = (1.0 / 3.0) + deltaR - deltaB;
-				else
-					hsl.x = (2.0 / 3.0) + deltaG - deltaR;
-
-				hsl.x = fract(hsl.x);
-			}
-			return hsl;
-		}
-
-		vec3 hsl2rgb(vec3 hsl)
-		{
-			if (hsl.y == 0.0)
-			{
-				return vec3(hsl.z);
-			}
-			else
-			{
-				float b;
-				if (hsl.z < 0.5)
-					b = hsl.z * (1.0 + hsl.y);
-				else
-					b = hsl.z + hsl.y - hsl.y * hsl.z;
-				float a = 2.0 * hsl.z - b;
-				return a + hue2rgb(hsl.x) * (b - a);
-			}
-		}
-
-		const float lightMultiplier = 0.07;
 
 		void main()
 		{
@@ -212,20 +200,16 @@ class SserafimShader extends FlxShader
 			if (darkAmt > 0.65)
 				darkFactor = (combinedAlpha * (-1.0 * lightMultiplier)) + darkAmt;
 
-			vec3 bruhColor = rgb2hsl(lightColor);
-			bruhColor.b = bruhColor.b * pulseStrength;
-			bruhColor = hsl2rgb(bruhColor);
-
 			vec3 multiplyColor;
 			if (isCharVal > 0.5)
 			{
 				multiplyColor = mix(vec3(1.0), vec3(0.0), clamp(darkFactor / 5.0, 0.0, 1.0));
-				multiplyColor = mix(multiplyColor, bruhColor, clamp(darkFactor / 3.0, 0.0, 1.0));
+				multiplyColor = mix(multiplyColor, uBruhColor, clamp(darkFactor / 3.0, 0.0, 1.0));
 			}
 			else
 			{
 				multiplyColor = mix(vec3(1.0), vec3(0.0), clamp(darkFactor, 0.0, 1.0));
-				multiplyColor = mix(multiplyColor, bruhColor, clamp(darkFactor / 2.0, 0.0, 1.0));
+				multiplyColor = mix(multiplyColor, uBruhColor, clamp(darkFactor / 2.0, 0.0, 1.0));
 			}
 
 			outColor *= multiplyColor;

@@ -289,6 +289,7 @@ class MusicBeatState extends FlxState
 			|| Std.isOfType(this, states.FreeplayState)
 			|| Std.isOfType(this, states.FreeplayCategoryState)
 			|| Std.isOfType(this, online.states.OnlineMenuState)
+			|| Std.isOfType(this, online.states.OnlineHubState)
 			|| Std.isOfType(this, online.states.OnlineRoomState)
 			|| Std.isOfType(this, online.states.OnlineResultsState)
 			|| Std.isOfType(this, states.editors.ChartingState);
@@ -319,6 +320,7 @@ class MusicBeatState extends FlxState
 			|| Std.isOfType(this, states.editors.ChartRecorderState)
 			|| Std.isOfType(this, states.editors.ModchartEditorState)
 			|| Std.isOfType(this, online.states.OnlineMenuState)
+			|| Std.isOfType(this, online.states.OnlineHubState)
 			|| Std.isOfType(this, online.states.OnlineRoomState)
 			|| Std.isOfType(this, online.states.OnlineResultsState)
 			|| Std.isOfType(this, states.LoadingState)

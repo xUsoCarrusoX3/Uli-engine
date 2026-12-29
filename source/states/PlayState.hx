@@ -431,11 +431,13 @@ class PlayState extends MusicBeatState
 	var _camHudArr:Array<FlxCamera> = null;
 	var _onlineRemoteBfMechActive:Bool = false;
 	var _isWatchingReplay:Bool = false;
+	var _replayOpponentMode:Bool = false;
 	var _replayHeldLanes:Array<Bool> = [];
 	var _replayPendingRelease:Array<Bool> = [];
 	var _replayGhostTap:Bool = true;
 	var _replayRatingOffset:Float = 0.0;
 	var _replaySafeFrames:Null<Float> = null;
+	var _replayRecordedRate:Float = 1.0;
 	var _replayBadgeTxt:FlxText = null;
 	var _replayBadgeBG:FlxSprite = null;
 
@@ -777,6 +779,8 @@ class PlayState extends MusicBeatState
 	var onlineLeaderboard:online.OnlineLeaderboardHud = null;
 	var onlineChat:online.OnlineInGameChat = null;
 	var onlineEmoteWheel:online.OnlineEmoteWheel = null;
+	var soloEmoteBtn:online.OnlineEmoteWheel.SoloEmoteButton = null;
+	var _localCoopP2Notes:Array<{strumTime:Float, noteData:Int, isSustainNote:Bool, hit:Bool, missed:Bool, animSuffix:String, lateHitMult:Float, earlyHitMult:Float, noteSplashDisabled:Bool}> = [];
 	var turnCountdownWidget:objects.TurnCountdownWidget = null;
 	var _onlineEndedSent:Bool = false;
 	var _onlineWaitEndElapsed:Float = 0;
@@ -948,19 +952,34 @@ class PlayState extends MusicBeatState
 		return online.LocalCoopManager.isActiveInMatch();
 	}
 
+	inline function isLocalCoopSameTeam():Bool
+	{
+		return isLocalCoopActive() && online.LocalCoopManager.p2SameTeam;
+	}
+
+	inline function isLocalCoopOppActive():Bool
+	{
+		return isLocalCoopActive() && !online.LocalCoopManager.p2SameTeam;
+	}
+
+	inline function isPlayingOppReplay():Bool
+	{
+		return _isWatchingReplay && _replayOpponentMode;
+	}
+
 	public inline function isLocalNote(note:Note):Bool
 	{
-		return isOnlineMatch() ? (note.mustPress == onlinePlaysAsBF()) : note.mustPress;
+		return isOnlineMatch() ? (note.mustPress == onlinePlaysAsBF()) : (isPlayingOppReplay() ? !note.mustPress : note.mustPress);
 	}
 
 	inline function getLocalStrums():FlxTypedGroup<StrumNote>
 	{
-		return (isOnlineMatch() && !onlinePlaysAsBF()) ? opponentStrums : playerStrums;
+		return ((isOnlineMatch() && !onlinePlaysAsBF()) || isPlayingOppReplay()) ? opponentStrums : playerStrums;
 	}
 
 	inline function getRemoteStrums():FlxTypedGroup<StrumNote>
 	{
-		return (isOnlineMatch() && !onlinePlaysAsBF()) ? playerStrums : opponentStrums;
+		return ((isOnlineMatch() && !onlinePlaysAsBF()) || isPlayingOppReplay()) ? playerStrums : opponentStrums;
 	}
 
 	function getLocalChar():Character
@@ -971,12 +990,12 @@ class PlayState extends MusicBeatState
 			if (extra != null) return extra;
 			return onlinePlaysAsBF() ? boyfriend : dad;
 		}
-		return boyfriend;
+		return isPlayingOppReplay() ? dad : boyfriend;
 	}
 
 	inline function getRemoteChar():Character
 	{
-		return (isOnlineMatch() && !onlinePlaysAsBF()) ? boyfriend : dad;
+		return ((isOnlineMatch() && !onlinePlaysAsBF()) || isPlayingOppReplay()) ? boyfriend : dad;
 	}
 
 	function getOnlineCharForPlayer(playerId:String, isBfSide:Bool):Character
@@ -1043,6 +1062,26 @@ class PlayState extends MusicBeatState
 	var _onlineDadSkinApplied:Bool = false;
 	var _onlineLockedBfChar:Character = null;
 	var _onlineLockedDadChar:Character = null;
+	var _onlineBfInitValid:Bool = false;
+	var _onlineBfInitX:Float = 0.0;
+	var _onlineBfInitY:Float = 0.0;
+	var _onlineDadInitValid:Bool = false;
+	var _onlineDadInitX:Float = 0.0;
+	var _onlineDadInitY:Float = 0.0;
+	var _onlineBfVirtPos:Map<String, {x:Float, y:Float}> = new Map();
+	var _onlineDadVirtPos:Map<String, {x:Float, y:Float}> = new Map();
+	var _onlineBfVirtAlign:Map<String, {dx:Float, dy:Float, camX:Float, camY:Float, initX:Float, initY:Float}> = new Map();
+	var _onlineDadVirtAlign:Map<String, {dx:Float, dy:Float, camX:Float, camY:Float, initX:Float, initY:Float}> = new Map();
+	var _onlineBfCurDx:Float = 0.0;
+	var _onlineBfCurDy:Float = 0.0;
+	var _onlineDadCurDx:Float = 0.0;
+	var _onlineDadCurDy:Float = 0.0;
+	var _onlineBfIdleBounds:online.OnlineCharPreviewUtil.CharVisualBounds = null;
+	var _onlineDadIdleBounds:online.OnlineCharPreviewUtil.CharVisualBounds = null;
+	var _onlineBfIdleMidOffX:Float = 0.0;
+	var _onlineBfIdleMidOffY:Float = 0.0;
+	var _onlineDadIdleMidOffX:Float = 0.0;
+	var _onlineDadIdleMidOffY:Float = 0.0;
 	var _onlineBfPosProxy:Character = null;
 	var _onlineDadPosProxy:Character = null;
 	var _onlineBfProxyStack:Array<Character> = [];
@@ -1740,17 +1779,20 @@ class PlayState extends MusicBeatState
 		PauseSubState.songName = null; //Reset to default
 		online.OnlineUiKit.clearCache();
 		_isWatchingReplay = false;
+		_replayOpponentMode = false;
 		_replayHeldLanes = [];
 		_replayPendingRelease = [];
 		_replayGhostTap = true;
 		_replayRatingOffset = 0.0;
 		_replaySafeFrames = null;
+		_replayRecordedRate = 1.0;
 		online.competitive.CompetitiveReplay.activePlayer = null;
 		if (!isOnlineMatch() && !chartingMode && online.competitive.CompetitiveReplay.pendingPlayMode && online.competitive.CompetitiveReplay.activeReplayData != null)
 		{
 			_isWatchingReplay = true;
 			online.competitive.CompetitiveReplay.pendingPlayMode = false;
 			var repData:Dynamic = online.competitive.CompetitiveReplay.activeReplayData;
+			_replayOpponentMode = (repData.opponent_mode == true);
 			_replayGhostTap = (repData.ghost_tapping != false);
 			if (repData.rating_offset != null)
 			{
@@ -1767,10 +1809,9 @@ class PlayState extends MusicBeatState
 			{
 				var rSpd = Std.parseFloat(Std.string(repData.gameplay_modifiers.songspeed));
 				if (!Math.isNaN(rSpd) && rSpd >= 0.25 && rSpd <= 4.0)
-					playbackRate = rSpd;
+					_replayRecordedRate = rSpd;
 			}
-			else
-				playbackRate = 1.0;
+			playbackRate = _replayRecordedRate;
 		}
 		else
 		{
@@ -1818,6 +1859,7 @@ class PlayState extends MusicBeatState
 
 		if (online.LocalCoopManager.isActiveInMatch())
 			online.LocalCoopManager.resetMatchStats();
+		_localCoopP2Notes = [];
 
 		var wantOverchart:Int = _isWatchingReplay ? 0
 			: (isOnlineMatch()
@@ -2311,7 +2353,7 @@ class PlayState extends MusicBeatState
 			if (bestDadSlot > 0) dadSkinId = '';
 
 			// Apply Local Co-op Player 2 custom skin on the opposing side when set
-			if (isLocalCoopActive() && online.LocalCoopManager.p2Skin != null && online.LocalCoopManager.p2Skin.trim().length > 0)
+			if (isLocalCoopOppActive() && online.LocalCoopManager.p2Skin != null && online.LocalCoopManager.p2Skin.trim().length > 0)
 			{
 				var p2Sk = online.LocalCoopManager.p2Skin.trim();
 				if (onlinePlaysAsBF())
@@ -2324,7 +2366,19 @@ class PlayState extends MusicBeatState
 				}
 			}
 		}
-		else if (!isOnlineMatch() && !isNotesOnlyMode() && !chartingMode && online.OnlineManager.getSkin().trim().length > 0)
+		else if (_isWatchingReplay && !isNotesOnlyMode() && !chartingMode && online.competitive.CompetitiveReplay.activeReplayData != null)
+		{
+			var rSkinRaw:Dynamic = online.competitive.CompetitiveReplay.activeReplayData.skin;
+			var rSkin:String = (rSkinRaw != null) ? Std.string(rSkinRaw).trim() : '';
+			if (rSkin.length > 0)
+			{
+				if (online.competitive.CompetitiveReplay.activeReplayData.opponent_mode == true)
+					dadSkinId = rSkin;
+				else
+					bfSkinId = rSkin;
+			}
+		}
+		else if (!isOnlineMatch() && !_isWatchingReplay && !isNotesOnlyMode() && !chartingMode && online.OnlineManager.getSkin().trim().length > 0)
 		{
 			bfSkinId = online.OnlineManager.getSkin().trim();
 		}
@@ -2376,7 +2430,7 @@ class PlayState extends MusicBeatState
 			if (_onlineDadSkinApplied)
 			{
 				dad.enableOnlineMirrorOffsets();
-				alignOnlineSkinAfterStart(dad, dadCharName, dadGroup, false, dadCharName.startsWith('gf'));
+				alignOnlineSkinAfterStart(dad, dadCharName, dadGroup, false, dadCharName.startsWith('gf'), true);
 				dad.onlineSkinLocked = true;
 				dad.onlineVirtualCharacter = dadCharName;
 				_onlineLockedDadChar = dad;
@@ -2394,6 +2448,13 @@ class PlayState extends MusicBeatState
 					dad.y += dadDrag.oy;
 					if (dad.vslicePositioned) dad.originalPosition.set(dad.x, dad.y);
 				}
+			}
+			if (_onlineLockedDadChar != null)
+			{
+				_onlineDadInitX = _onlineLockedDadChar.x;
+				_onlineDadInitY = _onlineLockedDadChar.y;
+				_onlineDadInitValid = true;
+				_onlineDadVirtPos.set(_onlineLockedDadChar.onlineVirtualCharacter, {x: _onlineDadInitX, y: _onlineDadInitY});
 			}
 		}
 		dadMap.set(dad.curCharacter, dad);
@@ -2447,7 +2508,7 @@ class PlayState extends MusicBeatState
 			if (_onlineBfSkinApplied)
 			{
 				boyfriend.enableOnlineMirrorOffsets();
-				alignOnlineSkinAfterStart(boyfriend, bfCharName, boyfriendGroup, true, false);
+				alignOnlineSkinAfterStart(boyfriend, bfCharName, boyfriendGroup, true, false, true);
 				boyfriend.onlineSkinLocked = true;
 				boyfriend.onlineVirtualCharacter = bfCharName;
 				_onlineLockedBfChar = boyfriend;
@@ -2465,6 +2526,13 @@ class PlayState extends MusicBeatState
 					boyfriend.y += bfDrag.oy;
 					if (boyfriend.vslicePositioned) boyfriend.originalPosition.set(boyfriend.x, boyfriend.y);
 				}
+			}
+			if (_onlineLockedBfChar != null)
+			{
+				_onlineBfInitX = _onlineLockedBfChar.x;
+				_onlineBfInitY = _onlineLockedBfChar.y;
+				_onlineBfInitValid = true;
+				_onlineBfVirtPos.set(_onlineLockedBfChar.onlineVirtualCharacter, {x: _onlineBfInitX, y: _onlineBfInitY});
 			}
 		}
 		boyfriendMap.set(boyfriend.curCharacter, boyfriend);
@@ -2491,7 +2559,37 @@ class PlayState extends MusicBeatState
 			onlineExtraChars.clear();
 			_onlineExtraTrack.clear();
 			_onlineExtraTrackCount = 0;
-			for (op in online.OnlineManager.getActivePlayers())
+			var activeOpsForExtra = online.OnlineManager.getActivePlayers().copy();
+			if (isLocalCoopSameTeam())
+			{
+				var myTeamBf:Bool = onlinePlaysAsBF();
+				var nextSlot:Int = 1;
+				for (existingOp in activeOpsForExtra)
+					if (existingOp != null && existingOp.bfSide == myTeamBf && existingOp.slotIndex >= nextSlot)
+						nextSlot = existingOp.slotIndex + 1;
+				var esP2:Bool = (ClientPrefs.data != null && ClientPrefs.data.language != null && ClientPrefs.data.language.toLowerCase().startsWith('es'));
+				activeOpsForExtra.push({
+					id: online.LocalCoopManager.LOCAL_P2_ID,
+					name: online.LocalCoopManager.getP2DisplayName(esP2),
+					platform: 'local',
+					isHost: false,
+					isSpectator: false,
+					bfSide: myTeamBf,
+					slotIndex: nextSlot,
+					skin: (online.LocalCoopManager.p2Skin != null) ? online.LocalCoopManager.p2Skin.trim() : '',
+					pickingSkin: false,
+					ping: 0,
+					modState: 'ready',
+					modPercent: 100,
+					modMissingFiles: 0,
+					modMissingBytes: 0,
+					ready: true,
+					score: 0,
+					misses: 0,
+					accuracy: 0.0
+				});
+			}
+			for (op in activeOpsForExtra)
 			{
 				if (op.slotIndex < 1) continue;
 				var extraChar:Character = null;
@@ -3420,6 +3518,7 @@ class PlayState extends MusicBeatState
 			}
 			capturePortedBaseStrumX();
 			initTurnCountdownWidget();
+			initSoloEmoteWheel();
 			_reuseStrumsOnCountdown = true;
 
 			setupOnlineMatchHudAndHooks();
@@ -3606,8 +3705,12 @@ class PlayState extends MusicBeatState
 		}
 		playbackRate = value;
 		FlxG.animationTimeScale = value;
-		Conductor.offset = Reflect.hasField(PlayState.SONG, 'offset') ? (PlayState.SONG.offset / value) : 0;
-		Conductor.safeZoneOffset = (ClientPrefs.data.safeFrames / 60) * 1000 * value;
+		var judgeRate:Float = _isWatchingReplay ? _replayRecordedRate : value;
+		var evalSf:Float = (_isWatchingReplay && _replaySafeFrames != null) ? _replaySafeFrames : ClientPrefs.data.safeFrames;
+		Conductor.offset = Reflect.hasField(PlayState.SONG, 'offset') ? (PlayState.SONG.offset / judgeRate) : 0;
+		Conductor.safeZoneOffset = (evalSf / 60) * 1000 * judgeRate;
+		if (songSpeed > 0)
+			noteKillOffset = Math.max(Conductor.stepCrochet, 350 / songSpeed * judgeRate);
 		#if VIDEOS_ALLOWED
 		if(videoCutscene != null && videoCutscene.videoSprite != null) videoCutscene.videoSprite.bitmap.rate = value;
 		#end
@@ -4393,6 +4496,7 @@ class PlayState extends MusicBeatState
 			}
 			capturePortedBaseStrumX();
 			initTurnCountdownWidget();
+			initSoloEmoteWheel();
 
 			startedCountdown = true;
 		if (isOnlineMatch())
@@ -5585,6 +5689,17 @@ class PlayState extends MusicBeatState
 		// tear down mid-song Lua scripts, script-spawned stage/HUD overlays, timers, tweens, shaders & character swaps
 		// before creating the new vwoosh note tweens so every stage/mod resets back to frame 0
 		resetPlayStateForVSliceRestart();
+
+		if (_isWatchingReplay && online.competitive.CompetitiveReplay.activeReplayData != null)
+		{
+			_replayHeldLanes = [];
+			_replayPendingRelease = [];
+			keysPressed = [];
+			online.competitive.CompetitiveReplay.activePlayer = new online.competitive.CompetitiveReplay.CompetitiveReplayPlayer(
+				online.competitive.CompetitiveReplay.activeReplayData,
+				ClientPrefs.data.noteOffset
+			);
+		}
 
 		var vwooshTime = 0.5;
 		var down:Bool = isEffectiveDownScroll();
@@ -7583,7 +7698,7 @@ class PlayState extends MusicBeatState
 		return calledAny;
 	}
 
-	function alignOnlineSkinAfterStart(target:Character, origCharName:String, grp:flixel.group.FlxSpriteGroup, origIsPlayer:Bool, gfCheck:Bool)
+	function alignOnlineSkinAfterStart(target:Character, origCharName:String, grp:flixel.group.FlxSpriteGroup, origIsPlayer:Bool, gfCheck:Bool, ?saveAsLocked:Bool = false)
 	{
 		if (target == null || grp == null || origCharName == null || origCharName.trim().length == 0) return;
 		if (target.curCharacter != null && target.curCharacter.trim().toLowerCase() == origCharName.trim().toLowerCase()) return;
@@ -7699,6 +7814,38 @@ class PlayState extends MusicBeatState
 				else
 					target.cameraPosition = [origCamX, origCamY];
 
+				if (saveAsLocked)
+				{
+					var alignDx:Float = target.x - origWorldX;
+					var alignDy:Float = target.y - origWorldY;
+					if (!Math.isFinite(alignDx) || Math.abs(alignDx) >= 4000) alignDx = 0.0;
+					if (!Math.isFinite(alignDy) || Math.abs(alignDy) >= 4000) alignDy = 0.0;
+					var savedMid = target.getMidpoint();
+					var midOffX:Float = savedMid.x - target.x;
+					var midOffY:Float = savedMid.y - target.y;
+					savedMid.put();
+					var camSavedX:Float = target.cameraPosition[0];
+					var camSavedY:Float = target.cameraPosition[1];
+					if (origIsPlayer)
+					{
+						_onlineBfIdleBounds = targetBounds;
+						_onlineBfIdleMidOffX = midOffX;
+						_onlineBfIdleMidOffY = midOffY;
+						_onlineBfCurDx = alignDx;
+						_onlineBfCurDy = alignDy;
+						_onlineBfVirtAlign.set(origCharName, {dx: alignDx, dy: alignDy, camX: camSavedX, camY: camSavedY, initX: target.x, initY: target.y});
+					}
+					else if (!gfCheck)
+					{
+						_onlineDadIdleBounds = targetBounds;
+						_onlineDadIdleMidOffX = midOffX;
+						_onlineDadIdleMidOffY = midOffY;
+						_onlineDadCurDx = alignDx;
+						_onlineDadCurDy = alignDy;
+						_onlineDadVirtAlign.set(origCharName, {dx: alignDx, dy: alignDy, camX: camSavedX, camY: camSavedY, initX: target.x, initY: target.y});
+					}
+				}
+
 				if (isVSliceSession())
 				{
 					var vsRole:String = origIsPlayer ? 'bf' : (gfCheck ? 'gf' : 'dad');
@@ -7723,6 +7870,137 @@ class PlayState extends MusicBeatState
 		}
 		catch (_:Dynamic) {}
 		if (origChar != null) try { origChar.destroy(); } catch (_:Dynamic) {}
+	}
+
+	public function getOnlineLockedCharVirtDelta(targetObj:Dynamic, propKey:String):Float
+	{
+		if (propKey != 'x' && propKey != 'y') return 0.0;
+		if (targetObj == _onlineLockedBfChar && _onlineBfPosProxy == null && _onlineLockedBfChar != null)
+			return (propKey == 'x') ? _onlineBfCurDx : _onlineBfCurDy;
+		if (targetObj == _onlineLockedDadChar && _onlineDadPosProxy == null && _onlineLockedDadChar != null)
+			return (propKey == 'x') ? _onlineDadCurDx : _onlineDadCurDy;
+		return 0.0;
+	}
+
+	function applyOnlineVirtualCharacterAlignment(isBf:Bool, prevVirt:String, nextVirt:String)
+	{
+		var locked:Character = isBf ? _onlineLockedBfChar : _onlineLockedDadChar;
+		var grp:flixel.group.FlxSpriteGroup = isBf ? boyfriendGroup : dadGroup;
+		if (locked == null || grp == null || nextVirt == null || nextVirt.length == 0) return;
+		var alignMap = isBf ? _onlineBfVirtAlign : _onlineDadVirtAlign;
+		var posMap = isBf ? _onlineBfVirtPos : _onlineDadVirtPos;
+		if (prevVirt != null && prevVirt.length > 0 && prevVirt != nextVirt)
+			posMap.set(prevVirt, {x: locked.x, y: locked.y});
+
+		var align = alignMap.get(nextVirt);
+		if (align == null)
+		{
+			var origChar:Character = null;
+			try
+			{
+				origChar = new Character(0, 0, nextVirt, isBf);
+				if (origChar != null && !origChar.missingCharacter)
+				{
+					var gfCheck:Bool = !isBf && nextVirt.startsWith('gf');
+					startCharacterPos(origChar, gfCheck);
+					origChar.dance();
+					var origBounds = online.OnlineCharPreviewUtil.measureVisualBounds(origChar);
+					var skinBounds = isBf ? _onlineBfIdleBounds : _onlineDadIdleBounds;
+					var skinMidOffX:Float = isBf ? _onlineBfIdleMidOffX : _onlineDadIdleMidOffX;
+					var skinMidOffY:Float = isBf ? _onlineBfIdleMidOffY : _onlineDadIdleMidOffY;
+					if (skinBounds == null)
+					{
+						skinBounds = online.OnlineCharPreviewUtil.measureVisualBounds(locked);
+						var lm = locked.getMidpoint();
+						skinMidOffX = lm.x - locked.x;
+						skinMidOffY = lm.y - locked.y;
+						lm.put();
+					}
+					var dx:Float = (origBounds.left + origBounds.right) * 0.5 - (skinBounds.left + skinBounds.right) * 0.5;
+					var dy:Float = origBounds.bottom - skinBounds.bottom;
+					if (!Math.isFinite(dx) || Math.abs(dx) >= 4000) dx = 0.0;
+					if (!Math.isFinite(dy) || Math.abs(dy) >= 4000) dy = 0.0;
+
+					var origCamX:Float = (origChar.cameraPosition != null && origChar.cameraPosition.length > 0 && Math.isFinite(origChar.cameraPosition[0])) ? origChar.cameraPosition[0] : 0.0;
+					var origCamY:Float = (origChar.cameraPosition != null && origChar.cameraPosition.length > 1 && Math.isFinite(origChar.cameraPosition[1])) ? origChar.cameraPosition[1] : 0.0;
+					var origMid = origChar.getMidpoint();
+					var origMidOffX:Float = origMid.x - origChar.x;
+					var origMidOffY:Float = origMid.y - origChar.y;
+					origMid.put();
+
+					var origFocusOffX:Float = isBf
+						? (origMidOffX + (origChar.isVSliceChar ? origCamX : -origCamX))
+						: (origMidOffX + origCamX);
+					var origFocusOffY:Float = origMidOffY + origCamY;
+					var desiredCamX:Float = locked.isPlayer
+						? (locked.isVSliceChar ? (origFocusOffX - (dx + skinMidOffX)) : ((dx + skinMidOffX) - origFocusOffX))
+						: (origFocusOffX - (dx + skinMidOffX));
+					var desiredCamY:Float = origFocusOffY - (dy + skinMidOffY);
+					if (!Math.isFinite(desiredCamX) || Math.abs(desiredCamX) >= 3000) desiredCamX = origCamX;
+					if (!Math.isFinite(desiredCamY) || Math.abs(desiredCamY) >= 3000) desiredCamY = origCamY;
+
+					align = {
+						dx: dx,
+						dy: dy,
+						camX: desiredCamX,
+						camY: desiredCamY,
+						initX: origChar.x + grp.x + dx,
+						initY: origChar.y + grp.y + dy
+					};
+					alignMap.set(nextVirt, align);
+				}
+			}
+			catch (_:Dynamic) {}
+			if (origChar != null) try { origChar.destroy(); } catch (_:Dynamic) {}
+		}
+
+		if (align != null)
+		{
+			if (isBf)
+			{
+				_onlineBfCurDx = align.dx;
+				_onlineBfCurDy = align.dy;
+			}
+			else
+			{
+				_onlineDadCurDx = align.dx;
+				_onlineDadCurDy = align.dy;
+			}
+			locked.cameraPosition = [align.camX, align.camY];
+			var saved = posMap.get(nextVirt);
+			if (saved != null)
+				locked.setPosition(saved.x, saved.y);
+			else
+				locked.setPosition(align.initX, align.initY);
+		}
+		else
+		{
+			var savedFallback = posMap.get(nextVirt);
+			if (savedFallback != null)
+				locked.setPosition(savedFallback.x, savedFallback.y);
+			else if (isBf ? _onlineBfInitValid : _onlineDadInitValid)
+				locked.setPosition(isBf ? _onlineBfInitX : _onlineDadInitX, isBf ? _onlineBfInitY : _onlineDadInitY);
+		}
+		if (locked.positionArray == null || locked.positionArray.length < 2)
+			locked.positionArray = [locked.x - grp.x, locked.y - grp.y];
+		else
+		{
+			locked.positionArray[0] = locked.x - grp.x;
+			locked.positionArray[1] = locked.y - grp.y;
+		}
+		if (locked.vslicePositioned)
+			locked.originalPosition.set(locked.x, locked.y);
+
+		if (!isCameraOnForcedPos && SONG != null && SONG.notes != null && curSection >= 0 && curSection < SONG.notes.length)
+		{
+			var sec = SONG.notes[curSection];
+			if (sec != null && sec.gfSection != true && sec.gfCamera != true)
+			{
+				var focusBf:Bool = (sec.mustHitSection == true);
+				if (focusBf == isBf)
+					moveCamera(!isBf);
+			}
+		}
 	}
 
 	function applyRemoteNoteHitToNote(matchedNote:Note, ?remoteRating:String = '', ?fromPlayerId:String = '', ?fromBfSide:Null<Bool> = null)
@@ -8404,10 +8682,30 @@ class PlayState extends MusicBeatState
 		onlineEmoteWheel.openForCharacter(ch);
 	}
 
+	function initSoloEmoteWheel()
+	{
+		if (isOnlineMatch() || isNotesOnlyMode() || !ClientPrefs.data.singleplayerEmoteWheel) return;
+		if (cne != null)
+		{
+			cne.initSoloEmoteWheelIfEnabled();
+			return;
+		}
+		if (onlineEmoteWheel != null || soloEmoteBtn != null) return;
+		var emCam:FlxCamera = (camMobile != null) ? camMobile : camHUD;
+		onlineEmoteWheel = new online.OnlineEmoteWheel(emCam, function(animName:String)
+		{
+			triggerLocalOnlineEmote(animName);
+		});
+		add(onlineEmoteWheel);
+		soloEmoteBtn = new online.OnlineEmoteWheel.SoloEmoteButton(emCam, toggleLocalOnlineEmoteWheel);
+		add(soloEmoteBtn);
+	}
+
 	function onSharedGameplayReady()
 	{
 		// Single entry point for additive PlayState overlays that work across Psych, V-Slice, and CNE.
 		initTurnCountdownWidget();
+		initSoloEmoteWheel();
 	}
 
 	function onSharedGameplayUpdate(elapsed:Float)
@@ -8517,12 +8815,12 @@ class PlayState extends MusicBeatState
 		var ch:Character = getLocalChar();
 		if (ch == null || !ch.hasAnimation(clean)) return;
 		ch.playAnim(clean, true);
-		if (online.OnlineManager.shouldPlayPlayerSkinSound(online.OnlineManager.myId, false))
+		if (!isOnlineMatch() || online.OnlineManager.shouldPlayPlayerSkinSound(online.OnlineManager.myId, false))
 			ch.playAnimSound(clean, false);
 		ch.specialAnim = true;
 		ch.heyTimer = online.OnlineEmoteWheel.estimateAnimDuration(ch, clean);
 		ch.holdTimer = 0;
-		online.OnlineManager.sendLobbyEmote(clean);
+		if (isOnlineMatch()) online.OnlineManager.sendLobbyEmote(clean);
 	}
 
 	function handleRemoteMatchEmote(fromId:String, animName:String)
@@ -8746,7 +9044,7 @@ class PlayState extends MusicBeatState
 			return;
 		}
 
-		var localCoopNow:Bool = isLocalCoopActive();
+		var localCoopNow:Bool = isLocalCoopOppActive();
 		var blazinMid = !localCoopNow && isBlazinForcedMiddleScroll();
 		var strumLineX:Float = (!localCoopNow && (ClientPrefs.data.middleScroll || blazinMid)) ? STRUM_X_MIDDLESCROLL : STRUM_X;
 		var strumLineY:Float = ClientPrefs.data.downScroll ? (FlxG.height - 150) : 50;
@@ -10695,15 +10993,11 @@ class PlayState extends MusicBeatState
 							_replayHeldLanes[lane] = true;
 							keyPressed(lane, evTime);
 						}
-						else if (pressedThisFrame[lane])
-						{
-							// Keep hold alive for 1 frame so ultra-short holds still register in keysCheck()
-							_replayPendingRelease[lane] = true;
-						}
 						else
 						{
-							_replayHeldLanes[lane] = false;
-							keyReleased(lane);
+							// Always defer release until after keysCheck() so sustain segments
+							// entering canBeHit on this same frame are still credited cleanly.
+							_replayPendingRelease[lane] = true;
 						}
 					});
 				}
@@ -10788,7 +11082,7 @@ class PlayState extends MusicBeatState
 								daNote.copyY = true;
 								if (!daNote.isSustainNote) daNote.copyAngle = true;
 								if (daNote.isSustainNote) daNote.flipY = true;
-								daNote.visible = (isMine || isLocalCoopActive()) && !hiddenByTrail;
+								daNote.visible = (isMine || isLocalCoopOppActive()) && !hiddenByTrail;
 							}
 							var noteSpeedNow:Float = daNote.mustPress ? plrSpeedNow : oppSpeedNow;
 							if (strum != null)
@@ -10812,10 +11106,25 @@ class PlayState extends MusicBeatState
 
 							if(isMine)
 							{
+								if (isLocalCoopSameTeam() && !daNote.ignoreNote && !daNote.hitCausesMiss && !daNote.extraData.exists('p2Tracked'))
+								{
+									daNote.extraData.set('p2Tracked', true);
+									_localCoopP2Notes.push({
+										strumTime: daNote.strumTime,
+										noteData: daNote.noteData,
+										isSustainNote: daNote.isSustainNote,
+										hit: false,
+										missed: false,
+										animSuffix: daNote.animSuffix,
+										lateHitMult: daNote.lateHitMult,
+										earlyHitMult: daNote.earlyHitMult,
+										noteSplashDisabled: daNote.noteSplashData.disabled
+									});
+								}
 								if(cpuControlled && !daNote.blockHit && daNote.canBeHit && (daNote.isSustainNote || daNote.strumTime <= Conductor.songPosition))
 									goodNoteHit(daNote);
 							}
-							else if (isLocalCoopActive())
+							else if (isLocalCoopOppActive())
 							{
 								// Local 2-Player P2 controls the opposite side directly (no CPU auto-hit)
 								var p2Diff:Float = daNote.strumTime - Conductor.songPosition;
@@ -10850,7 +11159,7 @@ class PlayState extends MusicBeatState
 								var onlineNonScoreableLeft:Bool = (isOnlineMatch() && !onlinePlaysAsBF() && !daNote.vsliceScoreable && !daNote.hitCausesMiss);
 								if (isMine && !cpuControlled && !daNote.ignoreNote && !onlineNonScoreableLeft && !endingSong && (daNote.tooLate || !daNote.wasGoodHit))
 									noteMiss(daNote);
-								else if (!isMine && isLocalCoopActive() && !daNote.ignoreNote && !endingSong && (daNote.tooLate || !daNote.wasGoodHit))
+								else if (!isMine && isLocalCoopOppActive() && !daNote.ignoreNote && !endingSong && (daNote.tooLate || !daNote.wasGoodHit))
 									localCoopP2NoteMiss(daNote);
 
 								daNote.active = daNote.visible = false;
@@ -11952,6 +12261,12 @@ case 'Change Character':
 						{
 							if (value2 != null && value2.length > 0)
 							{
+								if (_onlineLockedBfChar != null)
+								{
+									var prevBfVirt:String = _onlineLockedBfChar.onlineVirtualCharacter;
+									if (_onlineBfPosProxy == null && prevBfVirt != null && prevBfVirt.length > 0 && prevBfVirt != value2)
+										applyOnlineVirtualCharacterAlignment(true, prevBfVirt, value2);
+								}
 								if (boyfriend != null) boyfriend.onlineVirtualCharacter = value2;
 								lastChangedCharacter = value2;
 								if (_onlineLockedBfChar != null && !boyfriendMap.exists(value2))
@@ -11993,6 +12308,12 @@ case 'Change Character':
 						{
 							if (value2 != null && value2.length > 0)
 							{
+								if (_onlineLockedDadChar != null)
+								{
+									var prevDadVirt:String = _onlineLockedDadChar.onlineVirtualCharacter;
+									if (_onlineDadPosProxy == null && prevDadVirt != null && prevDadVirt.length > 0 && prevDadVirt != value2)
+										applyOnlineVirtualCharacterAlignment(false, prevDadVirt, value2);
+								}
 								if (dad != null) dad.onlineVirtualCharacter = value2;
 								lastChangedCharacter = value2;
 								if (_onlineLockedDadChar != null && !dadMap.exists(value2))
@@ -13274,7 +13595,7 @@ public var transitioning = false;
 			if (vsSt != null && vsSt.holdCoverDisabled == true) return;
 		}
 		var isLocalHold:Bool = (trail.parentNote != null) ? isLocalNote(trail.parentNote) : isPlayer;
-		if (!isLocalHold && !isLocalCoopActive() && (!trail.targetStrum.visible || isVSliceMobile())) return;
+		if (!isLocalHold && !isLocalCoopOppActive() && (!trail.targetStrum.visible || isVSliceMobile())) return;
 
 		if (trail.cover != null && trail.cover.alive)
 			trail.cover.kill();
@@ -13478,11 +13799,15 @@ public var transitioning = false;
 			trail.setScrollSpeed(effSpeed);
 
 			// detect player releasing key mid-hold: stop the hold-cover spark, but never make the sustain disappear
-			var isLocalP2Trail:Bool = (!isMineTrail && isLocalCoopActive());
+			var isLocalP2Trail:Bool = (!isMineTrail && isLocalCoopOppActive());
 			if (((isMineTrail && !cpuControlled) || isLocalP2Trail) && trail.hitNote && !trail.missedNote && songPos > trail.strumTime)
 			{
 				var held:Bool = false;
-				if (isLocalP2Trail)
+				if (_isWatchingReplay && !isLocalP2Trail)
+				{
+					held = (trail.noteDirection >= 0 && trail.noteDirection < _replayHeldLanes.length && _replayHeldLanes[trail.noteDirection]);
+				}
+				else if (isLocalP2Trail)
 				{
 					held = online.LocalCoopManager.isP2Pressed(trail.noteDirection);
 				}
@@ -13999,7 +14324,8 @@ public var transitioning = false;
 		var score = 350;
 
 		//tryna do MS based judgment due to popular demand
-		var daRating:Rating = Conductor.judgeNote(ratingsData, noteDiff / playbackRate);
+		var judgeRate:Float = _isWatchingReplay ? _replayRecordedRate : playbackRate;
+		var daRating:Rating = Conductor.judgeNote(ratingsData, noteDiff / judgeRate);
 
 		totalNotesHit += daRating.ratingMod;
 		note.ratingMod = daRating.ratingMod;
@@ -14241,7 +14567,7 @@ public var transitioning = false;
 		var plrInputNotes:Array<Note> = _hitNotesScratch;
 		plrInputNotes.resize(0);
 		var evalSafeWin:Float = (_isWatchingReplay && _replaySafeFrames != null)
-			? ((_replaySafeFrames / 60.0) * 1000.0 * playbackRate)
+			? ((_replaySafeFrames / 60.0) * 1000.0 * _replayRecordedRate)
 			: Conductor.safeZoneOffset;
 		for (n in notes.members)
 		{
@@ -14539,10 +14865,139 @@ public var transitioning = false;
 		refreshOnlineOppHud(false);
 	}
 
+	function updateLocalCoopP2SameTeamInput()
+	{
+		var p2Strums = getLocalStrums();
+		var p2Char:Character = onlineExtraChars.exists(online.LocalCoopManager.LOCAL_P2_ID)
+			? onlineExtraChars.get(online.LocalCoopManager.LOCAL_P2_ID)
+			: getLocalChar();
+		var lastPos:Float = Conductor.songPosition;
+		if (Conductor.songPosition >= 0 && FlxG.sound.music != null && FlxG.sound.music.playing
+			&& (FlxG.sound.music.time >= 50 || lastPos < 500))
+			Conductor.songPosition = FlxG.sound.music.time + Conductor.offset;
+
+		var laneCount:Int = (p2Strums != null && p2Strums.length > 0) ? p2Strums.length : 4;
+		var anyP2Held = false;
+		var hudDirty = false;
+		for (lane in 0...laneCount)
+		{
+			var justDown:Bool = online.LocalCoopManager.isP2JustPressed(lane);
+			var held:Bool = online.LocalCoopManager.isP2Pressed(lane);
+			if (held) anyP2Held = true;
+
+			if (justDown)
+			{
+				var bestIdx:Int = -1;
+				var bestTime:Float = 1e20;
+				for (ni in 0..._localCoopP2Notes.length)
+				{
+					var n = _localCoopP2Notes[ni];
+					if (n.hit || n.missed || n.isSustainNote || n.noteData != lane) continue;
+					var diff:Float = n.strumTime - Conductor.songPosition;
+					if (diff > -(Conductor.safeZoneOffset * n.lateHitMult) && diff < (Conductor.safeZoneOffset * n.earlyHitMult))
+					{
+						if (n.strumTime < bestTime) { bestTime = n.strumTime; bestIdx = ni; }
+					}
+				}
+				if (bestIdx >= 0)
+				{
+					var bn = _localCoopP2Notes[bestIdx];
+					bn.hit = true;
+					var diffMs = Math.abs(bn.strumTime - Conductor.songPosition) / playbackRate;
+					var ratingWeight = 1.0;
+					var pts = 350;
+					if (diffMs > ClientPrefs.data.badWindow) { pts = 50; ratingWeight = 0.2; }
+					else if (diffMs > ClientPrefs.data.goodWindow) { pts = 100; ratingWeight = 0.4; }
+					else if (diffMs > ClientPrefs.data.sickWindow) { pts = 200; ratingWeight = 0.7; }
+					online.LocalCoopManager.p2Score += pts;
+					online.LocalCoopManager.p2Hits++;
+					online.LocalCoopManager.p2Combo++;
+					online.LocalCoopManager.p2TotalNotesHit += ratingWeight;
+					online.LocalCoopManager.p2TotalPlayed++;
+					hudDirty = true;
+					if (p2Char != null)
+					{
+						var animToPlay:String = singAnimations[Std.int(Math.abs(Math.min(singAnimations.length - 1, bn.noteData)))] + bn.animSuffix;
+						var resolved = resolveCharAnimFallback(p2Char, animToPlay);
+						if (resolved.length > 0) { p2Char.playAnim(resolved, true); p2Char.holdTimer = 0; }
+					}
+				}
+				else if (!ClientPrefs.data.ghostTapping)
+				{
+					online.LocalCoopManager.p2Score -= 10;
+					online.LocalCoopManager.p2Misses++;
+					online.LocalCoopManager.p2Combo = 0;
+					online.LocalCoopManager.p2TotalPlayed++;
+					hudDirty = true;
+				}
+			}
+
+			if (held)
+			{
+				for (n in _localCoopP2Notes)
+				{
+					if (n.hit || n.missed || !n.isSustainNote || n.noteData != lane) continue;
+					var diff:Float = n.strumTime - Conductor.songPosition;
+					if (diff > -(Conductor.safeZoneOffset * n.lateHitMult) && diff < (Conductor.safeZoneOffset * n.earlyHitMult))
+					{
+						n.hit = true;
+						if (p2Char != null)
+						{
+							var animHold:String = singAnimations[Std.int(Math.abs(Math.min(singAnimations.length - 1, n.noteData)))] + n.animSuffix;
+							var resolvedHold = resolveCharAnimFallback(p2Char, animHold);
+							if (resolvedHold.length > 0) { p2Char.playAnim(resolvedHold, true); p2Char.holdTimer = 0; }
+						}
+					}
+				}
+			}
+		}
+
+		var pi:Int = _localCoopP2Notes.length - 1;
+		while (pi >= 0)
+		{
+			var pn = _localCoopP2Notes[pi];
+			if (pn.hit || pn.missed)
+			{
+				_localCoopP2Notes.splice(pi, 1);
+			}
+			else if (Conductor.songPosition - pn.strumTime > noteKillOffset)
+			{
+				pn.missed = true;
+				if (!pn.isSustainNote)
+				{
+					online.LocalCoopManager.p2Score -= 10;
+					online.LocalCoopManager.p2Misses++;
+					online.LocalCoopManager.p2Combo = 0;
+					online.LocalCoopManager.p2TotalPlayed++;
+					hudDirty = true;
+					if (p2Char != null && p2Char.hasMissAnimations)
+					{
+						var animM = singAnimations[Std.int(Math.abs(Math.min(singAnimations.length - 1, pn.noteData)))] + 'miss' + pn.animSuffix;
+						p2Char.playAnim(animM, true);
+					}
+				}
+				_localCoopP2Notes.splice(pi, 1);
+			}
+			pi--;
+		}
+		Conductor.songPosition = lastPos;
+		if (hudDirty) refreshOnlineOppHud(false);
+		if (!anyP2Held && p2Char != null && p2Char != getLocalChar() && p2Char.holdTimer > Conductor.stepCrochet * (0.0011 / playbackRate) * p2Char.singDuration
+			&& p2Char.getAnimationName().startsWith('sing') && !p2Char.getAnimationName().endsWith('miss'))
+		{
+			p2Char.dance();
+		}
+	}
+
 	function updateLocalCoopP2Input()
 	{
 		if (paused || inCutscene || !generatedMusic || endingSong) return;
 		if (subState != null || (onlineChat != null && onlineChat.isInputActive())) return;
+		if (online.LocalCoopManager.p2SameTeam)
+		{
+			updateLocalCoopP2SameTeamInput();
+			return;
+		}
 		var p2Strums = getRemoteStrums();
 		if (p2Strums == null || p2Strums.length == 0) return;
 
@@ -14656,7 +15111,7 @@ public var transitioning = false;
 
 	function noteMissPress(direction:Int = 1) //You pressed a key when there was no notes to press for this key
 	{
-		if(ClientPrefs.data.ghostTapping) return; //fuck it
+		if(_isWatchingReplay ? _replayGhostTap : ClientPrefs.data.ghostTapping) return; //fuck it
 
 		noteMissCommon(direction);
 		FlxG.sound.play(Paths.soundRandom('missnote', 1, 3), FlxG.random.float(0.1, 0.2));
@@ -15474,6 +15929,18 @@ public var transitioning = false;
 		_onlineSpecialAnimSongPos.clear();
 		_onlineLockedBfChar = null;
 		_onlineLockedDadChar = null;
+		_onlineBfVirtPos.clear();
+		_onlineDadVirtPos.clear();
+		_onlineBfVirtAlign.clear();
+		_onlineDadVirtAlign.clear();
+		_localCoopP2Notes = [];
+		soloEmoteBtn = null;
+		_onlineBfCurDx = 0.0;
+		_onlineBfCurDy = 0.0;
+		_onlineDadCurDx = 0.0;
+		_onlineDadCurDy = 0.0;
+		_onlineBfIdleBounds = null;
+		_onlineDadIdleBounds = null;
 		_onlineBfPosProxy = null;
 		_onlineDadPosProxy = null;
 		_onlineBfProxyStack = [];

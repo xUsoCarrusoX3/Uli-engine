@@ -20,70 +20,66 @@ class AdjustColorShader extends FlxShader
 	function set_hue(val:Float):Float
 	{
 		hue = val;
-		uHue.value = [val];
+		var angle:Float = val * Math.PI / 180.0;
+		var c:Float = Math.cos(angle);
+		var s:Float = Math.sin(angle);
+		uHueRow0.value = [
+			0.213 + c * 0.787 - s * 0.213,
+			0.715 - c * 0.715 - s * 0.715,
+			0.072 - c * 0.072 + s * 0.928
+		];
+		uHueRow1.value = [
+			0.213 - c * 0.213 + s * 0.143,
+			0.715 + c * 0.285 + s * 0.140,
+			0.072 - c * 0.072 - s * 0.283
+		];
+		uHueRow2.value = [
+			0.213 - c * 0.213 - s * 0.787,
+			0.715 - c * 0.715 + s * 0.715,
+			0.072 + c * 0.928 + s * 0.072
+		];
 		return val;
 	}
 
 	function set_saturation(val:Float):Float
 	{
 		saturation = val;
-		uSaturation.value = [val];
+		var v:Float = val > 0.0 ? val * 3.0 : val;
+		uSatFactor.value = [1.0 + (v / 100.0)];
 		return val;
 	}
 
 	function set_brightness(val:Float):Float
 	{
 		brightness = val;
-		uBrightness.value = [val];
+		uBrightOffset.value = [val / 255.0];
 		return val;
 	}
 
 	function set_contrast(val:Float):Float
 	{
 		contrast = val;
-		uContrast.value = [val];
+		var v:Float = 1.0 + (val / 100.0);
+		if (v > 1.0)
+		{
+			v = (((0.00852259 * Math.exp(4.76454 * (v - 1.0))) * 1.01) - 0.0086078159) * 10.0;
+			v += 1.0;
+		}
+		uContrastFactor.value = [v];
 		return val;
 	}
 
 	@:glFragmentSource('
 		#pragma header
 
-		uniform float uHue;
-		uniform float uSaturation;
-		uniform float uBrightness;
-		uniform float uContrast;
+		uniform vec3 uHueRow0;
+		uniform vec3 uHueRow1;
+		uniform vec3 uHueRow2;
+		uniform float uSatFactor;
+		uniform float uBrightOffset;
+		uniform float uContrastFactor;
 
 		const vec3 grayscaleValues = vec3(0.3098039215686275, 0.607843137254902, 0.0823529411764706);
-		const float e = 2.718281828459045;
-
-		vec3 applyHueRotate(vec3 aColor, float aHue)
-		{
-			float angle = radians(aHue);
-			mat3 m1 = mat3(0.213, 0.213, 0.213, 0.715, 0.715, 0.715, 0.072, 0.072, 0.072);
-			mat3 m2 = mat3(0.787, -0.213, -0.213, -0.715, 0.285, -0.715, -0.072, -0.072, 0.928);
-			mat3 m3 = mat3(-0.213, 0.143, -0.787, -0.715, 0.140, 0.715, 0.928, -0.283, 0.072);
-			mat3 m = m1 + cos(angle) * m2 + sin(angle) * m3;
-			return m * aColor;
-		}
-
-		vec3 applySaturation(vec3 aColor, float value)
-		{
-			if (value > 0.0) { value = value * 3.0; }
-			value = (1.0 + (value / 100.0));
-			vec3 grayscale = vec3(dot(aColor, grayscaleValues));
-			return clamp(mix(grayscale, aColor, value), 0.0, 1.0);
-		}
-
-		vec3 applyContrast(vec3 aColor, float value)
-		{
-			value = (1.0 + (value / 100.0));
-			if (value > 1.0)
-			{
-				value = (((0.00852259 * pow(e, 4.76454 * (value - 1.0))) * 1.01) - 0.0086078159) * 10.0;
-				value += 1.0;
-			}
-			return clamp((aColor - 0.25) * value + 0.25, 0.0, 1.0);
-		}
 
 		void main()
 		{
@@ -94,11 +90,11 @@ class AdjustColorShader extends FlxShader
 				return;
 			}
 			vec3 rgb = color.rgb / color.a;
-			rgb = rgb + (uBrightness / 255.0);
-			rgb = applyHueRotate(rgb, uHue);
-			rgb = applyContrast(rgb, uContrast);
-			rgb = applySaturation(rgb, uSaturation);
-			rgb = clamp(rgb, 0.0, 1.0);
+			rgb = rgb + uBrightOffset;
+			rgb = vec3(dot(uHueRow0, rgb), dot(uHueRow1, rgb), dot(uHueRow2, rgb));
+			rgb = clamp((rgb - 0.25) * uContrastFactor + 0.25, 0.0, 1.0);
+			vec3 grayscale = vec3(dot(rgb, grayscaleValues));
+			rgb = clamp(mix(grayscale, rgb, uSatFactor), 0.0, 1.0);
 			gl_FragColor = vec4(rgb * color.a, color.a);
 		}
 	')

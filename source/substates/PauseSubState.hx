@@ -683,6 +683,12 @@ menuItems = menuItemsOG;
 					PlayState.seenCutscene = false;
 
 					PlayState.instance.canResync = false;
+					if (PlayState.instance != null && @:privateAccess PlayState.instance._isWatchingReplay)
+					{
+						online.competitive.CompetitiveReplay.pendingPlayMode = false;
+						online.competitive.CompetitiveReplay.activePlayer = null;
+						online.competitive.CompetitiveReplay.activeReplayData = null;
+					}
 					var vsStickers:Array<substates.StickerTransitionSubState.StickerEntry> = (PlayState.instance != null && PlayState.instance.isVSliceSession()) ? backend.VSliceModCompat.getActiveStickerEntries() : null;
 					if (vsStickers != null && vsStickers.length > 0 && PlayState.instance != null)
 					{
@@ -753,6 +759,8 @@ menuItems = menuItemsOG;
 		}
 
 		PlayState.instance.paused = true; // For lua
+		if (@:privateAccess PlayState.instance._isWatchingReplay && online.competitive.CompetitiveReplay.activeReplayData != null)
+			online.competitive.CompetitiveReplay.pendingPlayMode = true;
 		if (FlxG.sound.music != null) FlxG.sound.music.volume = 0;
 		if (PlayState.instance.vocals != null) PlayState.instance.vocals.volume = 0;
 		if (PlayState.instance.opponentVocals != null) PlayState.instance.opponentVocals.volume = 0;
