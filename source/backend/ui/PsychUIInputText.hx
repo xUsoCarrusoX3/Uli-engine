@@ -166,13 +166,14 @@ class PsychUIInputText extends FlxSpriteGroup
 					}
 
 				case V: //paste from clipboard
-					if(Clipboard.text == null) return;
+					var rawClip = backend.Native.getClipboardText();
+					if(rawClip == null) return;
 
 					if(selectIndex > -1 && selectIndex != caretIndex)
 						deleteSelection();
 
 					var lastText = text;
-					var clip = filter(Clipboard.text);
+					var clip = filter(rawClip);
 					if(maxLength > 0)
 					{
 						var remain = maxLength - text.length;

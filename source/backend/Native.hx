@@ -521,6 +521,21 @@ class Native
 		return 0;
 	}
 
+	@:access(lime._internal.backend.native.NativeCFFI)
+	public static function getClipboardText():String
+	{
+		#if (linux && lime_cffi && !macro)
+		try
+		{
+			// Lime 8.1.2 caches Clipboard._text on Linux after the first read and calls set_text(_text),
+			// which stops updates under Wayland/XWayland. Read directly from SDL each paste.
+			return lime._internal.backend.native.NativeCFFI.lime_clipboard_get_text();
+		}
+		catch (_:Dynamic) {}
+		#end
+		return lime.system.Clipboard.text;
+	}
+
 	public static function setClipboardText(text:String):Bool
 	{
 		if (text == null) text = '';

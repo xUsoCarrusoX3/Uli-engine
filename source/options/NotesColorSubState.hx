@@ -530,7 +530,8 @@ class NotesColorSubState extends MusicBeatSubstate
 			pasteButton.alpha = 1;
 			if(generalPressed)
 			{
-				var formattedText = Clipboard.text.trim().toUpperCase().replace('#', '').replace('0x', '');
+				var rawClip = backend.Native.getClipboardText();
+				var formattedText = (rawClip != null ? rawClip : '').trim().toUpperCase().replace('#', '').replace('0x', '');
 				var newColor:Null<FlxColor> = FlxColor.fromString('#' + formattedText);
 				//trace('#${Clipboard.text.trim().toUpperCase()}');
 				if(newColor != null && formattedText.length == 6)
