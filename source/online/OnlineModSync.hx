@@ -8517,6 +8517,7 @@ class OnlineModSync
 			var lastSpeedSampleEffBytes = 0.0;
 			var ewmaSpeedBps = 0.0;
 
+			var lz4Scratch:Bytes = null;
 			// streaming micro-file bundle accumulator: packs small files (<= 32 KB, or <= 64 KB text) into 1 frame
 			var bundleItems:Array<{idx:Int, data:Bytes, path:String}> = [];
 			var bundleRawBytes = 0;
@@ -8545,15 +8546,33 @@ class OnlineModSync
 				}
 				var bFlags = 0;
 				var bPayload:Bytes = rawBuf;
+				var bPayloadLen:Int = rawBuf.length;
 				if (bundleHasCompressible)
 				{
 					try
 					{
-						var comp:Bytes = useLz4 ? FastCodec.compress(rawBuf) : Compress.run(rawBuf, zlibLevel);
-						if (comp != null && comp.length < rawBuf.length)
+						if (useLz4)
 						{
-							bPayload = comp;
-							bFlags |= (useLz4 ? FLAG_LZ4 : FLAG_COMPRESSED);
+							var needCap = FastCodec.HEADER_BYTES + rawBuf.length;
+							if (lz4Scratch == null || lz4Scratch.length < needCap)
+								lz4Scratch = Bytes.alloc(needCap);
+							var written = FastCodec.compressInto(rawBuf, lz4Scratch);
+							if (written > 0 && written < rawBuf.length)
+							{
+								bPayload = lz4Scratch;
+								bPayloadLen = written;
+								bFlags |= FLAG_LZ4;
+							}
+						}
+						else
+						{
+							var comp:Bytes = Compress.run(rawBuf, zlibLevel);
+							if (comp != null && comp.length < rawBuf.length)
+							{
+								bPayload = comp;
+								bPayloadLen = comp.length;
+								bFlags |= FLAG_COMPRESSED;
+							}
 						}
 					}
 					catch (_:Dynamic) {}
@@ -8575,7 +8594,7 @@ class OnlineModSync
 				if (isJobCancelled(transferId)) return false;
 
 				seq++;
-				var pkt = buildBundlePacket(tidBytes, seq, bFlags, bPayload);
+				var pkt = buildBundlePacketSlice(tidBytes, seq, bFlags, bPayload, bPayloadLen);
 				var sentOk = sendBinaryFn(pkt);
 				if (sentOk)
 				{
@@ -8811,15 +8830,33 @@ class OnlineModSync
 							if (n <= 0 || rawSlice == null) break;
 							var flags = 0;
 							var payload:Bytes = rawSlice;
+							var payloadLen:Int = rawSlice.length;
 							if (compressThis)
 							{
 								try
 								{
-									var comp:Bytes = useLz4 ? FastCodec.compress(rawSlice) : Compress.run(rawSlice, zlibLevel);
-									if (comp != null && comp.length < rawSlice.length)
+									if (useLz4)
 									{
-										payload = comp;
-										flags |= (useLz4 ? FLAG_LZ4 : FLAG_COMPRESSED);
+										var needCap = FastCodec.HEADER_BYTES + rawSlice.length;
+										if (lz4Scratch == null || lz4Scratch.length < needCap)
+											lz4Scratch = Bytes.alloc(needCap);
+										var written = FastCodec.compressInto(rawSlice, lz4Scratch);
+										if (written > 0 && written < rawSlice.length)
+										{
+											payload = lz4Scratch;
+											payloadLen = written;
+											flags |= FLAG_LZ4;
+										}
+									}
+									else
+									{
+										var comp:Bytes = Compress.run(rawSlice, zlibLevel);
+										if (comp != null && comp.length < rawSlice.length)
+										{
+											payload = comp;
+											payloadLen = comp.length;
+											flags |= FLAG_COMPRESSED;
+										}
 									}
 								}
 								catch (_:Dynamic) {}
@@ -8827,7 +8864,7 @@ class OnlineModSync
 
 							if (offset + n >= fileSize) flags |= FLAG_EOF;
 							seq++;
-							var pkt = buildChunkPacket(tidBytes, seq, idx, offset, fileSize, flags, payload);
+							var pkt = buildChunkPacketSlice(tidBytes, seq, idx, offset, fileSize, flags, payload, payloadLen);
 							if (!sendBinaryFn(pkt)) { ok = false; break; }
 
 							offset += n;
@@ -8926,9 +8963,13 @@ class OnlineModSync
 	}
 
 	static function buildChunkPacket(tidBytes:Bytes, seq:Int, fileIdx:Int, offset:Int, fileTotalSize:Int, flags:Int, payload:Bytes):Bytes
+		return buildChunkPacketSlice(tidBytes, seq, fileIdx, offset, fileTotalSize, flags, payload, payload != null ? payload.length : 0);
+
+	static function buildChunkPacketSlice(tidBytes:Bytes, seq:Int, fileIdx:Int, offset:Int, fileTotalSize:Int, flags:Int, payload:Bytes, payloadLen:Int):Bytes
 	{
+		var safeLen = (payload != null && payloadLen > 0) ? Std.int(Math.min(payloadLen, payload.length)) : 0;
 		var headerLen:Int = 2 + tidBytes.length + 17;
-		var out = Bytes.alloc(headerLen + payload.length);
+		var out = Bytes.alloc(headerLen + safeLen);
 		var p = 0;
 		out.set(p++, MAGIC_MOD_CHUNK);
 		out.set(p++, tidBytes.length);
@@ -8940,15 +8981,16 @@ class OnlineModSync
 		writeU32BE(out, p, offset); p += 4;
 		writeU32BE(out, p, fileTotalSize); p += 4;
 		out.set(p++, flags);
-		if (payload.length > 0)
-			out.blit(p, payload, 0, payload.length);
+		if (safeLen > 0)
+			out.blit(p, payload, 0, safeLen);
 		return out;
 	}
 
-	static function buildBundlePacket(tidBytes:Bytes, seq:Int, flags:Int, payload:Bytes):Bytes
+	static function buildBundlePacketSlice(tidBytes:Bytes, seq:Int, flags:Int, payload:Bytes, payloadLen:Int):Bytes
 	{
+		var safeLen = (payload != null && payloadLen > 0) ? Std.int(Math.min(payloadLen, payload.length)) : 0;
 		var headerLen:Int = 2 + tidBytes.length + 5;
-		var out = Bytes.alloc(headerLen + payload.length);
+		var out = Bytes.alloc(headerLen + safeLen);
 		var p = 0;
 		out.set(p++, MAGIC_MOD_BUNDLE);
 		out.set(p++, tidBytes.length);
@@ -8957,8 +8999,8 @@ class OnlineModSync
 
 		writeU32BE(out, p, seq); p += 4;
 		out.set(p++, flags);
-		if (payload.length > 0)
-			out.blit(p, payload, 0, payload.length);
+		if (safeLen > 0)
+			out.blit(p, payload, 0, safeLen);
 		return out;
 	}
 

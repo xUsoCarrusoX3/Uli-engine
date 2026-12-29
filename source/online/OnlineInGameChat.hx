@@ -1334,17 +1334,18 @@ class OnlineInGameChat extends FlxGroup
 		}
 		if (feedEmptyTxt != null) feedEmptyTxt.visible = false;
 
-		// Concept A crystal bubbles inside the stream area (bottom-up newest 3 entries visible cleanly)
+		// Concept A crystal bubbles inside the stream area (bottom-up newest messages, full wrapped text)
 		var streamTop:Float = drawerY + 54;
 		var streamBot:Float = drawerY + 226;
-		var maxScroll:Int = Std.int(Math.max(0, curCount - 3));
+		var maxScroll:Int = Std.int(Math.max(0, curCount - 1));
 		if (_feedScrollOffset < 0) _feedScrollOffset = 0;
 		if (_feedScrollOffset > maxScroll) _feedScrollOffset = maxScroll;
 		var endIdx:Int = curCount - _feedScrollOffset;
-		var startIdx:Int = Std.int(Math.max(0, endIdx - 3));
+		var startIdx:Int = Std.int(Math.max(0, endIdx - 6));
 
 		var curY:Float = streamBot;
 		var idx:Int = endIdx - 1;
+		var drawnAny:Bool = false;
 		while (idx >= startIdx)
 		{
 			var entry = OnlineManager.chatLog[idx];
@@ -1357,47 +1358,92 @@ class OnlineInGameChat extends FlxGroup
 			var parsed = OnlineEmojiUtil.extractEmojis(rawTxt, 4);
 			var body:String = parsed.cleanText.trim();
 			var emojiCount:Int = parsed.emojiIds.length;
-			var emojiW:Float = emojiCount * 21.0;
 
 			if (isSys)
 			{
-				var sysH:Float = 24;
-				curY -= sysH + 4;
-				if (curY < streamTop) break;
-				var st = new FlxText(drawerX + 18, curY + 4, drawerW - 36, '• ' + body, 11);
+				var st = new FlxText(drawerX + 18, 0, drawerW - 36, '• ' + body, 11);
 				st.setFormat(Paths.font('loadScreen.ttf'), 11, 0xFFCBD5E1, CENTER);
+				st.wordWrap = true;
 				st.antialiasing = true;
 				st.scrollFactor.set();
 				st.cameras = [cam];
+				st.drawFrame(true);
+				var sysH:Float = Math.max(22, Math.ceil(st.height) + 6);
+				curY -= sysH + 4;
+				if (drawnAny && curY < streamTop)
+				{
+					try { st.destroy(); } catch (_:Dynamic) {}
+					break;
+				}
+				if (curY < streamTop) curY = streamTop;
+				st.y = curY + 3;
 				feedRowsGroup.add(st);
+				drawnAny = true;
 				continue;
 			}
 
-			var bubH:Int = 34;
 			var nameH:Float = isMe ? 2 : 16;
-			curY -= (bubH + nameH + 6);
-			if (curY < streamTop) break;
+			var maxTextW:Float = drawerW - 82;
 
-			var dispBody:String = body;
-			if (dispBody.length > 36) dispBody = dispBody.substr(0, 35).trim() + '…';
-
-			// Measure real rendered pixel width so bubbles hug "t", "jaja", and emoji-only messages tightly!
+			// Measure real rendered pixel width & wrap long messages cleanly instead of truncating at 36 chars.
 			var mt:FlxText = null;
 			var realTextW:Float = 0;
-			if (dispBody.length > 0)
+			var realTextH:Float = 0;
+			var isMultiLine:Bool = false;
+			if (body.length > 0)
 			{
-				mt = new FlxText(0, 0, drawerW - 88, dispBody, 12);
+				mt = new FlxText(0, 0, 0, body, 12);
 				mt.setFormat(Paths.font('loadScreen.ttf'), 12, 0xFFF8FAFF, LEFT);
 				mt.wordWrap = false;
+				mt.autoSize = true;
 				mt.antialiasing = true;
 				mt.scrollFactor.set();
 				mt.cameras = [cam];
 				mt.drawFrame(true);
-				realTextW = (mt.textField != null && mt.textField.textWidth > 0) ? (mt.textField.textWidth + 4) : (dispBody.length * 6.8);
+				var singleW:Float = (mt.textField != null && mt.textField.textWidth > 0)
+					? Math.ceil(mt.textField.textWidth + 4)
+					: Math.ceil(body.length * 6.8);
+				if (singleW > maxTextW)
+				{
+					mt.autoSize = false;
+					mt.wordWrap = true;
+					mt.fieldWidth = maxTextW;
+					mt.drawFrame(true);
+					isMultiLine = true;
+					realTextW = (mt.textField != null && mt.textField.textWidth > 0)
+						? Math.min(maxTextW, Math.ceil(mt.textField.textWidth + 4))
+						: maxTextW;
+				}
+				else
+				{
+					mt.autoSize = false;
+					mt.fieldWidth = Math.max(8, singleW);
+					mt.drawFrame(true);
+					realTextW = singleW;
+				}
+				realTextH = Math.ceil(mt.height);
 			}
-			var emojiGap:Float = (dispBody.length > 0 && emojiCount > 0) ? 6.0 : 0.0;
 			var rawEmojiSpan:Float = (emojiCount > 0) ? (emojiCount * 18 + (emojiCount - 1) * 3) : 0;
-			var bubW:Int = Std.int(Math.max(46, Math.min(drawerW - 56, Math.ceil(realTextW + emojiGap + rawEmojiSpan + 26))));
+			var emojiGap:Float = (body.length > 0 && emojiCount > 0) ? 6.0 : 0.0;
+			var inlineEmojis:Bool = (body.length > 0 && emojiCount > 0 && !isMultiLine && (realTextW + emojiGap + rawEmojiSpan <= maxTextW));
+			var contentW:Float = (body.length == 0)
+				? rawEmojiSpan
+				: (inlineEmojis ? (realTextW + emojiGap + rawEmojiSpan) : Math.max(realTextW, rawEmojiSpan));
+			var contentH:Float = (body.length == 0)
+				? 18
+				: (inlineEmojis ? Math.max(realTextH, 18) : (realTextH + (emojiCount > 0 ? 22 : 0)));
+			var bubW:Int = Std.int(Math.max(46, Math.min(drawerW - 56, Math.ceil(contentW) + 26)));
+			var bubH:Int = Std.int(Math.max(34, Math.ceil(contentH) + 16));
+			var maxBubH:Int = Std.int(Math.max(34, streamBot - streamTop - nameH - 4));
+			if (!drawnAny && bubH > maxBubH) bubH = maxBubH;
+
+			curY -= (bubH + nameH + 6);
+			if (drawnAny && curY < streamTop)
+			{
+				if (mt != null) try { mt.destroy(); } catch (_:Dynamic) {}
+				break;
+			}
+			if (curY < streamTop) curY = streamTop;
 			var bubX:Float = isMe ? (drawerX + drawerW - 16 - bubW) : (drawerX + 16);
 			var bubY:Float = curY + nameH;
 
@@ -1428,14 +1474,19 @@ class OnlineInGameChat extends FlxGroup
 			if (mt != null)
 			{
 				var contentX:Float = bubX + 13;
-				mt.setPosition(contentX, bubY + 9);
+				var textY:Float = (isMultiLine || (emojiCount > 0 && !inlineEmojis)) ? (bubY + 8) : (bubY + Math.round((bubH - realTextH) * 0.5));
+				mt.setPosition(contentX, textY);
 				feedRowsGroup.add(mt);
 			}
 
 			if (emojiCount > 0)
 			{
-				var ex:Float = (mt == null) ? (bubX + (bubW - rawEmojiSpan) * 0.5) : (bubX + 13 + realTextW + emojiGap);
-				var ey:Float = bubY + (bubH - 18) * 0.5;
+				var ex:Float = (mt == null)
+					? (bubX + (bubW - rawEmojiSpan) * 0.5)
+					: (inlineEmojis ? (bubX + 13 + realTextW + emojiGap) : (bubX + 13));
+				var ey:Float = (mt == null || inlineEmojis)
+					? (bubY + (bubH - 18) * 0.5)
+					: (bubY + 8 + realTextH + 4);
 				for (eid in parsed.emojiIds)
 				{
 					var eg = OnlineEmojiUtil.getEmojiGraphic(eid, 18);
@@ -1449,6 +1500,7 @@ class OnlineInGameChat extends FlxGroup
 					}
 				}
 			}
+			drawnAny = true;
 		}
 	}
 
@@ -1574,7 +1626,7 @@ class OnlineInGameChat extends FlxGroup
 			if (FlxG.mouse.wheel != 0)
 			{
 				var mp = FlxG.mouse.getScreenPosition(cam);
-				if (mp.x >= drawerX + 12 && mp.x <= drawerX + drawerW - 12 && mp.y >= drawerY + 42 && mp.y <= drawerY + 194)
+				if (mp.x >= drawerX + 12 && mp.x <= drawerX + drawerW - 12 && mp.y >= drawerY + 42 && mp.y <= drawerY + 226)
 				{
 					_feedScrollOffset += (FlxG.mouse.wheel > 0 ? 1 : -1);
 					refreshFeed();

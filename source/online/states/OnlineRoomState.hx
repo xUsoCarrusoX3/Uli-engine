@@ -6120,9 +6120,11 @@ class OnlineRoomState extends MusicBeatState
 		{
 			var pr = OnlineManager.pendingModPrompt;
 			if (pr == null || pr.mirrorUrl == null || pr.mirrorUrl.length == 0) return;
-			var isDrive = online.mods.GameBananaClient.isGoogleDriveUrl(pr.mirrorUrl);
-			var mId = isDrive ? 0 : online.mods.GameBananaClient.extractModIdFromUrl(pr.mirrorUrl);
-			if (!isDrive && mId <= 0)
+			var isDriveFolder = online.mods.GameBananaClient.isGoogleDriveFolderUrl(pr.mirrorUrl);
+			var isDriveFile = !isDriveFolder && online.mods.GameBananaClient.isGoogleDriveUrl(pr.mirrorUrl);
+			var isMediaFire = !isDriveFolder && !isDriveFile && online.mods.GameBananaClient.isMediaFireUrl(pr.mirrorUrl);
+			var mId = (isDriveFolder || isDriveFile || isMediaFire) ? 0 : online.mods.GameBananaClient.extractModIdFromUrl(pr.mirrorUrl);
+			if (!isDriveFolder && !isDriveFile && !isMediaFire && mId <= 0)
 			{
 				OnlineManager.triggerDirectFallbackFromMirror('unsupported link');
 				return;

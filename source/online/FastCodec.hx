@@ -9,13 +9,22 @@ import haxe.io.Bytes;
 #include <vector>
 
 namespace uli_fast_codec {
-	static const uint32_t HASH_LOG = 12;
+#if defined(__ANDROID__) || defined(ANDROID) || defined(IPHONE) || defined(HX_ANDROID)
+	static const uint32_t HASH_LOG = 12; // 16 KB stack on mobile
+#else
+	static const uint32_t HASH_LOG = 14; // 64 KB stack on desktop (better ratio on 320 KB bundles)
+#endif
 	static const uint32_t HASH_SIZE = (1u << HASH_LOG);
 	static const uint32_t MAX_DIST = 65535u;
 	static const size_t MIN_MATCH = 4u;
 	static const size_t LAST_LITERALS = 5u;
 	static const size_t MF_LIMIT = 12u;
 
+	static inline uint64_t read64(const uint8_t* p) {
+		uint64_t v;
+		std::memcpy(&v, p, 8);
+		return v;
+	}
 	static inline uint32_t read32(const uint8_t* p) {
 		uint32_t v;
 		std::memcpy(&v, p, 4);
@@ -34,7 +43,7 @@ namespace uli_fast_codec {
 	}
 
 	// Standard LZ4 block encoder with 8-byte ULZ4 + u32le rawLen header.
-	// Stack-local hash table (16 KB): zero global mutable state, zero atomics, safe on Android 32-bit.
+	// Stack-local hash table: zero global mutable state, zero atomics, safe on Android 32-bit.
 	static int compressBlock(const uint8_t* src, int srcLen, uint8_t* dst, int dstCap) {
 		if (!src || !dst || srcLen < 64 || dstCap < 8 + srcLen) return 0;
 
@@ -60,6 +69,7 @@ namespace uli_fast_codec {
 		uint8_t* op = dst + 8;
 		uint8_t* olimit = dst + srcLen; // fail early if output cannot beat raw size
 
+		uint32_t searchMatchNb = 1u << 6;
 		ip++;
 		while (ip < mflimit) {
 			uint32_t h = hash4(read32(ip));
@@ -69,9 +79,12 @@ namespace uli_fast_codec {
 
 			const uint8_t* ref = src + refIdx;
 			if (curIdx <= refIdx || (curIdx - refIdx) > MAX_DIST || read32(ref) != read32(ip)) {
-				ip++;
+				uint32_t step = searchMatchNb++ >> 6;
+				if ((size_t)(mflimit - ip) <= (size_t)step) break;
+				ip += step;
 				continue;
 			}
+			searchMatchNb = 1u << 6;
 
 			// Emit literal run
 			size_t litLen = (size_t)(ip - anchor);
@@ -98,9 +111,13 @@ namespace uli_fast_codec {
 			write16(op, dist);
 			op += 2;
 
-			// Extend match
+			// Extend match (8 bytes per step, then trailing bytes)
 			const uint8_t* mStart = ip + MIN_MATCH;
 			const uint8_t* rCur = ref + MIN_MATCH;
+			while ((size_t)(matchlimit - mStart) >= 8u && read64(mStart) == read64(rCur)) {
+				mStart += 8;
+				rCur += 8;
+			}
 			while (mStart < matchlimit && *mStart == *rCur) {
 				mStart++;
 				rCur++;
@@ -207,6 +224,14 @@ namespace uli_fast_codec {
 			if (matchLen > (size_t)(oend - op)) return -1;
 
 			const uint8_t* match = op - dist;
+			if (dist >= 8u) {
+				while (matchLen >= 8u) {
+					std::memcpy(op, match, 8u);
+					op += 8u;
+					match += 8u;
+					matchLen -= 8u;
+				}
+			}
 			while (matchLen-- > 0) {
 				*op++ = *match++;
 			}
@@ -226,16 +251,33 @@ class FastCodec
 {
 	public static inline final HEADER_BYTES:Int = 8;
 
+	/**
+	 * Compresses src directly into caller-owned dst (must be >= HEADER_BYTES + src.length bytes).
+	 * Returns bytes written (> 0 && < src.length), or 0 if incompressible / invalid.
+	 */
+	public static function compressInto(src:Bytes, dst:Bytes):Int
+	{
+		if (src == null || dst == null || src.length < 64) return 0;
+		var cap:Int = HEADER_BYTES + src.length;
+		if (dst.length < cap) return 0;
+		#if cpp
+		var written:Int = untyped __cpp__(
+			'uli_fast_codec::compressBlock((const uint8_t*){0}->b->getBase(), {1}, (uint8_t*){2}->b->getBase(), {3})',
+			src, src.length, dst, dst.length
+		);
+		return (written > 0 && written < src.length) ? written : 0;
+		#else
+		return 0;
+		#end
+	}
+
 	public static function compress(src:Bytes):Bytes
 	{
 		if (src == null || src.length < 64) return null;
 		#if cpp
 		var cap:Int = HEADER_BYTES + src.length;
 		var tmp:Bytes = Bytes.alloc(cap);
-		var written:Int = untyped __cpp__(
-			'uli_fast_codec::compressBlock((const uint8_t*){0}->b->getBase(), {1}, (uint8_t*){2}->b->getBase(), {3})',
-			src, src.length, tmp, cap
-		);
+		var written:Int = compressInto(src, tmp);
 		if (written <= 0 || written >= src.length) return null;
 		return tmp.sub(0, written);
 		#else

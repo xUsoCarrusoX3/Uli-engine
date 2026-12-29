@@ -100,7 +100,7 @@ class OnlineReportSubState extends MusicBeatSubstate
 		curY += 20;
 
 		var ph = isUser
-			? tr('online_report_reason_ph', 'Spam, harassment, cheating...')
+			? tr('online_report_reason_ph', "e.g. He's using a FP farm chart and exploits...")
 			: tr('online_report_bug_ph', 'What happened, mod/song name, steps...');
 		_reasonField = OnlineUiKit.themeInput(new MiuixInputField(mx + 28, curY, innerW, 44, '', ph, 13, _camModal));
 		_reasonField.maxLength = 380;

@@ -1602,30 +1602,16 @@ class OnlineHubState extends MusicBeatState
 
 		_modalGroup.add(OnlineUiKit.makeModalBackdrop(0xB8000000, 1.0, _camModal));
 		var mw = 520;
-		var mh = 304;
+		var mh = 250;
 		var mx = FlxG.width * 0.5 - mw * 0.5;
 		var my = FlxG.height * 0.5 - mh * 0.5;
 		_modalGroup.add(MiuixUI.makeRoundedSprite(mx, my, mw, mh, OnlineUiKit.isDarkMode ? 0xF4151A28 : 0xFAFFFFFF, 20, 0x38FFFFFF, 1.0, _camModal));
 		_modalGroup.add(makeTxt(mx + 28, my + 22, mw - 56, txt('Report Score / Replay', 'Reportar Puntaje / Replay'), 18, textPrimary(), true, LEFT, _camModal));
 		_modalGroup.add(makeTxt(mx + 28, my + 54, mw - 56, targetLabel, 12, 0xFFFCA5A5, true, LEFT, _camModal));
+		_modalGroup.add(makeTxt(mx + 28, my + 84, mw - 56, txt('Write your reason (min 3 chars)', 'Escribe el motivo (mín. 3 letras)'), 11, textSecondary(), false, LEFT, _camModal));
 
-		var presets = [
-			txt('Bot / Cheat', 'Bot / Trampa'),
-			txt('Edited Chart', 'Chart editado'),
-			txt('Exploit / Bug', 'Exploit / Bug')
-		];
-		var rx = mx + 28;
-		for (pr in presets)
-		{
-			var capPr = pr;
-			_modalGroup.add(makeModalBtn(rx, my + 88, 146, 30, pr, function()
-			{
-				if (_reportReasonInput != null) _reportReasonInput.text = capPr;
-			}, surfaceInset(), surfaceHover(), textPrimary()));
-			rx += 156;
-		}
-
-		_reportReasonInput = new MiuixInputField(mx + 28, my + 134, mw - 56, 44, '', txt('Explain why you are reporting this play...', 'Explica por qué reportas esta partida...'), 12, _camModal);
+		_reportReasonInput = new MiuixInputField(mx + 28, my + 108, mw - 56, 44, '', txt("e.g. He's using a FP farm chart and exploits...", 'ej. Usa un chart farm de FP y exploits...'), 12, _camModal);
+		_reportReasonInput.maxLength = 300;
 		_modalGroup.add(_reportReasonInput);
 
 		var by = my + mh - 58;

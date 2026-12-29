@@ -1324,14 +1324,17 @@ class OnlineManager
 
 	public static function getAllowCharSwap():Bool
 	{
-		return false;
+		return backend.ClientPrefs.data != null && backend.ClientPrefs.data.onlineAllowCharSwap == true;
 	}
 
 	public static function setAllowCharSwap(allow:Bool)
 	{
-		backend.ClientPrefs.data.onlineAllowCharSwap = false;
-		backend.ClientPrefs.saveSettings();
-		if (connected) sendJson({t: 'setSkin', skin: getSkin(), allowCharSwap: false, muteSingSounds: getMuteOwnSingSounds()});
+		if (backend.ClientPrefs.data != null)
+		{
+			backend.ClientPrefs.data.onlineAllowCharSwap = allow;
+			backend.ClientPrefs.saveSettings();
+		}
+		if (connected) sendJson({t: 'setSkin', skin: getSkin(), allowCharSwap: allow, muteSingSounds: getMuteOwnSingSounds()});
 	}
 
 	public static inline function getMuteOwnSingSounds():Bool
@@ -1609,6 +1612,7 @@ class OnlineManager
 		{
 			if (row != null && row.bfSide == bfSide && row.slotIndex == 0)
 			{
+				if (row.id == myId && getAllowCharSwap()) continue;
 				var hasSkin:Bool = (row.skin != null && row.skin.trim().length > 0);
 				if (hasSkin && shouldDisplayPlayerSkin(row.id))
 					return true;
@@ -3753,9 +3757,20 @@ class OnlineManager
 			online.mods.GameBananaClient.startBackgroundDownload(mirrorDlUrl, autoPrompt.modFolder + '.zip', autoPrompt.modTitle, mirrorUrl, onMirrorInstalled, fallbackToP2P);
 			return;
 		}
+		if (online.mods.GameBananaClient.isGoogleDriveFolderUrl(mirrorUrl))
+		{
+			online.mods.GameBananaClient.startGoogleDriveFolderDownload(mirrorUrl, autoPrompt.modTitle, onMirrorInstalled, fallbackToP2P);
+			return;
+		}
 		if (online.mods.GameBananaClient.isGoogleDriveUrl(mirrorUrl))
 		{
 			online.mods.GameBananaClient.startGoogleDriveDownload(mirrorUrl, autoPrompt.modTitle, onMirrorInstalled, fallbackToP2P);
+			return;
+		}
+		if (online.mods.GameBananaClient.isMediaFireUrl(mirrorUrl))
+		{
+			// MediaFire needs an interactive user click in the isolated browser; never pop a surprise window mid-room.
+			fallbackToP2P('manual browser mirror — use Mirror button');
 			return;
 		}
 		var mId = online.mods.GameBananaClient.extractModIdFromUrl(mirrorUrl);
