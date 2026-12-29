@@ -456,6 +456,7 @@ class GameBananaBrowserState extends MusicBeatState
 
 	function onModInstalled(folderName:String)
 	{
+		if (FlxG.state != this || _toastTxt == null || !_toastTxt.exists) return;
 		_toastTxt.text = 'Installed: $folderName';
 		_toastTimer = 4.5;
 	}
