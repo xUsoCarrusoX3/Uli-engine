@@ -60,7 +60,7 @@ class FreeplayState extends MusicBeatState
 	public static var skipHeavyCleanupOnExit:Bool = false;
 	public static var onlineSelectMode:Bool = false;
 	public static var modchartSelectMode:Bool = false;
-	public static var pendingHubReplay:{song:String, difficulty:String, chartHash:String, replay:Dynamic} = null;
+	public static var pendingHubReplay:{song:String, difficulty:String, chartHash:String, replay:Dynamic, ?modUrl:String, ?scoreObj:Dynamic} = null;
 
 	static inline function isPickerSelectMode():Bool
 	{
@@ -1346,8 +1346,25 @@ class FreeplayState extends MusicBeatState
 			var wantSong:String = (hubReq.song != null) ? backend.Paths.formatToSongPath(hubReq.song) : '';
 			var wantSongNorm:String = StringTools.replace(StringTools.replace(wantSong, '-', ''), '_', '').toLowerCase();
 			var wantDiff:String = (hubReq.difficulty != null) ? StringTools.trim(hubReq.difficulty).toLowerCase() : '';
+			var wantHash:String = (hubReq.chartHash != null) ? StringTools.trim(hubReq.chartHash).toLowerCase() : '';
+			if (wantHash.length != 64 && hubReq.replay != null)
+			{
+				var rH:Dynamic = Reflect.hasField(hubReq.replay, 'chartHash') ? Reflect.field(hubReq.replay, 'chartHash')
+					: (Reflect.hasField(hubReq.replay, 'chart_hash') ? Reflect.field(hubReq.replay, 'chart_hash') : null);
+				if (rH != null) wantHash = StringTools.trim(Std.string(rH)).toLowerCase();
+			}
+			var requireHash:Bool = (wantHash.length == 64);
+
 			var matchedIdx:Int = -1;
 			var matchedDiffIdx:Int = -1;
+			var hashMatchIdx:Int = -1;
+			var hashMatchDiffIdx:Int = -1;
+			var prevSelOuter = curSelected;
+			var prevModOuter = Mods.currentModDirectory;
+			var prevWeekOuter = PlayState.storyWeek;
+			var prevDiffListOuter = (backend.Difficulty.list != null) ? backend.Difficulty.list.copy() : null;
+			var prevVtOuter = backend.VSliceModCompat.activeVoiceTrack;
+
 			if (wantSongNorm.length > 0 && songs != null && songs.length > 0)
 			{
 				for (si in 0...songs.length)
@@ -1355,51 +1372,131 @@ class FreeplayState extends MusicBeatState
 					if (songs[si] == null || songs[si].isRandom) continue;
 					var curSlug:String = backend.Paths.formatToSongPath(songs[si].songName);
 					var curNorm:String = StringTools.replace(StringTools.replace(curSlug, '-', ''), '_', '').toLowerCase();
-					if (curSlug == wantSong || curNorm == wantSongNorm)
+					if (curSlug != wantSong && curNorm != wantSongNorm) continue;
+
+					if (matchedIdx < 0) matchedIdx = si;
+					curSelected = si;
+					Mods.currentModDirectory = (songs[si].folder != null) ? songs[si].folder : '';
+					PlayState.storyWeek = songs[si].week;
+					backend.VSliceModCompat.activeVoiceTrack = '';
+					try
 					{
-						if (matchedIdx < 0) matchedIdx = si;
-						if (wantDiff.length > 0)
+						backend.Difficulty.loadFromWeek();
+					}
+					catch (_:Dynamic) {}
+
+					var candDiffs = (backend.Difficulty.list != null && backend.Difficulty.list.length > 0) ? backend.Difficulty.list : ['Normal'];
+					var preferredDi:Int = -1;
+					if (wantDiff.length > 0)
+					{
+						for (di in 0...candDiffs.length)
 						{
-							var prevSel = curSelected;
-							curSelected = si;
-							var prevMod = Mods.currentModDirectory;
-							var prevWeek = PlayState.storyWeek;
-							Mods.currentModDirectory = (songs[si].folder != null) ? songs[si].folder : '';
-							PlayState.storyWeek = songs[si].week;
+							if (StringTools.trim(candDiffs[di]).toLowerCase() == wantDiff)
+							{
+								preferredDi = di;
+								if (matchedDiffIdx < 0)
+								{
+									matchedIdx = si;
+									matchedDiffIdx = di;
+								}
+								break;
+							}
+						}
+					}
+
+					if (requireHash)
+					{
+						var tryOrder:Array<Int> = [];
+						if (preferredDi >= 0) tryOrder.push(preferredDi);
+						for (di in 0...candDiffs.length)
+							if (di != preferredDi) tryOrder.push(di);
+
+						var isCneCand:Bool = (songs[si].folder != null && songs[si].folder.length > 0
+							&& backend.CNECompact.isActive()
+							&& backend.CNECompact.isCodenameSong(songs[si].folder, songs[si].songName));
+						for (di in tryOrder)
+						{
+							var candHash:String = '';
 							try
 							{
-								backend.Difficulty.loadFromWeek();
-							}
-							catch (_:Dynamic) {}
-							PlayState.storyWeek = prevWeek;
-							Mods.currentModDirectory = prevMod;
-							if (backend.Difficulty.list != null)
-							{
-								for (di in 0...backend.Difficulty.list.length)
+								if (isCneCand)
 								{
-									if (StringTools.trim(backend.Difficulty.list[di]).toLowerCase() == wantDiff)
+									var dName:String = backend.Difficulty.getString(di, false);
+									if (dName == null || dName.trim().length == 0) dName = 'normal';
+									var cChart = backend.CNECompact.loadChartForPlay(songs[si].folder, songs[si].songName, dName);
+									if (cChart != null)
 									{
-										matchedIdx = si;
-										matchedDiffIdx = di;
-										break;
+										var cCanon = backend.CNECompact.toCanonicalSwagSong(cChart);
+										if (cCanon != null)
+											candHash = online.competitive.ChartHasher.hashChart(cCanon, 0, 0, true).hash.toLowerCase();
 									}
 								}
+								else
+								{
+									var sLow:String = backend.Paths.formatToSongPath(songs[si].songName);
+									var poop:String = backend.Highscore.formatSong(sLow, di);
+									var loaded = backend.Song.getChart(poop, sLow);
+									if (loaded != null)
+										candHash = online.competitive.ChartHasher.hashChart(loaded, backend.ManiaUtil.getKeyCount(loaded), 0, true).hash.toLowerCase();
+								}
 							}
-							curSelected = prevSel;
-							if (matchedDiffIdx >= 0) break;
+							catch (_:Dynamic) {}
+							if (candHash == wantHash)
+							{
+								hashMatchIdx = si;
+								hashMatchDiffIdx = di;
+								break;
+							}
 						}
-						else
-						{
-							break;
-						}
+						if (hashMatchIdx >= 0) break;
+					}
+					else if (wantDiff.length == 0 || matchedDiffIdx >= 0)
+					{
+						break;
 					}
 				}
 			}
-			if (matchedIdx >= 0 && hubReq.replay != null)
+
+			curSelected = prevSelOuter;
+			Mods.currentModDirectory = prevModOuter;
+			PlayState.storyWeek = prevWeekOuter;
+			if (prevDiffListOuter != null) backend.Difficulty.list = prevDiffListOuter;
+			backend.VSliceModCompat.activeVoiceTrack = prevVtOuter;
+
+			if (requireHash && hashMatchIdx < 0)
 			{
-				curSelected = matchedIdx;
+				online.competitive.CompetitiveReplay.pendingPlayMode = false;
+				online.competitive.CompetitiveReplay.activeReplayData = null;
+				var fallbackSc:Dynamic = (hubReq.scoreObj != null) ? hubReq.scoreObj : {
+					song: hubReq.song,
+					difficulty: hubReq.difficulty,
+					chartHash: wantHash,
+					player: (hubReq.replay != null && hubReq.replay.player != null) ? Std.string(hubReq.replay.player) : ''
+				};
+				online.states.OnlineHubState.pendingMismatchModal = {
+					sc: fallbackSc,
+					modUrl: (hubReq.modUrl != null) ? hubReq.modUrl : '',
+					hadDifferentPort: (matchedIdx >= 0)
+				};
+				stopMusicPlay = true;
+				destroyFreeplayVocals();
+				MusicBeatState.switchState(new online.states.OnlineHubState(online.states.OnlineHubState.VIEW_CHART, '', wantHash, hubReq.song, hubReq.difficulty));
+				super.create();
+				return;
+			}
+
+			var launchIdx:Int = requireHash ? hashMatchIdx : matchedIdx;
+			var launchDiffIdx:Int = requireHash ? hashMatchDiffIdx : matchedDiffIdx;
+			if (launchIdx >= 0 && hubReq.replay != null)
+			{
+				curSelected = launchIdx;
 				changeSelection(0, false);
-				if (wantDiff.length > 0 && backend.Difficulty.list != null)
+				if (launchDiffIdx >= 0 && backend.Difficulty.list != null && launchDiffIdx < backend.Difficulty.list.length)
+				{
+					curDifficulty = launchDiffIdx;
+					changeDiff(0);
+				}
+				else if (wantDiff.length > 0 && backend.Difficulty.list != null)
 				{
 					for (di in 0...backend.Difficulty.list.length)
 					{
