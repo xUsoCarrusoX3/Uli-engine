@@ -391,7 +391,7 @@ class MusicBeatState extends FlxState
 			{
 				states.PlayState.seenCutscene = false;
 				states.PlayState.deathCounter = 0;
-				FlxG.sound.playMusic(Paths.music('freakyMenu'), 0.7);
+				Paths.playMenuMusic(0.7);
 			}
 			FlxTransitionableState.skipNextTransIn = true;
 			FlxTransitionableState.skipNextTransOut = true;

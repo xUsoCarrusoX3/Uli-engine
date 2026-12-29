@@ -26,6 +26,7 @@ import backend.Mods;
 @:access(openfl.display.BitmapData)
 @:access(openfl.display3D.textures.TextureBase)
 @:access(flixel.system.frontEnds.BitmapFrontEnd._cache)
+@:access(flixel.sound.FlxSound)
 class Paths
 {
 	inline public static var SOUND_EXT = #if web "mp3" #else "ogg" #end;
@@ -2744,4 +2745,164 @@ class Paths
 		spr.loadAtlasEx(folderOrImg, spriteJson, animationJson);
 	}
 	#end
+
+	static var _customMenuMusicPath:String = '';
+	static var _customMenuMusicSound:Sound = null;
+
+	public static function getCustomMenuMusicDir():String
+	{
+		#if sys
+		return mobile.StorageUtil.getModsDirectory() + 'CustomMusicMenu/';
+		#else
+		return '';
+		#end
+	}
+
+	public static function isSafeMenuMusicName(name:String):Bool
+	{
+		if (name == null) return false;
+		var s = name.trim();
+		if (s.length == 0 || s.length > 128) return false;
+		if (s.indexOf('..') >= 0 || s.indexOf('/') >= 0 || s.indexOf('\\') >= 0) return false;
+		for (i in 0...s.length)
+		{
+			var c = s.charCodeAt(i);
+			if (c < 32 || c == 127) return false;
+		}
+		return true;
+	}
+
+	public static function listMenuMusicOptions():Array<String>
+	{
+		var out:Array<String> = ['freakyMenu', 'None'];
+		#if sys
+		var dir = getCustomMenuMusicDir();
+		if (dir.length > 0)
+		{
+			try
+			{
+				if (FileSystem.exists(dir) && FileSystem.isDirectory(dir))
+				{
+					var found:Array<String> = [];
+					for (file in FileSystem.readDirectory(dir))
+					{
+						if (file == null || file.startsWith('.')) continue;
+						var low = file.toLowerCase();
+						if (!low.endsWith('.ogg') && !low.endsWith('.mp3')) continue;
+						var full = dir + file;
+						try { if (FileSystem.isDirectory(full)) continue; } catch (_:Dynamic) { continue; }
+						var dot = file.lastIndexOf('.');
+						if (dot <= 0) continue;
+						var clean = file.substr(0, dot).trim();
+						if (!isSafeMenuMusicName(clean) || clean == 'freakyMenu' || clean == 'None') continue;
+						if (!found.contains(clean)) found.push(clean);
+					}
+					found.sort(function(a, b) return a.toLowerCase() < b.toLowerCase() ? -1 : (a.toLowerCase() > b.toLowerCase() ? 1 : 0));
+					for (f in found) out.push(f);
+				}
+			}
+			catch (_:Dynamic) {}
+		}
+		#end
+		return out;
+	}
+
+	@:access(openfl.media.Sound)
+	static function disposeCustomMenuMusic():Void
+	{
+		var s = _customMenuMusicSound;
+		_customMenuMusicSound = null;
+		_customMenuMusicPath = '';
+		if (s == null) return;
+		try
+		{
+			if (s.__buffer != null)
+			{
+				disposeAudioBuffer(s.__buffer);
+				s.__buffer = null;
+			}
+		}
+		catch (_:Dynamic) {}
+		try { s.close(); } catch (_:Dynamic) {}
+	}
+
+	public static function playMenuMusic(volume:Float = 1.0, looped:Bool = true):Void
+	{
+		var chosen:String = (ClientPrefs.data != null && ClientPrefs.data.mainMenuMusic != null)
+			? ClientPrefs.data.mainMenuMusic.trim()
+			: 'freakyMenu';
+
+		if (chosen == 'None')
+		{
+			if (FlxG.sound.music != null)
+			{
+				try { FlxG.sound.music.stop(); } catch (_:Dynamic) {}
+				FlxG.sound.music.volume = 0;
+			}
+			disposeCustomMenuMusic();
+			return;
+		}
+
+		#if sys
+		if (chosen.length > 0 && chosen != 'freakyMenu' && isSafeMenuMusicName(chosen))
+		{
+			var dir = getCustomMenuMusicDir();
+			var pickedPath = '';
+			for (ext in ['.ogg', '.mp3'])
+			{
+				var cand = dir + chosen + ext;
+				try
+				{
+					if (FileSystem.exists(cand) && !FileSystem.isDirectory(cand))
+					{
+						pickedPath = cand;
+						break;
+					}
+				}
+				catch (_:Dynamic) {}
+			}
+			if (pickedPath.length > 0)
+			{
+				if (_customMenuMusicPath != pickedPath || _customMenuMusicSound == null)
+				{
+					if (FlxG.sound.music != null && FlxG.sound.music._sound == _customMenuMusicSound)
+					{
+						try { FlxG.sound.music.stop(); } catch (_:Dynamic) {}
+					}
+					disposeCustomMenuMusic();
+					try
+					{
+						var loaded = Sound.fromFile(pickedPath);
+						if (loaded != null)
+						{
+							_customMenuMusicSound = loaded;
+							_customMenuMusicPath = pickedPath;
+						}
+					}
+					catch (e:Dynamic)
+					{
+						trace('[Paths] Failed loading custom menu music "$pickedPath": $e');
+						disposeCustomMenuMusic();
+					}
+				}
+				if (_customMenuMusicSound != null)
+				{
+					FlxG.sound.playMusic(_customMenuMusicSound, volume, looped);
+					return;
+				}
+			}
+		}
+		#end
+
+		if (_customMenuMusicSound != null)
+		{
+			if (FlxG.sound.music != null && FlxG.sound.music._sound == _customMenuMusicSound)
+			{
+				try { FlxG.sound.music.stop(); } catch (_:Dynamic) {}
+			}
+			disposeCustomMenuMusic();
+		}
+		FlxG.sound.playMusic(music('freakyMenu'), volume, looped);
+	}
 }
+

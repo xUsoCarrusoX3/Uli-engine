@@ -251,7 +251,7 @@ class OnlineMenuState extends MusicBeatState
 		try
 		{
 			isPlayingLobbyTheme = false;
-			FlxG.sound.playMusic(Paths.music('freakyMenu'), 0.7, true);
+			Paths.playMenuMusic(0.7, true);
 			Conductor.bpm = 102;
 		}
 		catch (_:Dynamic) {}

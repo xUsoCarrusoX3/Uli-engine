@@ -165,6 +165,14 @@ class VisualsSettingsSubState extends BaseOptionsMenu
 		addOption(option);
 		option.onChange = onChangePauseMusic;
 
+		var option = new Option('Main Menu Music:',
+			"Choose the music for the Main Menu.\nPut .ogg or .mp3 files in mods/CustomMusicMenu/",
+			'mainMenuMusic',
+			STRING,
+			Paths.listMenuMusicOptions());
+		addOption(option);
+		option.onChange = onChangeMainMenuMusic;
+
 		#if DISCORD_ALLOWED
 		var option = new Option('Discord Rich Presence',
 			"Uncheck this to prevent accidental leaks, it will hide the Application from your \"Playing\" box on Discord",
@@ -260,6 +268,11 @@ class VisualsSettingsSubState extends BaseOptionsMenu
 		changedMusic = true;
 	}
 
+	function onChangeMainMenuMusic()
+	{
+		Paths.playMenuMusic(1, true);
+	}
+
 	function onChangeNoteSkin()
 	{
 		notes.forEachAlive(function(note:StrumNote) {
@@ -337,7 +350,7 @@ class VisualsSettingsSubState extends BaseOptionsMenu
 
 	override function destroy()
 	{
-		if(changedMusic && !OptionsState.onPlayState) FlxG.sound.playMusic(Paths.music('freakyMenu'), 1, true);
+		if(changedMusic && !OptionsState.onPlayState) Paths.playMenuMusic(1, true);
 		Note.globalRgbShaders = [];
 		super.destroy();
 	}

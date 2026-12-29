@@ -1286,7 +1286,7 @@ class ChartingState extends MusicBeatState implements PsychUIEventHandler.PsychU
 		clearCneSource();
 		PlayState.chartingMode = false;
 		MusicBeatState.switchState(new states.editors.MasterEditorMenu());
-		FlxG.sound.playMusic(Paths.music('freakyMenu'));
+		Paths.playMenuMusic();
 		FlxG.mouse.visible = false;
 	}
 

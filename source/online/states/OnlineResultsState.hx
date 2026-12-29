@@ -938,7 +938,7 @@ class OnlineResultsState extends MusicBeatState
 			{
 				if (FlxG.sound.music == null || !FlxG.sound.music.playing)
 				{
-					FlxG.sound.playMusic(Paths.music('freakyMenu'), 0.0);
+					Paths.playMenuMusic(0.0);
 					FlxG.sound.music.fadeIn(5.0, 0.0, 0.70);
 				}
 			}

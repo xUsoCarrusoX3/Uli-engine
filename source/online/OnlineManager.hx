@@ -2109,7 +2109,7 @@ class OnlineManager
 				if (onReturnLobby != null) onReturnLobby(discMsg);
 				else
 				{
-					FlxG.sound.playMusic(Paths.music('freakyMenu'));
+					Paths.playMenuMusic();
 					backend.MusicBeatState.switchState(new online.states.OnlineMenuState(discMsg));
 				}
 			}
@@ -5510,7 +5510,7 @@ class OnlineManager
 					}
 					else if (isInOnlineUi)
 					{
-						FlxG.sound.playMusic(Paths.music('freakyMenu'));
+						Paths.playMenuMusic();
 						backend.MusicBeatState.switchState(new online.states.OnlineMenuState(''));
 					}
 				}
@@ -5554,7 +5554,7 @@ class OnlineManager
 					onLeftRoom(kickReason);
 				else
 				{
-					FlxG.sound.playMusic(Paths.music('freakyMenu'));
+					Paths.playMenuMusic();
 					backend.MusicBeatState.switchState(new online.states.OnlineMenuState(kickReason));
 				}
 

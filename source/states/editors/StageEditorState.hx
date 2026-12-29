@@ -3715,7 +3715,7 @@ class StageEditorState extends MusicBeatState implements PsychUIEventHandler.Psy
 		else
 		{
 			MusicBeatState.switchState(new states.editors.MasterEditorMenu());
-			FlxG.sound.playMusic(Paths.music('freakyMenu'));
+			Paths.playMenuMusic();
 		}
 	}
 

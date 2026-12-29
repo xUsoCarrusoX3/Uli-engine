@@ -716,7 +716,7 @@ class GameOverSubstate extends MusicBeatSubstate
 		if (PlayState.instance != null && PlayState.instance.isVSliceSession()
 			&& substates.StickerTransitionSubState.tryStartTransition(this, function():flixel.FlxState {
 			Mods.loadTopMod();
-			FlxG.sound.playMusic(Paths.music('freakyMenu'));
+			Paths.playMenuMusic();
 			return PlayState.isStoryMode ? cast new StoryMenuState() : cast new FreeplayState();
 		}))
 		{
@@ -732,7 +732,7 @@ class GameOverSubstate extends MusicBeatSubstate
 		else
 			MusicBeatState.switchState(new FreeplayState());
 
-		FlxG.sound.playMusic(Paths.music('freakyMenu'));
+		Paths.playMenuMusic();
 	}
 
 	public function vsliceGoBack()

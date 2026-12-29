@@ -252,7 +252,7 @@ UI_mainbox = new PsychUIBox(FlxG.width - 340, FlxG.height - 265, 240, 215, ['Cha
 				if(!unsavedProgress)
 				{
 					MusicBeatState.switchState(new states.editors.MasterEditorMenu());
-					FlxG.sound.playMusic(Paths.music('freakyMenu'));
+					Paths.playMenuMusic();
 				}
 				else openSubState(new ExitConfirmationPrompt());
 			}

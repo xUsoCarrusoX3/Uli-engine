@@ -183,7 +183,7 @@ class OptionsState extends MusicBeatState
 						onPlayState = false;
 						backend.CNECompact.clearPendingSong();
 						Mods.loadTopMod();
-						FlxG.sound.playMusic(Paths.music('freakyMenu'));
+						Paths.playMenuMusic();
 						if (states.PlayState.isStoryMode)
 							MusicBeatState.switchState(new states.StoryMenuState());
 						else
@@ -203,7 +203,7 @@ class OptionsState extends MusicBeatState
 					states.PlayState.seenCutscene = false;
 					states.PlayState.isVSliceSongSession = false;
 					Mods.loadTopMod();
-					FlxG.sound.playMusic(Paths.music('freakyMenu'));
+					Paths.playMenuMusic();
 					if (states.PlayState.isStoryMode)
 						MusicBeatState.switchState(new states.StoryMenuState());
 					else

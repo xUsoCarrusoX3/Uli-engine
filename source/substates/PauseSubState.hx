@@ -538,7 +538,7 @@ menuItems = menuItemsOG;
 							backend.CNECompact.clearPendingSong();
 						online.OnlineManager.exitMatchToLobby();
 						online.OnlineManager.clearGameplayCallbacks();
-						FlxG.sound.playMusic(Paths.music('freakyMenu'));
+						Paths.playMenuMusic();
 						if (online.OnlineManager.connected && online.OnlineManager.room != null)
 							MusicBeatState.switchState(new online.states.OnlineRoomState());
 						else
@@ -568,7 +568,7 @@ menuItems = menuItemsOG;
 					online.OnlineManager.clearGameplayCallbacks();
 					online.OnlineManager.leaveRoom();
 					Mods.loadTopMod();
-					FlxG.sound.playMusic(Paths.music('freakyMenu'));
+					Paths.playMenuMusic();
 					MusicBeatState.switchState(new online.states.OnlineMenuState());
 				case 'Change Difficulty':
 					menuItems = difficultyChoices;
@@ -699,7 +699,7 @@ menuItems = menuItemsOG;
 						PlayState.instance.openSubState(new substates.StickerTransitionSubState(vsStickers, function():flixel.FlxState
 						{
 							Mods.loadTopMod();
-							FlxG.sound.playMusic(Paths.music('freakyMenu'));
+							Paths.playMenuMusic();
 							return goStory ? cast new StoryMenuState() : cast new FreeplayState();
 						}));
 						return;
@@ -708,11 +708,11 @@ menuItems = menuItemsOG;
 					if(PlayState.isStoryMode)
 					{
 						MusicBeatState.switchState(new StoryMenuState());
-						FlxG.sound.playMusic(Paths.music('freakyMenu'));
+						Paths.playMenuMusic();
 					}
 					else
 					{
-						FlxG.sound.playMusic(Paths.music('freakyMenu'));
+						Paths.playMenuMusic();
 						LoadingState.loadFreeplay();
 					}
 					PlayState.changedDifficulty = false;

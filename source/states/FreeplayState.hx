@@ -3252,7 +3252,7 @@ class FreeplayState extends MusicBeatState
 				player.playingMusic = false;
 				player.switchPlayMusic();
 
-				FlxG.sound.playMusic(Paths.music('freakyMenu'), 0);
+				Paths.playMenuMusic(0);
 				FlxTween.tween(FlxG.sound.music, {volume: 1}, 1);
 			}
 			else 
@@ -6464,7 +6464,7 @@ updateTexts(elapsed);
 
 		FlxG.autoPause = ClientPrefs.data.autoPause;
 		if ((FlxG.sound.music == null || !FlxG.sound.music.playing) && !stopMusicPlay)
-			FlxG.sound.playMusic(Paths.music('freakyMenu'));
+			Paths.playMenuMusic();
 	}	
 }
 

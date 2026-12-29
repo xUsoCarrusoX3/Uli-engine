@@ -135,7 +135,7 @@ class WeekEditorState extends MusicBeatState implements PsychUIEventHandler.Psyc
 			if(!unsavedProgress)
 			{
 				MusicBeatState.switchState(new MasterEditorMenu());
-				FlxG.sound.playMusic(Paths.music('freakyMenu'));
+				Paths.playMenuMusic();
 			}
 			else openSubState(new ExitConfirmationPrompt(function() unsavedProgress = false));
 		}, 54, 26);
@@ -416,7 +416,7 @@ class WeekEditorState extends MusicBeatState implements PsychUIEventHandler.Psyc
 				if(!unsavedProgress)
 				{
 					MusicBeatState.switchState(new MasterEditorMenu());
-					FlxG.sound.playMusic(Paths.music('freakyMenu'));
+					Paths.playMenuMusic();
 				}
 				else openSubState(new ExitConfirmationPrompt(function() unsavedProgress = false));
 			}
@@ -710,7 +710,7 @@ class WeekEditorFreeplayState extends MusicBeatState implements PsychUIEventHand
 				if(!WeekEditorState.unsavedProgress)
 				{
 					MusicBeatState.switchState(new MasterEditorMenu());
-					FlxG.sound.playMusic(Paths.music('freakyMenu'));
+					Paths.playMenuMusic();
 				}
 				else openSubState(new ExitConfirmationPrompt());
 			}

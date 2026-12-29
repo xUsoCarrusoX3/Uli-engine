@@ -145,7 +145,7 @@ class OnlineServerUpdateSubState extends MusicBeatSubstate
 		}
 		else
 		{
-			FlxG.sound.playMusic(Paths.music('freakyMenu'));
+			Paths.playMenuMusic();
 			backend.MusicBeatState.switchState(new MainMenuState());
 		}
 	}

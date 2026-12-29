@@ -15808,7 +15808,7 @@ class CneSession {
 				stopAllAudio();
 				CNECompact.clearPendingSong();
 				online.OnlineManager.clearGameplayCallbacks();
-				FlxG.sound.playMusic(Paths.music('freakyMenu'));
+				Paths.playMenuMusic();
 				MusicBeatState.switchState(new online.states.OnlineMenuState(''));
 			}
 		};
@@ -15847,7 +15847,7 @@ class CneSession {
 			stopAllAudio();
 			CNECompact.clearPendingSong();
 			online.OnlineManager.clearGameplayCallbacks();
-			FlxG.sound.playMusic(Paths.music('freakyMenu'));
+			Paths.playMenuMusic();
 			if (online.OnlineManager.connected && online.OnlineManager.room != null)
 				MusicBeatState.switchState(new online.states.OnlineRoomState());
 			else
@@ -18014,7 +18014,7 @@ class CneSession {
 		var exitCne = function():Void {
 			states.PlayState.chartingMode = false;
 			CNECompact.clearPendingSong();
-			FlxG.sound.playMusic(Paths.music('freakyMenu'));
+			Paths.playMenuMusic();
 			if (states.PlayState.isStoryMode)
 				MusicBeatState.switchState(new states.StoryMenuState());
 			else
@@ -19481,7 +19481,7 @@ class CneGameOverSubState extends MusicBeatSubstate {
 				if (FlxG.sound.music != null) FlxG.sound.music.stop();
 				if (lossSFX != null) lossSFX.stop();
 				CNECompact.clearPendingSong();
-				FlxG.sound.playMusic(Paths.music('freakyMenu'));
+				Paths.playMenuMusic();
 				if (states.PlayState.isStoryMode)
 					MusicBeatState.switchState(new states.StoryMenuState());
 				else

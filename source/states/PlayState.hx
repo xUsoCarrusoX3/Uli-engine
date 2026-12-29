@@ -6550,7 +6550,7 @@ class PlayState extends MusicBeatState
 				if (FlxG.sound.music != null) FlxG.sound.music.stop();
 				if (vocals != null) vocals.stop();
 				if (opponentVocals != null) opponentVocals.stop();
-				FlxG.sound.playMusic(Paths.music('freakyMenu'));
+				Paths.playMenuMusic();
 				MusicBeatState.switchState(new online.states.OnlineMenuState(''));
 			}
 		};
@@ -6572,7 +6572,7 @@ class PlayState extends MusicBeatState
 			if (vocals != null) vocals.stop();
 			if (opponentVocals != null) opponentVocals.stop();
 			online.OnlineManager.clearGameplayCallbacks();
-			FlxG.sound.playMusic(Paths.music('freakyMenu'));
+			Paths.playMenuMusic();
 			if (online.OnlineManager.connected && online.OnlineManager.room != null)
 				MusicBeatState.switchState(new online.states.OnlineRoomState());
 			else
@@ -12973,12 +12973,12 @@ public var transitioning = false;
 					{
 						if (!substates.StickerTransitionSubState.tryStartTransition(this, function():flixel.FlxState {
 							Mods.loadTopMod();
-							FlxG.sound.playMusic(Paths.music('freakyMenu'));
+							Paths.playMenuMusic();
 							return new StoryMenuState();
 						}))
 						{
 							Mods.loadTopMod();
-							FlxG.sound.playMusic(Paths.music('freakyMenu'));
+							Paths.playMenuMusic();
 							MusicBeatState.switchState(new StoryMenuState());
 						}
 					};
@@ -13049,12 +13049,12 @@ public var transitioning = false;
 				{
 					if (!substates.StickerTransitionSubState.tryStartTransition(this, function():flixel.FlxState {
 						Mods.loadTopMod();
-						FlxG.sound.playMusic(Paths.music('freakyMenu'));
+						Paths.playMenuMusic();
 						return new FreeplayState();
 					}))
 					{
 						Mods.loadTopMod();
-						FlxG.sound.playMusic(Paths.music('freakyMenu'));
+						Paths.playMenuMusic();
 						LoadingState.loadFreeplay();
 					}
 				};

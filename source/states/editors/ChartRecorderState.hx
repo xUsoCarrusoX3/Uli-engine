@@ -5553,7 +5553,7 @@ class ChartRecorderState extends MusicBeatState
 		syncToSwagSong();
 		savedPlaytestTime = null;
 		savedPlaytestSong = null;
-		FlxG.sound.playMusic(Paths.music('freakyMenu'));
+		Paths.playMenuMusic();
 		MusicBeatState.switchState(new MasterEditorMenu());
 	}
 

@@ -1694,7 +1694,7 @@ class LoadingState extends MusicBeatState
 			return;
 		}
 
-		FlxG.sound.playMusic(Paths.music('freakyMenu'));
+		Paths.playMenuMusic();
 		if (freeplayMode)
 		{
 			MusicBeatState.switchState(new MainMenuState());
@@ -1740,7 +1740,7 @@ class LoadingState extends MusicBeatState
 		_preExistingImageKeys.clear();
 		_preExistingSoundKeys.clear();
 		mutex.release();
-		FlxG.sound.playMusic(Paths.music('freakyMenu'));
+		Paths.playMenuMusic();
 		if (online.OnlineManager.connected && online.OnlineManager.room != null)
 			MusicBeatState.switchState(new online.states.OnlineRoomState());
 		else
@@ -2017,7 +2017,7 @@ class LoadingState extends MusicBeatState
 					decodeTotal = 0;
 					transitioning = true;
 					finishedLoading = true;
-					FlxG.sound.playMusic(Paths.music('freakyMenu'));
+					Paths.playMenuMusic();
 					MusicBeatState.switchState(target);
 					return;
 				}
@@ -2054,7 +2054,7 @@ class LoadingState extends MusicBeatState
 				if ((loadMax == 0 && freeplayElapsed >= 0.25) || (loadMax > 0 && loaded >= loadMax && freeplayThreadDone))
 				{
 					FreeplayState.preloadAllOnCreate = true;
-					FlxG.sound.playMusic(Paths.music('freakyMenu'));
+					Paths.playMenuMusic();
 					onLoad();
 					return;
 				}

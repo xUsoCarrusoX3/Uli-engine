@@ -188,7 +188,7 @@ class TitleState extends MusicBeatState
 			initialized = true;
 			closedState = true;
 			if (FlxG.sound.music == null)
-				FlxG.sound.playMusic(Paths.music('freakyMenu'), 0.7);
+				Paths.playMenuMusic(0.7);
 			FlxTransitionableState.skipNextTransIn = true;
 			FlxTransitionableState.skipNextTransOut = true;
 			MusicBeatState.switchState(new states.ModsMenuState(null, true));
@@ -279,7 +279,7 @@ class TitleState extends MusicBeatState
 	{
 		persistentUpdate = true;
 		if (!initialized && FlxG.sound.music == null)
-			FlxG.sound.playMusic(Paths.music('freakyMenu'), 0);
+			Paths.playMenuMusic(0);
 
 		loadJsonData();
 		#if TITLE_SCREEN_EASTER_EGG easterEggData(); #end
@@ -809,8 +809,8 @@ var animFrames:Array<FlxFrame> = [];
 			{
 				case 1:
 					//FlxG.sound.music.stop();
-					FlxG.sound.playMusic(Paths.music('freakyMenu'), 0);
-					if (FlxG.sound.music != null) FlxG.sound.music.fadeIn(4, 0, 0.7);
+					Paths.playMenuMusic(0);
+					if (FlxG.sound.music != null && FlxG.sound.music.playing) FlxG.sound.music.fadeIn(4, 0, 0.7);
 				case 2:
 					createCoolText(['Uli Engine'], 40);
 				case 4:
@@ -874,8 +874,8 @@ var animFrames:Array<FlxFrame> = [];
 						FlxG.camera.flash(FlxColor.WHITE, 2);
 						skippedIntro = true;
 
-						FlxG.sound.playMusic(Paths.music('freakyMenu'), 0);
-						if (FlxG.sound.music != null) FlxG.sound.music.fadeIn(4, 0, 0.7);
+						Paths.playMenuMusic(0);
+						if (FlxG.sound.music != null && FlxG.sound.music.playing) FlxG.sound.music.fadeIn(4, 0, 0.7);
 						return;
 				}
 
@@ -896,8 +896,8 @@ var animFrames:Array<FlxFrame> = [];
 					remove(credGroup);
 					FlxG.camera.flash(FlxColor.WHITE, 3);
 					sound.onComplete = function() {
-						FlxG.sound.playMusic(Paths.music('freakyMenu'), 0);
-						if (FlxG.sound.music != null) FlxG.sound.music.fadeIn(4, 0, 0.7);
+						Paths.playMenuMusic(0);
+						if (FlxG.sound.music != null && FlxG.sound.music.playing) FlxG.sound.music.fadeIn(4, 0, 0.7);
 						transitioning = false;
 						#if ACHIEVEMENTS_ALLOWED
 						if(easteregg == 'PESSY') Achievements.unlock('pessy_easter_egg');
