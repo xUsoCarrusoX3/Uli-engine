@@ -6136,11 +6136,11 @@ class OnlineRoomState extends MusicBeatState
 				pr.mirrorUrl,
 				function(folderName:String) {
 					OnlineManager.requestSongResync(false);
-					refreshUI();
+					if (FlxG.state == this) refreshUI();
 				},
 				function(err:String) {
 					OnlineManager.triggerDirectFallbackFromMirror(err);
-					refreshUI();
+					if (FlxG.state == this) refreshUI();
 				}
 			));
 		}, OnlineUiKit.ACCENT_BLUE_BG, OnlineUiKit.ACCENT_BLUE, OnlineUiKit.ACCENT_BLUE_TXT, 11, 13, camUI),
