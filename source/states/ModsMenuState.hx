@@ -1417,8 +1417,8 @@ class ModItem extends FlxSpriteGroup
 
 	static function getLinkIconGraphic(linked:Bool):FlxGraphic
 	{
-		if (linked && _cachedLinkedGfx != null && _cachedLinkedGfx.bitmap != null) return _cachedLinkedGfx;
-		if (!linked && _cachedUnlinkedGfx != null && _cachedUnlinkedGfx.bitmap != null) return _cachedUnlinkedGfx;
+		if (linked && Paths.isGraphicValid(_cachedLinkedGfx)) return _cachedLinkedGfx;
+		if (!linked && Paths.isGraphicValid(_cachedUnlinkedGfx)) return _cachedUnlinkedGfx;
 
 		var sz = 26;
 		var bmp = new BitmapData(sz, sz, true, 0x00000000);
@@ -1493,14 +1493,28 @@ class ModItem extends FlxSpriteGroup
 			icon = new FlxSprite(5, 5);
 			icon.antialiasing = ClientPrefs.data.antialiasing;
 			var bfGfx = Paths.image('icons/icon-bf');
-			if (bfGfx != null)
+			var loadedBaseIcon = false;
+			if (Paths.isGraphicValid(bfGfx))
 			{
-				icon.loadGraphic(bfGfx, true, 150, 150);
-				icon.animation.add('icon', [0], 1, false);
-				icon.animation.play('icon', true);
+				try
+				{
+					icon.loadGraphic(bfGfx, true, 150, 150);
+					icon.animation.add('icon', [0], 1, false);
+					icon.animation.play('icon', true);
+					loadedBaseIcon = true;
+				}
+				catch (_:Dynamic) {}
 			}
-			else
-				icon.loadGraphic(Paths.image('unknownMod'), true, 150, 150);
+			if (!loadedBaseIcon)
+			{
+				var unkBase = Paths.image('unknownMod');
+				if (Paths.isGraphicValid(unkBase))
+				{
+					try { icon.loadGraphic(unkBase, true, 150, 150); loadedBaseIcon = true; } catch (_:Dynamic) {}
+				}
+			}
+			if (!loadedBaseIcon)
+				icon.makeGraphic(75, 75, 0xFF277AF7);
 			icon.scale.set(0.5, 0.5);
 			icon.updateHitbox();
 			add(icon);
@@ -1559,7 +1573,10 @@ class ModItem extends FlxSpriteGroup
 		this.hasLink = online.mods.GameBananaClient.getLocalModUrl(folder).length > 0;
 		var linkGfx = getLinkIconGraphic(this.hasLink);
 		linkBadge = new FlxSprite(304, 29);
-		if (linkGfx != null) linkBadge.loadGraphic(linkGfx);
+		if (Paths.isGraphicValid(linkGfx))
+		{
+			try { linkBadge.loadGraphic(linkGfx); } catch (_:Dynamic) {}
+		}
 		linkBadge.antialiasing = true;
 		add(linkBadge);
 
@@ -1590,35 +1607,67 @@ class ModItem extends FlxSpriteGroup
 		}
 		
 		var bmp:BitmapData = null;
-		if (FileSystem.exists(file)) bmp = BitmapData.fromFile(file);
+		if (FileSystem.exists(file))
+		{
+			try
+			{
+				bmp = BitmapData.fromFile(file);
+				if (bmp != null && (bmp.width <= 0 || bmp.height <= 0))
+				{
+					bmp.dispose();
+					bmp = null;
+				}
+			}
+			catch (_:Dynamic) { bmp = null; }
+		}
 		else isPixel = false;
 		if (bmp != null && bmp.width <= 64 && bmp.height <= 64) isPixel = true;
 
 		var isSpriteSheet:Bool = (bmp != null && bmp.width >= 150 && bmp.height >= 150 && (bmp.width % 150 == 0) && (bmp.height % 150 == 0));
-		if(FileSystem.exists(file) && bmp != null)
+		var loadedIcon = false;
+		if (bmp != null)
 		{
 			var cachedGfx = Paths.cacheBitmap(file, null, bmp);
-			if (isSpriteSheet)
+			if (Paths.isGraphicValid(cachedGfx))
 			{
-				icon.loadGraphic(cachedGfx, true, 150, 150);
-				icon.scale.set(0.5, 0.5);
-				icon.updateHitbox();
+				try
+				{
+					if (isSpriteSheet)
+					{
+						icon.loadGraphic(cachedGfx, true, 150, 150);
+						icon.scale.set(0.5, 0.5);
+						icon.updateHitbox();
+					}
+					else
+					{
+						icon.loadGraphic(cachedGfx);
+						var maxDim = Math.max(bmp.width, bmp.height);
+						var itemScale:Float = (maxDim > 0) ? (75.0 / maxDim) : 0.5;
+						icon.scale.set(itemScale, itemScale);
+						icon.updateHitbox();
+					}
+					loadedIcon = true;
+				}
+				catch (_:Dynamic) { loadedIcon = false; }
 			}
-			else
-			{
-				icon.loadGraphic(cachedGfx);
-				var maxDim = Math.max(bmp.width, bmp.height);
-				var itemScale:Float = (maxDim > 0) ? (75.0 / maxDim) : 0.5;
-				icon.scale.set(itemScale, itemScale);
-				icon.updateHitbox();
-			}
-			if(isPixel) icon.antialiasing = false;
+			if (loadedIcon && isPixel) icon.antialiasing = false;
 		}
-		else
+		if (!loadedIcon)
 		{
-			icon.loadGraphic(Paths.image('unknownMod'), true, 150, 150);
-			icon.scale.set(0.5, 0.5);
-			icon.updateHitbox();
+			var unkGfx = Paths.image('unknownMod');
+			if (Paths.isGraphicValid(unkGfx))
+			{
+				try
+				{
+					icon.loadGraphic(unkGfx, true, 150, 150);
+					icon.scale.set(0.5, 0.5);
+					icon.updateHitbox();
+					loadedIcon = true;
+				}
+				catch (_:Dynamic) { loadedIcon = false; }
+			}
+			if (!loadedIcon)
+				icon.makeGraphic(75, 75, 0xFF665AFF);
 		}
 		
 		this.name = folder;

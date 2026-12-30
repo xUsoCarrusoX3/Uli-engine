@@ -403,7 +403,7 @@ class ModImporter
 	public static function startPicker(onPicked:String->Void, onCancelled:Void->Void, onError:String->Void)
 	{
 		if (onError != null)
-			onError('Use the URL/GameBanana Downloader or place .zip mods in Documents/.UliEngine/mods/ on iOS.');
+			onError('Use the URL/GameBanana Downloader or place .zip/.7z mods in Documents/.UliEngine/mods/ on iOS.');
 	}
 
 	public static function cleanupCachedArchive(archivePath:String)
@@ -717,7 +717,43 @@ class ModImporter
 
 		var entries:Array<ArchiveEntryInfo> = [];
 		var listErr:String = null;
+		var isSevenZ:Bool = archivePath.toLowerCase().endsWith('.7z');
 
+		if (isSevenZ && NativeSevenZ.isSupported())
+		{
+			try
+			{
+				var jsonStr7:String = NativeSevenZ.listEntriesJson(archivePath);
+				var parsed7:Dynamic = Json.parse(jsonStr7);
+				if (parsed7.error != null)
+					listErr = Std.string(parsed7.error);
+				else if (parsed7.entries != null)
+				{
+					var arr7:Array<Dynamic> = cast parsed7.entries;
+					for (item in arr7)
+					{
+						var raw = Std.string(item.p);
+						var norm:String = normalizePath(raw);
+						if (norm.length == 0 || isIgnoredPath(norm)) continue;
+						entries.push({
+							rawPath: raw,
+							normPath: norm,
+							size: (item.s != null) ? Std.parseFloat(Std.string(item.s)) : 0,
+							isDir: item.d == true || raw.endsWith('/') || raw.endsWith('\\')
+						});
+					}
+				}
+			}
+			catch (e:Dynamic)
+			{
+				listErr = 'Failed to inspect 7z archive: $e';
+			}
+		}
+
+		if (entries.length == 0 && (listErr != null || !isSevenZ || !NativeSevenZ.isSupported()))
+		{
+			var nativeSevenZErr:String = listErr;
+			listErr = null;
 		#if android
 		try
 		{
@@ -750,8 +786,10 @@ class ModImporter
 		#elseif ios
 		try
 		{
-			if (!archivePath.toLowerCase().endsWith('.zip'))
-				listErr = 'Only .zip archives are supported on iOS right now.';
+			if (isSevenZ)
+				listErr = (nativeSevenZErr != null && nativeSevenZErr.length > 0) ? nativeSevenZErr : 'Could not inspect 7z archive.';
+			else if (!archivePath.toLowerCase().endsWith('.zip'))
+				listErr = 'Only .zip and .7z archives are supported on iOS right now.';
 			else
 			{
 				var inp = sys.io.File.read(archivePath, true);
@@ -793,6 +831,24 @@ class ModImporter
 				out = res.stdout;
 				errOut = res.stderr;
 				code = res.code;
+			}
+			else if (lowArc.endsWith('.7z'))
+			{
+				var res = runProcessNoWindow('7z', ['l', '-ba', '-slt', archivePath]);
+				if (res.code == 0 && res.stdout.trim().length > 0)
+				{
+					var buf = new StringBuf();
+					for (l in res.stdout.replace('\r', '').split('\n'))
+						if (l.startsWith('Path = ') && l.length > 7)
+						{
+							var entryPath = l.substr(7);
+							if (entryPath != archivePath)
+								buf.add(entryPath + '\n');
+						}
+					out = buf.toString();
+					errOut = res.stderr;
+					code = 0;
+				}
 			}
 			#else
 			if (lowArc.endsWith('.zip'))
@@ -859,7 +915,9 @@ class ModImporter
 
 			if (code != 0 && out.trim().length == 0)
 			{
-				listErr = errOut.trim().length > 0 ? errOut.trim() : 'Unsupported or corrupted archive.';
+				listErr = (isSevenZ && nativeSevenZErr != null && nativeSevenZErr.length > 0)
+					? nativeSevenZErr
+					: (errOut.trim().length > 0 ? errOut.trim() : 'Unsupported or corrupted archive.');
 			}
 			else
 			{
@@ -884,6 +942,7 @@ class ModImporter
 			listErr = 'Could not inspect archive: $e';
 		}
 		#end
+		}
 
 		if (listErr != null)
 			return makeInvalidInfo(archivePath, listErr);
@@ -1222,8 +1281,17 @@ class ModImporter
 		if (relPackJson != null) { wantedRel.push(relPackJson); wantedRaw.push(rawPackJson); }
 		if (relPackPng != null) { wantedRel.push(relPackPng); wantedRaw.push(rawPackPng); }
 
+		var previewStrippedPrefix = false;
 		if (wantedRel.length > 0)
 		{
+			if (isSevenZ && NativeSevenZ.isSupported())
+			{
+				var res7p:String = NativeSevenZ.extractEntries(archivePath, stripPrefix, previewDir, Json.stringify(wantedRel));
+				if (res7p == 'OK')
+					previewStrippedPrefix = true;
+			}
+			if (!previewStrippedPrefix)
+			{
 			#if android
 			try
 			{
@@ -1233,10 +1301,15 @@ class ModImporter
 					'(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;'
 				);
 				extFn(archivePath, stripPrefix, previewDir, Json.stringify(wantedRel));
+				previewStrippedPrefix = true;
 			}
 			catch (_:Dynamic) {}
 			#elseif ios
-			extractZipPureHaxe(archivePath, stripPrefix, previewDir, wantedRel);
+			if (!isSevenZ)
+			{
+				extractZipPureHaxe(archivePath, stripPrefix, previewDir, wantedRel);
+				previewStrippedPrefix = true;
+			}
 			#elseif desktop
 			var unrarPath:String = getUnrarPath();
 			var lowArc = archivePath.toLowerCase();
@@ -1250,6 +1323,11 @@ class ModImporter
 					{
 						runProcessNoWindow(unrarPath, ['x', '-y', archivePath, previewDir]);
 						extractedPreview = true;
+					}
+					else if (lowArc.endsWith('.7z'))
+					{
+						var r7w = runProcessNoWindow('7z', ['x', '-y', '-o' + previewDir, archivePath, rawItem]);
+						if (r7w.code == 0) extractedPreview = true;
 					}
 					#else
 					if (lowArc.endsWith('.zip'))
@@ -1281,10 +1359,11 @@ class ModImporter
 				catch (_:Dynamic) {}
 			}
 			#end
+			}
 		}
 
-		var packJsonFile:String = (relPackJson != null) ? (previewDir + (stripPrefix.length > 0 && #if desktop true #else false #end ? stripPrefix + relPackJson : relPackJson)) : null;
-		var packPngFile:String = (relPackPng != null) ? (previewDir + (stripPrefix.length > 0 && #if desktop true #else false #end ? stripPrefix + relPackPng : relPackPng)) : null;
+		var packJsonFile:String = (relPackJson != null) ? (previewDir + (stripPrefix.length > 0 && !previewStrippedPrefix ? stripPrefix + relPackJson : relPackJson)) : null;
+		var packPngFile:String = (relPackPng != null) ? (previewDir + (stripPrefix.length > 0 && !previewStrippedPrefix ? stripPrefix + relPackPng : relPackPng)) : null;
 		if (packJsonFile != null && !FileSystem.exists(packJsonFile)) packJsonFile = null;
 		if (packPngFile != null && !FileSystem.exists(packPngFile)) packPngFile = null;
 
@@ -1458,28 +1537,60 @@ class ModImporter
 		if (FileSystem.exists(stageDir)) deleteDirRecursive(stageDir);
 		ensureDirRecursive(stageDir);
 
+		var isSevenZ:Bool = info.archivePath.toLowerCase().endsWith('.7z');
+		var extractedStrippedPrefix = false;
+		var nativeSevenZDone = false;
+		var nativeSevenZErr = '';
+
+		if (isSevenZ && NativeSevenZ.isSupported())
+		{
+			var res7:String = NativeSevenZ.extractEntries(info.archivePath, info.stripPrefix, stageDir, '');
+			if (res7 == 'OK')
+			{
+				nativeSevenZDone = true;
+				extractedStrippedPrefix = true;
+			}
+			else
+			{
+				nativeSevenZErr = res7;
+			}
+		}
+
 		#if android
 		var extFn = JNI.createStaticMethod(
 			'com/ulisegas/ulisegasengine/MainActivity',
 			'extractModArchiveEntries',
 			'(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;'
 		);
-		var result:String = extFn(info.archivePath, info.stripPrefix, stageDir, '');
-		if (result != 'OK')
+		if (!nativeSevenZDone)
 		{
-			deleteDirRecursive(stageDir);
-			return (result != null && result.length > 0) ? result : 'Extraction failed.';
+			var result:String = extFn(info.archivePath, info.stripPrefix, stageDir, '');
+			if (result != 'OK')
+			{
+				deleteDirRecursive(stageDir);
+				var errMsg = (result != null && result.length > 0) ? result : nativeSevenZErr;
+				return (errMsg != null && errMsg.length > 0) ? errMsg : 'Extraction failed.';
+			}
+			extractedStrippedPrefix = true;
 		}
 		#elseif ios
-		var iosResult:String = extractZipPureHaxe(info.archivePath, info.stripPrefix, stageDir, null);
-		if (iosResult != 'OK')
+		if (!nativeSevenZDone)
 		{
-			deleteDirRecursive(stageDir);
-			return iosResult;
+			var iosResult:String = isSevenZ
+				? ((nativeSevenZErr.length > 0) ? nativeSevenZErr : '7z extraction failed.')
+				: extractZipPureHaxe(info.archivePath, info.stripPrefix, stageDir, null);
+			if (iosResult != 'OK')
+			{
+				deleteDirRecursive(stageDir);
+				return iosResult;
+			}
+			extractedStrippedPrefix = true;
 		}
 		#elseif desktop
+		if (!nativeSevenZDone)
+		{
 		var extractedOk = false;
-		var errOut = "";
+		var errOut = nativeSevenZErr;
 
 		var lowArc = info.archivePath.toLowerCase();
 		#if windows
@@ -1491,6 +1602,16 @@ class ModImporter
 				var res = runProcessNoWindow(unrarPath, ['x', '-y', info.archivePath, stageDir]);
 				errOut = res.stderr;
 				if (res.code == 0) extractedOk = true;
+			}
+			catch (_:Dynamic) {}
+		}
+		else if (lowArc.endsWith('.7z'))
+		{
+			try
+			{
+				var r7w = runProcessNoWindow('7z', ['x', '-y', '-o' + stageDir, info.archivePath]);
+				if (r7w.stderr != null && r7w.stderr.trim().length > 0) errOut = r7w.stderr;
+				if (r7w.code == 0) extractedOk = true;
 			}
 			catch (_:Dynamic) {}
 		}
@@ -1516,7 +1637,7 @@ class ModImporter
 			try
 			{
 				var r7 = runProcessNoWindow('7z', ['x', '-y', '-o' + stageDir, info.archivePath]);
-				errOut = r7.stderr;
+				if (r7.stderr != null && r7.stderr.trim().length > 0) errOut = r7.stderr;
 				if (r7.code == 0) extractedOk = true;
 				else if (lowArc.endsWith('.rar'))
 				{
@@ -1633,11 +1754,12 @@ class ModImporter
 		// clean __MACOSX if created
 		if (FileSystem.exists(stageDir + '/__MACOSX'))
 			deleteDirRecursive(stageDir + '/__MACOSX');
+		}
 		#end
 
 		var sourceRoot:String = stageDir;
 		#if desktop
-		if (info.stripPrefix.length > 0)
+		if (!extractedStrippedPrefix && info.stripPrefix.length > 0)
 		{
 			var candidate = stageDir + '/' + info.stripPrefix.substr(0, info.stripPrefix.length - 1);
 			if (FileSystem.exists(candidate) && FileSystem.isDirectory(candidate))
@@ -1673,6 +1795,27 @@ class ModImporter
 				if (em == null || em.stripPrefix == null || em.stripPrefix.length == 0 || em.folderName == null || em.folderName.length == 0)
 					continue;
 				var emDest:String = modsRoot + em.folderName;
+				if (nativeSevenZDone)
+				{
+					var emStage7 = modsRoot + '.import_stage_' + Std.string(Math.round(haxe.Timer.stamp() * 1000)) + '_' + em.folderName;
+					if (FileSystem.exists(emStage7)) deleteDirRecursive(emStage7);
+					ensureDirRecursive(emStage7);
+					var emRes7:String = NativeSevenZ.extractEntries(info.archivePath, em.stripPrefix, emStage7, '');
+					if (emRes7 == 'OK')
+					{
+						if (FileSystem.exists(emDest)) deleteDirRecursive(emDest);
+						var emMoved7 = false;
+						try
+						{
+							FileSystem.rename(emStage7, emDest);
+							emMoved7 = FileSystem.exists(emDest);
+						}
+						catch (_:Dynamic) {}
+						if (!emMoved7) copyDirRecursive(emStage7, emDest);
+					}
+					if (FileSystem.exists(emStage7)) deleteDirRecursive(emStage7);
+					continue;
+				}
 				#if android
 				var emStage = modsRoot + '.import_stage_' + Std.string(Math.round(haxe.Timer.stamp() * 1000)) + '_' + em.folderName;
 				if (FileSystem.exists(emStage)) deleteDirRecursive(emStage);

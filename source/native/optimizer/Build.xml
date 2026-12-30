@@ -2,6 +2,7 @@
 	<pragma once="true" />
 	<set name="OPT_ROOT" value="${this_dir}" />
 	<set name="VORBIS_ROOT" value="${OPT_ROOT}/../vorbisenc" />
+	<set name="SEVENZ_ROOT" value="${OPT_ROOT}/../sevenz" />
 	<set name="HXCPP_CACHE_MB" value="12288" unless="HXCPP_CACHE_MB" />
 	<set name="ULI_ORIG_HXCPP_CONFIG" value="${HXCPP_CONFIG}" if="HXCPP_CONFIG" />
 	<set name="HXCPP_CONFIG" value="${OPT_ROOT}/../toolchain/uli_exes.xml" if="android || windows" unless="debug" />
@@ -11,6 +12,7 @@
 		<compilerflag value="-O3" unless="windows" />
 		<compilerflag value="-I${VORBIS_ROOT}/include" />
 		<compilerflag value="-I${VORBIS_ROOT}/src" />
+		<compilerflag value="-I${SEVENZ_ROOT}" />
 		<compilerflag value="-wd4244" if="windows" />
 		<compilerflag value="-wd4305" if="windows" />
 		<compilerflag value="-wd4267" if="windows" />
@@ -21,6 +23,42 @@
 		<file name="${OPT_ROOT}/astc_decomp.cpp" />
 		<file name="${OPT_ROOT}/NativeAstcDecoder.cpp" />
 		<file name="${OPT_ROOT}/NativeStbDecode.cpp" />
+		<file name="${SEVENZ_ROOT}/NativeSevenZ.cpp" />
+	</files>
+
+	<files id="ulisegas_sevenz">
+		<tag value="release" if="android" unless="debug" />
+		<compilerflag value="-O3" unless="windows" />
+		<compilerflag value="-I${SEVENZ_ROOT}" />
+		<compilerflag value="-DZ7_PPMD_SUPPORT" />
+		<compilerflag value="-DZ7_EXTRACT_ONLY" />
+		<compilerflag value="-wd4244" if="windows" />
+		<compilerflag value="-wd4305" if="windows" />
+		<compilerflag value="-wd4267" if="windows" />
+		<compilerflag value="-wd4996" if="windows" />
+		<compilerflag value="-Wno-unused-variable" unless="windows" />
+		<compilerflag value="-Wno-unused-function" unless="windows" />
+		<compilerflag value="-Wno-unused-parameter" unless="windows" />
+		<compilerflag value="-Wno-sign-compare" unless="windows" />
+		<compilerflag value="-Wno-shift-negative-value" unless="windows" />
+		<file name="${SEVENZ_ROOT}/7zAlloc.c" />
+		<file name="${SEVENZ_ROOT}/7zArcIn.c" />
+		<file name="${SEVENZ_ROOT}/7zBuf.c" />
+		<file name="${SEVENZ_ROOT}/7zBuf2.c" />
+		<file name="${SEVENZ_ROOT}/7zCrc.c" />
+		<file name="${SEVENZ_ROOT}/7zCrcOpt.c" />
+		<file name="${SEVENZ_ROOT}/7zDec.c" />
+		<file name="${SEVENZ_ROOT}/7zStream.c" />
+		<file name="${SEVENZ_ROOT}/Bcj2.c" />
+		<file name="${SEVENZ_ROOT}/Bra.c" />
+		<file name="${SEVENZ_ROOT}/Bra86.c" />
+		<file name="${SEVENZ_ROOT}/BraIA64.c" />
+		<file name="${SEVENZ_ROOT}/CpuArch.c" />
+		<file name="${SEVENZ_ROOT}/Delta.c" />
+		<file name="${SEVENZ_ROOT}/Lzma2Dec.c" />
+		<file name="${SEVENZ_ROOT}/LzmaDec.c" />
+		<file name="${SEVENZ_ROOT}/Ppmd7.c" />
+		<file name="${SEVENZ_ROOT}/Ppmd7Dec.c" />
 	</files>
 
 	<files id="ulisegas_vorbisenc">
@@ -28,6 +66,7 @@
 		<compilerflag value="-O3" unless="windows" />
 		<compilerflag value="-I${VORBIS_ROOT}/include" />
 		<compilerflag value="-I${VORBIS_ROOT}/src" />
+		<compilerflag value="-I${SEVENZ_ROOT}" />
 		<compilerflag value="-wd4244" if="windows" />
 		<compilerflag value="-wd4305" if="windows" />
 		<compilerflag value="-wd4267" if="windows" />
@@ -68,6 +107,7 @@
 
 	<target id="haxe">
 		<files id="ulisegas_optimizer_cpp" />
+		<files id="ulisegas_sevenz" />
 		<files id="ulisegas_vorbisenc" />
 		<flag value="-fuse-ld=lld" if="android" unless="debug" />
 		<flag value="-Wl,--gc-sections" if="android" unless="fast_dev" />

@@ -3116,7 +3116,7 @@ class OnlineMenuState extends MusicBeatState
 		{
 			var cnt:Int = OnlineManager.serverOnlineCount > 0 ? OnlineManager.serverOnlineCount : 1;
 			nextDotCol = OnlineUiKit.ACCENT_GREEN;
-			nextStatusStr = tr('online_status_online_fmt', '{1} Online | {2} ms', [cnt, OnlineManager.pingMs]);
+			nextStatusStr = tr('online_status_online_fmt', '{1} Online | {2} ms', [cnt, OnlineManager.getEffectivePingMs()]);
 			nextBtnState = 0;
 		}
 		else if (OnlineManager.connecting)
@@ -3203,7 +3203,7 @@ class OnlineMenuState extends MusicBeatState
 		else if (cloudConn)
 		{
 			var srvTag:String = OnlineManager.hasCustomServerUrl() ? ('  •  ' + OnlineManager.getCustomServerUrl()) : '';
-			nextCloudInfo = tr('online_info_ready', 'Server Ready') + srvTag + '\n' + tr('online_info_latency', 'Ping: {1} ms', [OnlineManager.pingMs]);
+			nextCloudInfo = tr('online_info_ready', 'Server Ready') + srvTag + '\n' + tr('online_info_latency', 'Ping: {1} ms', [OnlineManager.getEffectivePingMs()]);
 		}
 		else if (OnlineManager.connecting)
 		{

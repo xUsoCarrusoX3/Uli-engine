@@ -289,6 +289,10 @@ class CneFlags {
 	public static var SUSTAINS_AS_ONE_NOTE:Bool = false;
 	public static var PAUSE_MUSIC:String = "breakfast";
 	public static var DEFAULT_MENU_MUSIC:String = "freakyMenu";
+	public static var DEFAULT_MENU_SCROLL_SOUND:String = "menu/scroll";
+	public static var DEFAULT_MENU_CONFIRM_SOUND:String = "menu/confirm";
+	public static var DEFAULT_MENU_CANCEL_SOUND:String = "menu/cancel";
+	public static var DEFAULT_MENU_VOLUME_SOUND:String = "menu/volume";
 	public static var DEFAULT_GAMEOVER_MUSIC:String = "gameOver";
 	public static var DEFAULT_GAMEOVER_SFX:String = "fnf_loss_sfx";
 	public static var DEFAULT_GAMEOVER_END_SFX:String = "gameOverEnd";
@@ -317,6 +321,10 @@ class CneFlags {
 		SUSTAINS_AS_ONE_NOTE = false;
 		PAUSE_MUSIC = "breakfast";
 		DEFAULT_MENU_MUSIC = "freakyMenu";
+		DEFAULT_MENU_SCROLL_SOUND = "menu/scroll";
+		DEFAULT_MENU_CONFIRM_SOUND = "menu/confirm";
+		DEFAULT_MENU_CANCEL_SOUND = "menu/cancel";
+		DEFAULT_MENU_VOLUME_SOUND = "menu/volume";
 		DEFAULT_GAMEOVER_MUSIC = "gameOver";
 		DEFAULT_GAMEOVER_SFX = "fnf_loss_sfx";
 		DEFAULT_GAMEOVER_END_SFX = "gameOverEnd";
@@ -963,6 +971,173 @@ class CneMemoryUtil {
 	}
 }
 
+class CneDiscordUtil {
+	public static var currentID(default, set):String = null;
+	public static var discordThread:Dynamic = null;
+	public static var ready(get, never):Bool;
+	public static var initialized(get, never):Bool;
+	public static var user:Dynamic = null;
+	public static var lastPresence:Dynamic = null;
+	public static var config:Dynamic = null;
+	public static var script:Dynamic = null;
+	public static var anyResponse:CneDynamicSignal1<String> = new CneDynamicSignal1<String>();
+
+	public static var REPLY_NO:Int = 0;
+	public static var REPLY_YES:Int = 1;
+	public static var REPLY_IGNORE:Int = 2;
+	public static var PARTY_PRIVATE:Int = 0;
+	public static var PARTY_PUBLIC:Int = 1;
+
+	static function get_ready():Bool {
+		#if DISCORD_ALLOWED
+		return backend.DiscordClient.isInitialized;
+		#else
+		return false;
+		#end
+	}
+
+	static function get_initialized():Bool {
+		#if DISCORD_ALLOWED
+		return backend.DiscordClient.isInitialized;
+		#else
+		return false;
+		#end
+	}
+
+	static function set_currentID(id:String):String {
+		currentID = id;
+		#if DISCORD_ALLOWED
+		if (online.OnlineManager.isInMatch()) return id;
+		if (ClientPrefs.data != null && !ClientPrefs.data.discordRPC) return id;
+		if (id != null && id.trim().length > 0)
+			backend.DiscordClient.clientID = id.trim();
+		else
+			backend.DiscordClient.resetClientID();
+		#end
+		return currentID;
+	}
+
+	public static function init() {
+		reloadJsonData();
+	}
+
+	public static function reloadJsonData() {
+		config = {};
+		var jsonPath = CnePaths.json('config/discord');
+		if (CneAssets.exists(jsonPath)) {
+			try {
+				var parsed:Dynamic = CneJsonHelper.parse(CneAssets.getText(jsonPath));
+				if (parsed != null) config = parsed;
+			} catch (_:Dynamic) {}
+		}
+		if (online.OnlineManager.isInMatch()) return;
+		#if DISCORD_ALLOWED
+		if (ClientPrefs.data != null && !ClientPrefs.data.discordRPC) return;
+		var cid:String = (config != null && config.clientID != null) ? Std.string(config.clientID).trim() : '';
+		if (cid.length > 0) currentID = cid;
+		#end
+	}
+
+	public static function reset() {
+		config = null;
+		lastPresence = null;
+		currentID = null;
+		if (script != null) {
+			try { script.call('destroy', []); } catch (_:Dynamic) {}
+			script = null;
+		}
+	}
+
+	public static function loadScript() {}
+
+	public static function event(name:String, ev:Dynamic):Dynamic {
+		if (script != null) {
+			try { script.call(name, [ev]); } catch (_:Dynamic) {}
+		}
+		return ev;
+	}
+
+	public static function call(name:String, ?args:Array<Dynamic>) {
+		if (script != null) {
+			try { script.call(name, args); } catch (_:Dynamic) {}
+		}
+	}
+
+	public static function changePresence(details:String, ?state:String, ?smallImageKey:String) {
+		changePresenceAdvanced({
+			details: details,
+			state: state,
+			smallImageKey: smallImageKey
+		});
+	}
+
+	public static function changeSongPresence(details:String, ?state:String, ?audio:FlxSound, ?smallImageKey:String) {
+		var startSec:Int = 0;
+		var endSec:Int = 0;
+		if (audio != null && audio.playing) {
+			var startMs:Float = Date.now().getTime();
+			var remMs:Float = audio.length - audio.time;
+			if (remMs < 0) remMs = 0;
+			startSec = Std.int(startMs / 1000);
+			endSec = Std.int((startMs + remMs) / 1000);
+		}
+		changePresenceAdvanced({
+			details: details,
+			state: state,
+			smallImageKey: smallImageKey,
+			startTimestamp: startSec,
+			endTimestamp: endSec
+		});
+	}
+
+	public static function changePresenceSince(details:String, ?state:String, ?smallImageKey:String, ?time:Float) {
+		var tMs:Float = (time != null) ? time : Date.now().getTime();
+		changePresenceAdvanced({
+			details: details,
+			state: state,
+			smallImageKey: smallImageKey,
+			startTimestamp: Std.int(tMs / 1000)
+		});
+	}
+
+	public static function changePresenceAdvanced(data:Dynamic) {
+		if (data == null) return;
+		if (online.OnlineManager.isInMatch()) return;
+		#if DISCORD_ALLOWED
+		if (ClientPrefs.data != null && !ClientPrefs.data.discordRPC) {
+			clearPresence();
+			return;
+		}
+		var det:String = (data.details != null) ? Std.string(data.details) : '';
+		var st:String = (data.state != null) ? Std.string(data.state) : '';
+		var sm:String = (data.smallImageKey != null) ? Std.string(data.smallImageKey) : '';
+		var lg:String = (data.largeImageKey != null) ? Std.string(data.largeImageKey)
+			: ((config != null && config.logoKey != null) ? Std.string(config.logoKey) : 'icon');
+		var lgTxt:String = (data.largeImageText != null) ? Std.string(data.largeImageText)
+			: ((config != null && config.logoText != null) ? Std.string(config.logoText) : '');
+		var startSec:Int = (data.startTimestamp != null) ? Std.int(data.startTimestamp) : 0;
+		var endSec:Int = (data.endTimestamp != null) ? Std.int(data.endTimestamp) : 0;
+		lastPresence = data;
+		backend.DiscordClient.changePresenceRaw(det, st, sm, lg, lgTxt, startSec, endSec);
+		#end
+	}
+
+	public static function clearPresence() {
+		if (online.OnlineManager.isInMatch()) return;
+		#if DISCORD_ALLOWED
+		backend.DiscordClient.clearPresence();
+		#end
+	}
+
+	public static function shutdown() {
+		reset();
+	}
+
+	public static function respond(userId:String, reply:Int) {}
+	public static function sendCustomCommand(data:Dynamic) {}
+	public static function setDebugMode(mode:Bool) {}
+}
+
 class CneWindowUtils {
 	public static var title(default, set):String = 'Uli Engine';
 	static function set_title(value:String):String {
@@ -1108,6 +1283,13 @@ class CneCoolUtil {
 	public static inline function bound(v:Float, ?min:Float, ?max:Float):Float return FlxMath.bound(v, min, max);
 
 	public static function playMenuSFX(?type:Int = 0, ?volume:Float = 1):FlxSound {
+		var cneKey:String = switch (type) {
+			case 1: CneFlags.DEFAULT_MENU_CONFIRM_SOUND;
+			case 2: CneFlags.DEFAULT_MENU_CANCEL_SOUND;
+			default: CneFlags.DEFAULT_MENU_SCROLL_SOUND;
+		};
+		var s:Sound = CneAssets.getSound(CnePaths.sound(cneKey), false);
+		if (s != null) return FlxG.sound.play(s, volume);
 		var key:String = switch (type) {
 			case 1: 'confirmMenu';
 			case 2: 'cancelMenu';
@@ -1363,6 +1545,11 @@ class CneXMLUtil {
 		if (ok && Std.isOfType(spr, CneSprite)) {
 			var cs:CneSprite = cast spr;
 			cs.addOffset(name, ox, oy);
+			var effType:String = animNode.has.type ? animNode.att.type.toLowerCase().trim() : cs.spriteAnimType;
+			if (effType == 'beat' || effType == 'onbeat') {
+				var isForced:Bool = animNode.has.forced ? (animNode.att.forced == 'true') : true;
+				cs.beatAnims.push({name: name, forced: isForced});
+			}
 		}
 		return {success: ok, name: name, anim: anim, x: ox, y: oy};
 	}
@@ -4152,8 +4339,10 @@ class CneGameProxy {
 class CneSprite extends FlxSkewedSprite {
 	public var extra:Map<String, Dynamic> = new Map();
 	public var animOffsets:Map<String, FlxPoint> = new Map();
-	public var beatInterval:Int = 1;
+	public var beatInterval:Int = 2;
 	public var beatOffset:Int = 0;
+	public var spriteAnimType:String = 'loop';
+	public var beatAnims:Array<{name:String, forced:Bool}> = [];
 	public var zoomFactor:Float = 1.0;
 	public var angleFactor:Float = 1.0;
 	public var zoomFactorEnabled:Bool = true;
@@ -4425,8 +4614,20 @@ class CneSprite extends FlxSkewedSprite {
 	}
 
 	public function beatHit(curBeat:Int) {
-		if (beatInterval > 0 && ((curBeat + beatOffset) % beatInterval == 0))
-			dance(true);
+		if (beatInterval <= 0 || ((curBeat + beatOffset) % beatInterval != 0)) return;
+		if (beatAnims != null && beatAnims.length > 0) {
+			var idx:Int = Std.int((curBeat + beatOffset) / beatInterval);
+			var wrapped:Int = ((idx % beatAnims.length) + beatAnims.length) % beatAnims.length;
+			var anim = beatAnims[wrapped];
+			if (anim != null && anim.name != null && anim.name != 'null' && anim.name != 'none')
+				playAnim(anim.name, anim.forced);
+			return;
+		}
+		if (spriteAnimType == 'beat' || spriteAnimType == 'onbeat') {
+			var curA = (animation != null) ? animation.curAnim : null;
+			if (curA == null || !curA.looped)
+				dance(true);
+		}
 	}
 
 	override public function update(elapsed:Float) {
@@ -6124,6 +6325,8 @@ class CneRatingManager {
 }
 
 class CneChart {
+	public static var lastLoadError:String = null;
+
 	public static function addNoteType(chart:CneChartData, name:String):Int {
 		if (chart == null || name == null || name.length == 0 || name == 'default') return 0;
 		if (chart.noteTypes == null) chart.noteTypes = [];
@@ -6134,6 +6337,7 @@ class CneChart {
 	}
 
 	public static function loadChartPos(song:String, difficulty:String = 'normal', ?variation:String):CneChartData {
+		lastLoadError = null;
 		var cleanSong:String = (song != null) ? song : '';
 		var diffLow:String = (difficulty != null && difficulty.trim().length > 0) ? difficulty.trim().toLowerCase() : 'normal';
 		var meta:CneChartMetaData = loadChartMeta(cleanSong, diffLow, variation);
@@ -6141,6 +6345,7 @@ class CneChart {
 		if (!CneAssets.exists(chartPath) && variation != null && variation.length > 0) {
 			chartPath = CnePaths.chart(cleanSong, diffLow, null);
 		}
+		var availCharts:Array<String> = [];
 		if (!CneAssets.exists(chartPath)) {
 			// fallback to matching chart file in songs/<song>/charts/, then default/first available difficulty
 			var sub = (variation != null && variation.length > 0) ? 'songs/' + cleanSong + '/charts/' + variation : 'songs/' + cleanSong + '/charts';
@@ -6148,6 +6353,7 @@ class CneChart {
 			for (f in CnePaths.getFolderContent(sub, true)) {
 				if (!f.toLowerCase().endsWith('.json')) continue;
 				avail.push(f);
+				availCharts.push(f);
 				if (f.toLowerCase().endsWith('/' + diffLow + '.json') || f.toLowerCase().endsWith('/' + diffLow.replace(' ', '-') + '.json')) {
 					chartPath = f;
 					break;
@@ -6173,11 +6379,20 @@ class CneChart {
 			}
 		}
 
-		var rawText:String = CneAssets.exists(chartPath) ? CneAssets.getText(chartPath) : null;
+		var existsFinal = CneAssets.exists(chartPath);
+		var rawText:String = existsFinal ? CneAssets.getText(chartPath) : null;
+		if (rawText != null) rawText = backend.CoolUtil.stripBom(rawText);
 		var parsed:Dynamic = null;
+		var parseErr:Dynamic = null;
 		if (rawText != null && rawText.trim().length > 0) {
-			try { parsed = Json.parse(rawText); } catch (_:Dynamic) { parsed = null; }
+			try { parsed = Json.parse(rawText); } catch (e:Dynamic) { parsed = null; parseErr = e; }
 		}
+		if (!existsFinal)
+			lastLoadError = 'Chart file not found: $chartPath (avail=[' + availCharts.join(', ') + '])';
+		else if (rawText == null || rawText.trim().length == 0)
+			lastLoadError = 'Chart file empty or unreadable: $chartPath (resolved=' + CneAssets.getPath(chartPath) + ')';
+		else if (parsed == null)
+			lastLoadError = 'Invalid JSON in $chartPath: $parseErr';
 
 		var chart:CneChartData = {
 			strumLines: [],
@@ -6342,6 +6557,9 @@ class CneChart {
 		}
 		if (chart.events.length > 1)
 			chart.events.sort((a, b) -> a.time < b.time ? -1 : (a.time > b.time ? 1 : 0));
+
+		if (parsed != null && chart.strumLines.length == 0 && lastLoadError == null)
+			lastLoadError = 'Parsed $chartPath but strumLines is empty (keys=' + Reflect.fields(parsed).join(',') + ')';
 
 		if (meta.bpm == null || meta.bpm <= 0 || Math.isNaN(meta.bpm)) meta.bpm = 100.0;
 		return chart;
@@ -6512,6 +6730,7 @@ class CneHScriptClassAlias {
 			'flixel.addons.util.FlxSimplex' => flixel.addons.util.FlxSimplex,
 			'Framerate' => CneFramerateStub,
 			'funkin.backend.system.framerate.Framerate' => CneFramerateStub,
+			'codename.backend.system.framerate.Framerate' => CneFramerateStub,
 			'Charter' => CneCharterStub,
 			'funkin.editors.charter.Charter' => CneCharterStub,
 			'modchart.Manager' => CneModchartManager,
@@ -6576,6 +6795,9 @@ class CneHScriptClassAlias {
 			'StoryMenuState' => states.StoryMenuState,
 			'funkin.menus.StoryMenuState' => states.StoryMenuState,
 			'codename.menus.StoryMenuState' => states.StoryMenuState,
+			'BetaWarningState' => CneDummyStateStub,
+			'funkin.menus.BetaWarningState' => CneDummyStateStub,
+			'codename.menus.BetaWarningState' => CneDummyStateStub,
 			'PlayState' => CnePlayStateProxy,
 			'funkin.game.PlayState' => CnePlayStateProxy,
 			'codename.game.PlayState' => CnePlayStateProxy,
@@ -6595,6 +6817,9 @@ class CneHScriptClassAlias {
 			'funkin.game.StageCharPos' => CneStageCharPos,
 			'WindowUtils' => CneWindowUtils,
 			'funkin.backend.utils.WindowUtils' => CneWindowUtils,
+			'DiscordUtil' => CneDiscordUtil,
+			'funkin.backend.utils.DiscordUtil' => CneDiscordUtil,
+			'codename.backend.utils.DiscordUtil' => CneDiscordUtil,
 			'FunkinSave' => CneFunkinSave,
 			'funkin.savedata.FunkinSave' => CneFunkinSave,
 			'NdllUtil' => CneNdllUtil,
@@ -6776,12 +7001,29 @@ class CneTypeHelper {
 }
 
 @:keep
+class CneDummyStateStub {
+	public function new() {}
+}
+
+@:keep
+class CneFramerateWidgetStub {
+	public var visible:Bool = true;
+	public var alpha:Float = 1.0;
+	public var x:Float = 0.0;
+	public var y:Float = 0.0;
+	public var scaleX:Float = 1.0;
+	public var scaleY:Float = 1.0;
+	public var text:String = '';
+	public function new() {}
+}
+
+@:keep
 class CneFramerateStub {
 	public static var debugMode:Int = 0;
-	public static var instance:Dynamic = null;
-	public static var fpsCounter:Dynamic = null;
-	public static var memoryCounter:Dynamic = null;
-	public static var codenameBuildField:Dynamic = null;
+	public static var instance:CneFramerateWidgetStub = new CneFramerateWidgetStub();
+	public static var fpsCounter:CneFramerateWidgetStub = new CneFramerateWidgetStub();
+	public static var memoryCounter:CneFramerateWidgetStub = new CneFramerateWidgetStub();
+	public static var codenameBuildField:CneFramerateWidgetStub = new CneFramerateWidgetStub();
 }
 
 @:keep
@@ -7781,6 +8023,8 @@ class CneInterp extends Interp {
 			if (Std.isOfType(o, CneHudCamera) && f == 'downscroll') {
 				var ds = (v == true);
 				cast(o, CneHudCamera).downscroll = ds;
+				if (CneSession.instance != null && o == CneSession.instance.camHUD)
+					CneSession.instance.downscroll = ds;
 				return ds;
 			}
 		}
@@ -7913,6 +8157,37 @@ class CneInterp extends Interp {
 					scriptOwner.publicVariables.set(id, v);
 					return v;
 				}
+			case EField(targetE, f, s):
+				var v = expr(e2);
+				var obj:Dynamic = null;
+				switch (crowplexus.hscript.Tools.expr(targetE)) {
+					case EArray(arrExpr, idxExpr):
+						var arrVal:Dynamic = expr(arrExpr);
+						var idxVal:Dynamic = expr(idxExpr);
+						if (arrVal != null && Std.isOfType(arrVal, Array) && idxVal != null) {
+							var idx:Int = Std.int(idxVal);
+							var rawArr:Array<Dynamic> = cast arrVal;
+							obj = (idx >= 0 && idx < rawArr.length) ? rawArr[idx] : null;
+							if (obj == null && idx >= rawArr.length && idx >= 0 && idx < CneMultiKey.MAX_KEYS) {
+								var sess = CneSession.instance;
+								if (sess != null && sess.portedKeyCount > 0 && sess.strumLines != null && sess.strumLines.members != null) {
+									for (sl in sess.strumLines.members) {
+										if (sl != null && (sl.members : Dynamic) == (rawArr : Dynamic))
+											return v;
+									}
+								}
+							}
+						} else if (arrVal != null && idxVal != null) {
+							obj = isMap(arrVal) ? getMapValue(arrVal, idxVal) : arrVal[idxVal];
+						}
+					default:
+						obj = expr(targetE);
+				}
+				if (obj == null) {
+					if (!s) error(EInvalidAccess(f));
+					else return null;
+				}
+				return set(obj, f, v);
 			default:
 		}
 		return super.assign(e1, e2);
@@ -8280,6 +8555,22 @@ class CneInterp extends Interp {
 				return super.fcall(o, f, patched);
 			}
 		}
+		if (o == flixel.FlxG.sound && (f == 'play' || f == 'playMusic' || f == 'load') && args != null && args.length >= 1 && Std.isOfType(args[0], String)) {
+			var s = CneAssets.getSound(cast args[0], f == 'playMusic');
+			if (s != null) {
+				var patched = args.copy();
+				patched[0] = s;
+				return super.fcall(o, f, patched);
+			}
+		}
+		if (f == 'loadEmbedded' && Std.isOfType(o, flixel.sound.FlxSound) && args != null && args.length >= 1 && Std.isOfType(args[0], String)) {
+			var s = CneAssets.getSound(cast args[0], false);
+			if (s != null) {
+				var patched = args.copy();
+				patched[0] = s;
+				return super.fcall(o, f, patched);
+			}
+		}
 		if ((f == 'insert' || f == 'add' || f == 'remove') && args != null) {
 			if (f == 'insert' && args.length >= 2 && args[1] == null) return null;
 			if ((f == 'add' || f == 'remove') && args.length >= 1 && args[0] == null) return null;
@@ -8642,6 +8933,7 @@ class CneHScript {
 		interp.variables.set('Stage', CneStage);
 		interp.variables.set('StageCharPos', CneStageCharPos);
 		interp.variables.set('WindowUtils', CneWindowUtils);
+		interp.variables.set('DiscordUtil', CneDiscordUtil);
 		interp.variables.set('FunkinSave', CneFunkinSave);
 		interp.variables.set('NdllUtil', CneNdllUtil);
 		interp.variables.set('MusicBeatTransition', CneMusicBeatTransition);
@@ -11353,7 +11645,7 @@ class CneStrumLine extends FlxTypedGroup<CneStrum> {
 			if (s == null) continue;
 			s.alpha = prevAlpha;
 		}
-		if (sess != null && useMidScrollHere && isRemoteMidHere && visible) {
+		if (sess != null && useMidScrollHere && isRemoteMidHere) {
 			var midHudW:Float = (sess.camHUD != null) ? sess.camHUD.width : FlxG.width;
 			CneSession.applyMiddleScrollOpponentLayout(this, midHudW);
 		}
@@ -13287,6 +13579,7 @@ class CneStage extends FlxBasic {
 									var sx = acc.has.x ? Std.parseFloat(acc.att.x) : 0.0;
 									var sy = acc.has.y ? Std.parseFloat(acc.att.y) : 0.0;
 									var spr = new CneSprite(sx, sy, sImg);
+									spr.spriteAnimType = acc.has.type ? acc.att.type.toLowerCase().trim() : 'loop';
 									CneXMLUtil.applyXMLSpriteProps(spr, acc, sx, sy);
 									if (acc.has.interval) {
 										var iv = Std.parseInt(acc.att.interval);
@@ -13860,6 +14153,7 @@ class CneSession {
 		CnePaths.init();
 		CneFlags.reset();
 		CneFlags.loadFromData();
+		CneDiscordUtil.reloadJsonData();
 		CneControlsProxy.loadFromConfig();
 		health = CneFlags.DEFAULT_HEALTH;
 		maxHealth = CneFlags.MAX_HEALTH;
@@ -14119,8 +14413,6 @@ class CneSession {
 			scripts.event('onPostGenerateStrums', preGenEv);
 			CneGlobalScript.event('onPostGenerateStrums', preGenEv);
 		}
-		if (online.OnlineManager.isInMatch())
-			captureOnlineCanonicalStrums(null);
 		for (sl in strumLines.members) {
 			if (sl != null) sl.generateNotes(sl.data, -50.0);
 		}
@@ -14129,13 +14421,16 @@ class CneSession {
 			var midHudW:Float = camHUD.width;
 			var isOnlineNow:Bool = online.OnlineManager.isInMatch();
 			for (sl in strumLines.members) {
-				if (sl == null || !sl.visible) continue;
+				if (sl == null) continue;
 				var isRem:Bool = isOnlineNow
 					? (sl.cpu && sl.data != null && sl.data.type != ADDITIONAL)
 					: (sl.cpu && sl.data != null && (sl.data.type == OPPONENT || (sl.data.notes != null && sl.data.notes.length > 0)));
 				if (isRem) applyMiddleScrollOpponentLayout(sl, midHudW);
 			}
 		}
+		// Capture after applyMiddleScrollOpponentLayout so Fair Play keeps split/dimmed opponent strums instead of resetting them onto the player.
+		if (online.OnlineManager.isInMatch())
+			captureOnlineCanonicalStrums(null);
 		generatedMusic = true;
 	}
 
@@ -14163,7 +14458,7 @@ class CneSession {
 					scaleY: Math.max(0.25, Math.abs(s.scale.y)),
 					w: Math.max(24.0, s.width),
 					h: Math.max(24.0, s.height),
-					alpha: (s.alpha > 0.05) ? s.alpha : 1.0,
+					alpha: (s.alpha > 0.05 || (CneOptions.middleScroll && !online.LocalCoopManager.isActiveInMatch() && sl.cpu && (sl.members.length >= 6 || (ClientPrefs.data != null && !ClientPrefs.data.opponentStrums)))) ? s.alpha : 1.0,
 					isLocal: !sl.cpu,
 					sl: sl
 				});
@@ -14496,22 +14791,21 @@ class CneSession {
 						if (cfg == null || cfg.alpha < 0.2) continue;
 						var visW = Math.max(24.0, s.width);
 						var visH = Math.max(24.0, s.height);
-						var xMargin:Float = cfg.isLocal ? 36.0 : 110.0;
-						var outX = (s.x + visW < -xMargin) || (s.x > hudW + xMargin)
-							|| (cfg.isLocal && (s.x < -48.0 || (s.x + visW) > hudW + 48.0));
-						var outY = (s.y + visH < -110.0) || (s.y > FlxG.height + 110.0);
-						var minAlphaVis:Float = cfg.isLocal ? 0.21 : 0.08;
+						var xMargin:Float = 110.0;
+						var outX = (s.x + visW < -xMargin) || (s.x > hudW + xMargin);
+						var outY = (s.y + visH < -140.0) || (s.y > FlxG.height + 140.0);
+						var minAlphaVis:Float = cfg.isLocal ? 0.12 : 0.06;
 						var strumInvisible = (!strumLines.visible || !sl.visible || !s.visible || s.alpha < minAlphaVis
 							|| Math.abs(s.scale.x) < 0.10 || Math.abs(s.scale.y) < 0.10);
-						var hiddenByScript = cfg.isLocal && (!sl.visible || !strumLines.visible || s.alpha <= 0.20
+						var hiddenByScript = cfg.isLocal && (!sl.visible || !strumLines.visible || s.alpha <= 0.05
 							|| (!s.visible && sl.data != null && (sl.data.visible == false || (opponentMode && sl.data.type == OPPONENT))));
 						var hidden = strumInvisible && (!hasVisibleNotes || hiddenByScript);
 						var activeCam:FlxCamera = (s.cameras != null && s.cameras.length > 0 && s.cameras[0] != null) ? s.cameras[0] : camHUD;
-						var camUnplayable:Bool = (activeCam != null) && (!activeCam.visible || activeCam.alpha < 0.08
-							|| Math.abs(activeCam.x) > hudW * 0.85 || Math.abs(activeCam.y) > FlxG.height * 0.85);
+						var camUnplayable:Bool = (activeCam != null) && (!activeCam.visible || activeCam.alpha < 0.05
+							|| Math.abs(activeCam.x) > hudW * 0.90 || Math.abs(activeCam.y) > FlxG.height * 0.90);
 						if (outX || outY) anyExtremeOffscreen = true;
 						if (cfg.isLocal && (hidden || outX || outY || camUnplayable)) anySevereLocalHidden = true;
-						if (cfg.isLocal && hasLiveNote && ((outX && hidden) || camUnplayable)) localSabotagedImmediate = true;
+						if (cfg.isLocal && hasLiveNote && outX && hidden) localSabotagedImmediate = true;
 						if (outX || outY || hidden || camUnplayable) {
 							anyUnplayable = true;
 							break;
@@ -14528,11 +14822,11 @@ class CneSession {
 					triggerOnlineFairPlayLock();
 				} else if (anyUnplayable) {
 					_onlineModchartBadTimer += elapsed;
-					var lockThresh:Float = anySevereLocalHidden ? 0.42 : 1.25;
+					var lockThresh:Float = anySevereLocalHidden ? 1.0 : 2.0;
 					if (_onlineModchartBadTimer >= lockThresh)
 						triggerOnlineFairPlayLock();
 				} else if (_onlineModchartBadTimer > 0.0) {
-					_onlineModchartBadTimer = Math.max(0.0, _onlineModchartBadTimer - elapsed * (anyExtremeOffscreen ? 0.25 : 0.45));
+					_onlineModchartBadTimer = Math.max(0.0, _onlineModchartBadTimer - elapsed * (anyExtremeOffscreen ? 0.5 : 1.0));
 				}
 
 				if (!_onlineStrumsLocked) return;
@@ -14956,12 +15250,12 @@ class CneSession {
 			if (slData.scrollSpeed != null && slData.scrollSpeed > 0 && slData.usesChartscrollSpeed != true)
 				sl.scrollSpeed = slData.scrollSpeed;
 			sl.vocalsSuffix = (slData.vocalsSuffix != null) ? slData.vocalsSuffix : "";
+			// Match Codename Engine: hide via sl.visible only so scripts setting line.visible = true also restore notes.
 			if (slData.visible == false && (!isOnline || isCpu)) {
 				sl.visible = false;
-				sl.notes.visible = false;
 			}
 			if (generateContents) sl.generate(slData, -50.0);
-			if (useMidScroll && isRemoteMid && sl.visible)
+			if (useMidScroll && isRemoteMid)
 				applyMiddleScrollOpponentLayout(sl, hudW);
 			strumLines.add(sl);
 			if (idx == primaryOppIdx && _onlinePrimaryOppLine == null) _onlinePrimaryOppLine = sl;
@@ -14998,13 +15292,19 @@ class CneSession {
 				var eb = CneCharacter.measureCneCharWorldBounds(exChar);
 				var mainW = (mb != null && mb.width > 40.0) ? mb.width : 300.0;
 				var exW = (eb != null && eb.width > 40.0) ? eb.width : 280.0;
-				var camZ = Math.max(0.45, Math.min(1.0, defaultCamZoom));
-				var stepX = Math.max(210.0, Math.min(390.0, Math.max((mainW + exW) * 0.46, 170.0 / camZ)));
+				var camZ = Math.max(0.45, Math.min(2.6, defaultCamZoom));
+				var stepX = Math.max(72.0, Math.min(390.0, 170.0 / camZ));
 				var shiftX:Float = op.slotIndex * stepX * (op.bfSide ? 1.0 : -1.0);
-				var shiftY:Float = (op.slotIndex % 2 == 1) ? 20.0 : -14.0;
+				var shiftY:Float = 0.0;
 				var exDrag = online.OnlineManager.getLobbyCharOffset(op.id);
 				exChar.x += shiftX + exDrag.ox;
-				exChar.y += shiftY + exDrag.oy;
+				if (mb != null && eb != null && mb.height > 20.0 && eb.height > 20.0) {
+					var mainBottomY:Float = mb.bottom;
+					var exBottomY:Float = eb.bottom;
+					exChar.y += (mainBottomY - exBottomY) + shiftY + exDrag.oy;
+				} else {
+					exChar.y += shiftY + exDrag.oy;
+				}
 				_onlineExtraChars.set(op.id, exChar);
 				_onlinePlayerChars.set(op.id, exChar);
 			}
@@ -16422,7 +16722,7 @@ class CneSession {
 		if (host.controls.RESET && !endingSong && !online.OnlineManager.isInMatch()) {
 			health = 0;
 		}
-		if (health <= minHealth && !practiceMode && !isBotplay() && !online.OnlineManager.isInMatch()) {
+		if (health <= minHealth && !practiceMode && !isBotplay() && !endingSong && (host == null || !host.transitioning) && !online.OnlineManager.isInMatch()) {
 			triggerGameOver();
 		}
 
@@ -16431,6 +16731,7 @@ class CneSession {
 		CneGlobalScript.call('postUpdate', _elapsedArg);
 		if (_onlineLockedBfChar != null || _onlineLockedDadChar != null)
 			enforceOnlineLockedSkins();
+		enforceMiddleScrollRuntime();
 		updateRageDiag(elapsed);
 		if (online.OnlineManager.isInMatch())
 			enforceOnlineModchartFairPlay(elapsed, true);
@@ -16909,6 +17210,74 @@ class CneSession {
 		_midScrollAutoCam.scroll.x = scrollOff;
 	}
 
+	function enforceMiddleScrollRuntime() {
+		if (!CneOptions.middleScroll || online.LocalCoopManager.isActiveInMatch() || strumLines == null || strumLines.members == null)
+			return;
+		var hudW:Float = (camHUD != null && camHUD.width > 0) ? camHUD.width : FlxG.width;
+		var isOnlineNow:Bool = online.OnlineManager.isInMatch();
+		var hideAllOppNow:Bool = (ClientPrefs.data != null && !ClientPrefs.data.opponentStrums);
+		for (sl in strumLines.members) {
+			if (sl == null || sl.members == null || sl.members.length == 0) continue;
+			var isRem:Bool = isOnlineNow
+				? (sl.cpu && sl.data != null && sl.data.type != ADDITIONAL)
+				: (sl.cpu && sl.data != null && (sl.data.type == OPPONENT || (sl.data.notes != null && sl.data.notes.length > 0)));
+			if (isRem) {
+				var maxOppA:Float = (hideAllOppNow || sl.members.length >= 6) ? 0.0 : 0.35;
+				for (st in sl.members) {
+					if (st != null && st.alpha > maxOppA) st.alpha = maxOppA;
+				}
+				if (sl.notes != null && sl.notes.members != null) {
+					var maxSusA:Float = maxOppA * 0.6;
+					for (nt in sl.notes.members) {
+						if (nt == null || !nt.exists) continue;
+						var cap:Float = nt.isSustainNote ? maxSusA : maxOppA;
+						if (nt.alpha > cap) nt.alpha = cap;
+					}
+				}
+				continue;
+			}
+			// Re-center local player strums when a script overwrites X back to its hardcoded ~0.75/~0.25 side ratio on camHUD.
+			var info = _midScrollPlayerShiftX.get(sl);
+			if (info == null || Math.abs(info.delta) < 120.0 || !sl.visible) continue;
+			var sc:FlxCamera = (sl.cameras != null && sl.cameras.length > 0 && sl.cameras[0] != null) ? sl.cameras[0] : camHUD;
+			if (sc != camHUD) continue;
+			var minX:Float = Math.POSITIVE_INFINITY;
+			var maxX:Float = Math.NEGATIVE_INFINITY;
+			var minY:Float = Math.POSITIVE_INFINITY;
+			var maxY:Float = Math.NEGATIVE_INFINITY;
+			var cnt:Int = 0;
+			for (st in sl.members) {
+				if (st == null || !st.exists) continue;
+				var sw:Float = (st.width > 0) ? st.width : CneNote.swagWidth;
+				if (st.x < minX) minX = st.x;
+				if (st.x + sw > maxX) maxX = st.x + sw;
+				if (st.y < minY) minY = st.y;
+				if (st.y > maxY) maxY = st.y;
+				cnt++;
+			}
+			if (cnt == 0 || !Math.isFinite(minX) || !Math.isFinite(maxX)) continue;
+			if ((maxX - minX) > 680.0 || (maxY - minY) > 48.0) continue;
+			var curCenter:Float = (minX + maxX) * 0.5;
+			var origCenter:Float = hudW * info.origRatio;
+			var midCenter:Float = hudW * 0.5;
+			if (Math.abs(curCenter - origCenter) <= 120.0 && Math.abs(origCenter - midCenter) >= 120.0) {
+				var dx:Float = midCenter - curCenter;
+				for (st in sl.members) {
+					if (st != null && st.exists) st.x += dx;
+				}
+				if (sl.notes != null && sl.notes.members != null) {
+					for (nt in sl.notes.members) {
+						if (nt == null || !nt.exists || !nt.visible || nt.strumRelativePos || !nt.updateNotesPosX) continue;
+						var targetSt = sl.members[nt.noteData % sl.members.length];
+						if (targetSt == null || !targetSt.exists) continue;
+						var wantX:Float = targetSt.x + (nt.isSustainNote ? (targetSt.width - nt.width) * 0.5 : 0.0);
+						if (Math.abs(nt.x - wantX) > 0.5) nt.x = wantX;
+					}
+				}
+			}
+		}
+	}
+
 	function updateStrumsAndNotes(elapsed:Float) {
 		updateMiddleScrollCustomCamCenter();
 		pollPlayerInputs();
@@ -17275,13 +17644,13 @@ class CneSession {
 						hbJR = hb.isJustReleased(act);
 					}
 				}
-				if (s.getJustPressed != null && Reflect.isFunction(s.getJustPressed)) {
+				if (portedKeyCount <= 0 && s.getJustPressed != null && Reflect.isFunction(s.getJustPressed)) {
 					try { laneJP = (Reflect.callMethod(s, s.getJustPressed, [sl]) == true) || hbJP; } catch (_:Dynamic) {}
 				}
-				if (s.getJustReleased != null && Reflect.isFunction(s.getJustReleased)) {
+				if (portedKeyCount <= 0 && s.getJustReleased != null && Reflect.isFunction(s.getJustReleased)) {
 					try { laneJR = (Reflect.callMethod(s, s.getJustReleased, [sl]) == true) || hbJR; } catch (_:Dynamic) {}
 				}
-				if (s.getPressed != null && Reflect.isFunction(s.getPressed)) {
+				if (portedKeyCount <= 0 && s.getPressed != null && Reflect.isFunction(s.getPressed)) {
 					try { lanePR = (Reflect.callMethod(s, s.getPressed, [sl]) == true) || hbPR; } catch (_:Dynamic) {}
 				}
 				if (lane < touchHoldStates.length) touchHoldStates[lane] = lanePR;
@@ -18174,7 +18543,7 @@ class CneSession {
 	}
 
 	public function triggerGameOver() {
-		if (practiceMode || isBotplay() || online.OnlineManager.isInMatch()) return;
+		if (practiceMode || isBotplay() || endingSong || (host != null && host.transitioning) || online.OnlineManager.isInMatch()) return;
 		var ev = scripts.event('onGameOver', new CneScriptEvent());
 		backend.DebugTrace.code('CNE:GO', 'health=' + health + ' min=' + minHealth + ' cancel=' + ev.cancelled + ' paused=' + paused);
 		if (ev.cancelled) return;
@@ -18466,6 +18835,7 @@ class CneSession {
 		scripts.destroy();
 		CneGlobalScript.destroy();
 		CneWindowUtils.resetTitle();
+		CneDiscordUtil.reset();
 		CneConductor.clearSignals();
 		FlxG.animationTimeScale = 1.0;
 		FlxG.timeScale = 1.0;
@@ -18878,7 +19248,10 @@ class CNECompact {
 	}
 
 	static inline function regKey(modFolder:String, songName:String):String {
-		return (modFolder != null ? modFolder.toLowerCase() : '') + '::' + (songName != null ? songName.toLowerCase().trim() : '');
+		var scope = (Mods.onlineModCacheRoot != null && Mods.onlineModCacheRoot.length > 0)
+			? ('__cache__' + Mods.onlineModCacheRoot + '::' + (Mods.onlineStrictCacheOnly ? 1 : 0) + '::')
+			: '';
+		return scope + (modFolder != null ? modFolder.toLowerCase() : '') + '::' + (songName != null ? songName.toLowerCase().trim() : '');
 	}
 
 	public static function registerSongEntry(e:CneSongEntry) {
@@ -19607,6 +19980,13 @@ class CNECompact {
 			}
 		}
 		return null;
+	}
+
+	public static function clearMissingCaches() {
+		CneAssets.clearMissingCaches();
+		folderCneCache.clear();
+		songRegistry.clear();
+		packCache.clear();
 	}
 
 	public static function clearCaches(?clearUnused:Bool = true) {

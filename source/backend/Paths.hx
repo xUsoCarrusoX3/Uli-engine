@@ -2917,4 +2917,3 @@ class Paths
 		FlxG.sound.playMusic(music('freakyMenu'), volume, looped);
 	}
 }
-

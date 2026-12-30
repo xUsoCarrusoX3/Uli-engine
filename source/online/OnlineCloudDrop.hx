@@ -14,12 +14,40 @@ class OnlineCloudDrop
 {
 	public static inline final MAX_PART_BYTES:Int = 10 * 1024 * 1024; // 10 MB per bundle part: faster failover & far fewer catbox/host mid-stream drops
 	public static var lastError:String = '';
+	public static var dynamicAllowedHosts:Array<String> = [];
+	public static var dynamicRelayUrl:String = '';
+	public static var dynamicEdgeOnly:Bool = false;
+
+	public static function clearServerPolicy():Void
+	{
+		dynamicAllowedHosts = [];
+		dynamicRelayUrl = '';
+		dynamicEdgeOnly = false;
+	}
+
+	public static function applyServerPolicy(relayUrl:String, allowedHosts:Array<String>, edgeOnly:Bool):Void
+	{
+		dynamicRelayUrl = (relayUrl != null && StringTools.startsWith(relayUrl.trim().toLowerCase(), 'https://')) ? relayUrl.trim() : '';
+		dynamicEdgeOnly = edgeOnly;
+		var cleanHosts:Array<String> = [];
+		if (allowedHosts != null)
+		{
+			for (rh in allowedHosts)
+			{
+				if (rh == null) continue;
+				var h = rh.trim().toLowerCase();
+				if (h.length >= 3 && h.indexOf('.') >= 0 && !cleanHosts.contains(h))
+					cleanHosts.push(h);
+			}
+		}
+		dynamicAllowedHosts = cleanHosts;
+	}
 	#if sys
 	static var _cooldownMutex:sys.thread.Mutex = new sys.thread.Mutex();
 	static var _hostCooldownUntil:Map<String, Float> = new Map();
 	static inline final HOST_COOLDOWN_SEC:Float = 120.0;
 
-	static function isHostCooledDown(hostKey:String):Bool
+	public static function isHostCooledDown(hostKey:String):Bool
 	{
 		var now = Sys.time();
 		_cooldownMutex.acquire();
@@ -52,6 +80,13 @@ class OnlineCloudDrop
 		if (low.indexOf('catbox.moe') >= 0) return 'catbox';
 		if (low.indexOf('uguu.se') >= 0) return 'uguu';
 		if (low.indexOf('x0.at') >= 0) return 'x0';
+		var relay = dynamicRelayUrl;
+		if (relay.length > 0)
+		{
+			var rp = parseHttpsUrl(relay);
+			if (rp != null && rp.host.length > 0 && low.indexOf(rp.host.toLowerCase()) >= 0)
+				return 'server_edge';
+		}
 		return '';
 	}
 
@@ -71,16 +106,33 @@ class OnlineCloudDrop
 		if (!u.startsWith('https://')) return false;
 		var rest = u.substr(8);
 		var slash = rest.indexOf('/');
-		var host = (slash >= 0 ? rest.substr(0, slash) : rest).toLowerCase();
-		return host == 'catbox.moe' || host.endsWith('.catbox.moe')
+		var hostPort = (slash >= 0 ? rest.substr(0, slash) : rest).toLowerCase();
+		var colon = hostPort.indexOf(':');
+		var host = (colon >= 0 ? hostPort.substr(0, colon) : hostPort).trim();
+		if (host == 'catbox.moe' || host.endsWith('.catbox.moe')
 			|| host == 'uguu.se' || host.endsWith('.uguu.se')
 			|| host == 'tmpfiles.org' || host.endsWith('.tmpfiles.org')
 			|| host == 'x0.at'
-			|| host == '0x0.st';
+			|| host == '0x0.st')
+			return true;
+		var hosts = dynamicAllowedHosts;
+		for (dh in hosts)
+		{
+			if (dh != null && dh.length > 0 && (host == dh || host.endsWith('.' + dh)))
+				return true;
+		}
+		var relay = dynamicRelayUrl;
+		if (relay.length > 0)
+		{
+			var rp = parseHttpsUrl(relay);
+			if (rp != null && rp.host.length > 0 && host == rp.host.toLowerCase())
+				return true;
+		}
+		return false;
 	}
 
 	#if sys
-	public static function uploadBundleFile(filePath:String, ?onProgress:Float->Void, ?outMeta:{host:String, err:String}, ?excludeKeys:Array<String>):String
+	public static function uploadBundleFile(filePath:String, ?onProgress:Float->Void, ?outMeta:{host:String, err:String}, ?excludeKeys:Array<String>, ?onlyKey:String = null):String
 	{
 		if (filePath == null || !FileSystem.exists(filePath))
 		{
@@ -97,26 +149,36 @@ class OnlineCloudDrop
 			onProgress(maxFracSeen);
 		};
 
-		// prioritize globally operational & direct binary hosts first, skipping explicitly failed hosts when failing over for a blocked peer
-		var providers:Array<{key:String, host:String, path:String, field:String, extra:Map<String, String>}> = [
-			{key: 'tmpfiles', host: 'tmpfiles.org', path: '/api/v1/upload', field: 'file', extra: null},
-			{key: 'catbox', host: 'catbox.moe', path: '/user/api.php', field: 'fileToUpload', extra: ['reqtype' => 'fileupload']},
-			{key: 'litterbox', host: 'litterbox.catbox.moe', path: '/resources/internals/api.php', field: 'fileToUpload', extra: ['reqtype' => 'fileupload', 'time' => '1h']},
-			{key: 'x0', host: 'x0.at', path: '/', field: 'file', extra: null},
-			{key: 'uguu', host: 'uguu.se', path: '/upload?output=text', field: 'files[]', extra: null}
-		];
+		// prioritize server-declared edge relay (when configured), then globally operational direct binary hosts
+		var providers:Array<{key:String, host:String, port:Int, path:String, field:String, extra:Map<String, String>}> = [];
+		var relay = dynamicRelayUrl;
+		if (relay.length > 0)
+		{
+			var rp = parseHttpsUrl(relay);
+			if (rp != null && rp.host.length > 0)
+				providers.push({key: 'server_edge', host: rp.host, port: rp.port, path: rp.path, field: 'file', extra: null});
+		}
+		if (!dynamicEdgeOnly)
+		{
+			providers.push({key: 'tmpfiles', host: 'tmpfiles.org', port: 443, path: '/api/v1/upload', field: 'file', extra: null});
+			providers.push({key: 'catbox', host: 'catbox.moe', port: 443, path: '/user/api.php', field: 'fileToUpload', extra: ['reqtype' => 'fileupload']});
+			providers.push({key: 'litterbox', host: 'litterbox.catbox.moe', port: 443, path: '/resources/internals/api.php', field: 'fileToUpload', extra: ['reqtype' => 'fileupload', 'time' => '1h']});
+			providers.push({key: 'x0', host: 'x0.at', port: 443, path: '/', field: 'file', extra: null});
+			providers.push({key: 'uguu', host: 'uguu.se', port: 443, path: '/upload?output=text', field: 'files[]', extra: null});
+		}
 
 		// try healthy hosts first; pass 2: retry any cooled-down hosts only if every healthy host failed
 		for (pass in 0...2)
 		{
 			for (prov in providers)
 			{
+				if (onlyKey != null && onlyKey.length > 0 && prov.key != onlyKey) continue;
 				if (excludeKeys != null && excludeKeys.contains(prov.key)) continue;
 				var cooled:Bool = isHostCooledDown(prov.key);
 				if (pass == 0 && cooled) continue;
 				if (pass == 1 && !cooled) continue;
 				var pErr = {err: ''};
-				var url = uploadMultipartHttps(prov.host, prov.path, prov.field, filePath, monoProg, pErr, prov.extra);
+				var url = uploadMultipartHttps(prov.host, prov.path, prov.field, filePath, monoProg, pErr, prov.extra, prov.port);
 				if (url != null && isAllowedDropUrl(url))
 				{
 					markHostHealthy(prov.key);
@@ -299,7 +361,14 @@ class OnlineCloudDrop
 				{
 					while (true)
 					{
-						if (isCancelled != null && isCancelled()) { try { sock.close(); } catch (_:Dynamic) {} return false; }
+						if (isCancelled != null && isCancelled())
+						{
+							var cMsg = 'cancelled';
+							lastError = cMsg;
+							if (outErr != null) outErr.err = cMsg;
+							try { sock.close(); } catch (_:Dynamic) {}
+							return false;
+						}
 						var sizeLine = sock.input.readLine().trim();
 						var semi = sizeLine.indexOf(';');
 						if (semi >= 0) sizeLine = sizeLine.substr(0, semi).trim();
@@ -309,9 +378,18 @@ class OnlineCloudDrop
 						while (remChunk > 0)
 						{
 							var want = Std.int(Math.min(readTmp.length, remChunk));
-							var n = sock.input.readBytes(readTmp, 0, want);
-							if (n <= 0) break;
-							if (!pushData(readTmp, n)) { try { sock.close(); } catch (_:Dynamic) {} return false; }
+							var n = 0;
+							try { n = sock.input.readBytes(readTmp, 0, want); }
+							catch (_:haxe.io.Eof) { droppedEarly = true; break; }
+							if (n <= 0) { droppedEarly = true; break; }
+							if (!pushData(readTmp, n))
+							{
+								var fMsg = 'corrupt frame length in chunked bundle';
+								lastError = fMsg;
+								if (outErr != null) outErr.err = fMsg;
+								try { sock.close(); } catch (_:Dynamic) {}
+								return false;
+							}
 							remChunk -= n;
 							totalRead += n;
 							if (onProgress != null && (totalRead - lastProgReport >= 131072 || remChunk == 0))
@@ -320,6 +398,7 @@ class OnlineCloudDrop
 								try { onProgress(totalRead, expectedTotalLen); } catch (_:Dynamic) {}
 							}
 						}
+						if (droppedEarly) break;
 						try { sock.input.readLine(); } catch (_:Dynamic) {}
 					}
 				}
@@ -327,7 +406,14 @@ class OnlineCloudDrop
 				{
 					while (bodyTarget < 0 || totalRead < bodyTarget)
 					{
-						if (isCancelled != null && isCancelled()) { try { sock.close(); } catch (_:Dynamic) {} return false; }
+						if (isCancelled != null && isCancelled())
+						{
+							var cMsg = 'cancelled';
+							lastError = cMsg;
+							if (outErr != null) outErr.err = cMsg;
+							try { sock.close(); } catch (_:Dynamic) {}
+							return false;
+						}
 						var want = (bodyTarget >= 0) ? Std.int(Math.min(readTmp.length, bodyTarget - totalRead)) : readTmp.length;
 						var n = 0;
 						try { n = sock.input.readBytes(readTmp, 0, want); }
@@ -356,6 +442,13 @@ class OnlineCloudDrop
 					resumeCount++;
 					Sys.sleep(0.35 * resumeCount);
 					continue;
+				}
+				if (droppedEarly)
+				{
+					var msg = 'early EOF from ${parsed.host} ($totalRead/${expectedTotalLen} bytes)';
+					lastError = msg;
+					if (outErr != null) outErr.err = msg;
+					return false;
 				}
 				if (totalRead <= 0)
 				{
@@ -388,10 +481,15 @@ class OnlineCloudDrop
 				return false;
 			}
 		}
+		var limMsg = (redirectCount >= 4)
+			? 'too many redirects ($redirectCount)'
+			: 'incomplete download after $resumeCount resumes ($totalRead/$expectedTotalLen bytes)';
+		lastError = limMsg;
+		if (outErr != null) outErr.err = limMsg;
 		return false;
 	}
 
-	static function uploadMultipartHttps(host:String, path:String, fieldName:String, filePath:String, ?onProgress:Float->Void, ?outErr:{err:String}, ?extraFields:Map<String, String>):String
+	static function uploadMultipartHttps(host:String, path:String, fieldName:String, filePath:String, ?onProgress:Float->Void, ?outErr:{err:String}, ?extraFields:Map<String, String>, ?port:Int = 443):String
 	{
 		var sock:SslSocket = null;
 		var inp:sys.io.FileInput = null;
@@ -432,11 +530,12 @@ class OnlineCloudDrop
 			sock.verifyCert = false;
 			try { sock.setHostname(host); } catch (_:Dynamic) {}
 			sock.setTimeout(12.0);
-			sock.connect(new Host(host), 443);
+			sock.connect(new Host(host), (port != null && port > 0) ? port : 443);
 			sock.setTimeout(30.0);
 
+			var hostHdr = (port != null && port > 0 && port != 443) ? '$host:$port' : host;
 			var headers = 'POST $path HTTP/1.1\r\n'
-				+ 'Host: $host\r\n'
+				+ 'Host: $hostHdr\r\n'
 				+ 'User-Agent: curl/8.7.1 (UliEngine)\r\n'
 				+ 'Accept: */*\r\n'
 				+ 'Content-Type: multipart/form-data; boundary=$boundary\r\n'

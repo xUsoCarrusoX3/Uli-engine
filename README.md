@@ -17,7 +17,7 @@
 * **Built-In Mod Importer** — Import `.zip`, `.rar`, `.7z`, and `.tar` mods directly from the Mods Menu.
 * **Visual Editors** — Stage Creator, Modchart Editor, Character Editor, and live `1K–9K` Chart Recorder.
 * **Mobile & Controller Ready** — Widescreen support, touch controls, gamepad support, and performance tuning for low-RAM devices.
-* **Open Online Backend (`online_server/`)** — Self-hostable Node.js/WebSocket server for community & regional nodes (e.g., Asia/China, Europe, Americas).
+* **Open Online Backend (`online_server/`)** — Self-hostable Rust (`axum` + optional `wtransport` WebTransport) server template for community & regional nodes, with full competitive leaderboards, hash validation, and declarative UI/mod-source extensions.
 
 ---
 
@@ -54,18 +54,18 @@ The multiplayer backend lives in [`online_server/`](online_server/) and can be s
 
 ```bash
 cd online_server
-npm install
-npm start
+cargo build --release
+PORT=2567 DATA_DIR=./data ./target/release/uli-online-server
 ```
 
 Or with Docker:
 ```bash
 cd online_server
 docker build -t uli-online-server .
-docker run -p 2567:2567 uli-online-server
+docker run -p 2567:2567 -v "$PWD/data:/app/data" uli-online-server
 ```
 
-The server listens on port `2567` by default (`ws://localhost:2567`). See [`online_server/README.md`](online_server/README.md) for environment variables and connecting to a self-hosted node.
+The server listens on port `2567` by default (`ws://localhost:2567`). See [`online_server/README.md`](online_server/README.md) for configuration and [`online_server/EXTENSION_UI_TEMPLATE.md`](online_server/EXTENSION_UI_TEMPLATE.md) for declarative menus, Hub moderation actions, custom mod sources, `netPolicy`, and WebTransport.
 
 ---
 

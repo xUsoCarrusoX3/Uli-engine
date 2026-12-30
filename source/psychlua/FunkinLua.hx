@@ -2038,8 +2038,15 @@ class FunkinLua {
 		});
 		Lua_helper.add_callback(lua, "setSoundPitch", function(tag:String, value:Float, ?doPause:Bool = false) {
 			#if FLX_PITCH
+			var rawTag:String = tag;
+			var psPitch = PlayState.instance;
+			var isOnlinePitchLock = (psPitch != null && psPitch.isOnlineMatch());
+			if (isOnlinePitchLock && (rawTag == null || rawTag.length < 1))
+				return;
 			tag = LuaUtils.formatVariable('sound_$tag');
 			var snd:FlxSound = MusicBeatState.getVariables().get(tag);
+			if (isOnlinePitchLock && (snd == FlxG.sound.music || (psPitch != null && (snd == psPitch.vocals || snd == psPitch.opponentVocals))))
+				return;
 			if(snd != null)
 			{
 				var wasResumed:Bool = snd.playing;

@@ -326,7 +326,7 @@ class ModDownloadFilesSubState extends MusicBeatSubstate
 
 				var sub = f.supported
 					? ((f.description != null && f.description.trim().length > 0) ? f.description.trim() : 'Archive ready for auto-install')
-					: '.7z is not supported for auto-install (open link in browser)';
+					: 'Archive format not supported for auto-install (open link in browser)';
 				var subCol = f.supported ? MiuixUI.COL_SUMMARY : MiuixUI.COL_WARN;
 				_listGroup.add(MiuixUI.makeText(rx + 14, ry + 28, rowW - 220, sub, 11, subCol, false, LEFT, _camModal));
 

@@ -9,16 +9,22 @@ import flixel.FlxSprite;
 import flixel.group.FlxGroup;
 import flixel.text.FlxText;
 import flixel.util.FlxColor;
+import online.OnlineServerInfo;
+import online.OnlineServerInfo.ServerModSource;
 import online.OnlineUiKit;
+import online.competitive.CompetitiveClient;
+import online.mods.CustomModInstaller;
 import online.mods.GameBananaClient;
 import online.mods.GameBananaClient.GBModSummary;
 import online.substates.ModDownloadFilesSubState;
+import online.substates.OnlineConfirmSubState;
 
 using StringTools;
 
 /**
  * Miuix translucent Downloader supporting both catalog browsing and direct mirror links (including Google Drive).
  */
+@:access(online.competitive.CompetitiveClient)
 class GameBananaBrowserState extends MusicBeatState
 {
 	var _returnToOnline:Bool;
@@ -27,6 +33,10 @@ class GameBananaBrowserState extends MusicBeatState
 	var _gridGroup:FlxGroup;
 	var _catBtns:Array<MiuixButton> = [];
 	var _sortBtns:Array<MiuixButton> = [];
+	var _sourceBtns:Array<MiuixButton> = [];
+	var _serverSources:Array<ServerModSource> = [];
+	var _activeServerSourceIdx:Int = -1;
+	var _serverCardMeta:Array<{downloadUrl:String, sha256:String, pageUrl:String}> = [];
 	var _statusTxt:FlxText;
 	var _pageTxt:FlxText;
 	var _prevBtn:MiuixButton;
@@ -95,8 +105,59 @@ class GameBananaBrowserState extends MusicBeatState
 		));
 
 		add(MiuixUI.makeText(124, 26, 260, 'Downloader', 18, MiuixUI.COL_ON_SURFACE, true, LEFT));
-		_activeBadgeTxt = MiuixUI.makeText(260, 30, 280, '', 11, MiuixUI.COL_PRIMARY, true, LEFT);
-		add(_activeBadgeTxt);
+		_serverSources = OnlineServerInfo.getModSources();
+		if (_serverSources.length > 0)
+		{
+			var sxTab:Float = 248;
+			var gbBtn = new MiuixButton(
+				sxTab, 23, 98, 30,
+				'GameBanana',
+				function() {
+					_activeServerSourceIdx = -1;
+					_page = 1;
+					refreshFilterStyles();
+					fetchPage();
+				},
+				MiuixUI.isDarkMode ? 0x2CFFFFFF : 0x18000000,
+				MiuixUI.COL_PRIMARY,
+				MiuixUI.COL_ON_SURFACE, 9, 10
+			);
+			_sourceBtns.push(gbBtn);
+			add(gbBtn);
+			sxTab += 104;
+			for (si in 0..._serverSources.length)
+			{
+				if (sxTab > FlxG.width - 240) break;
+				var src = _serverSources[si];
+				if (src.replaceDefault && _activeServerSourceIdx < 0)
+					_activeServerSourceIdx = si;
+				var sbw = Std.int(Math.min(130, Math.max(66, src.label.length * 8 + 22)));
+				var capSi = si;
+				var srcBtn = new MiuixButton(
+					sxTab, 23, sbw, 30,
+					src.label,
+					function() {
+						_activeServerSourceIdx = capSi;
+						_page = 1;
+						refreshFilterStyles();
+						fetchPage();
+					},
+					MiuixUI.isDarkMode ? 0x2CFFFFFF : 0x18000000,
+					MiuixUI.COL_PRIMARY,
+					MiuixUI.COL_ON_SURFACE, 9, 10
+				);
+				_sourceBtns.push(srcBtn);
+				add(srcBtn);
+				sxTab += sbw + 6;
+			}
+			_activeBadgeTxt = MiuixUI.makeText(FlxG.width - 280, 30, 150, '', 11, MiuixUI.COL_PRIMARY, true, RIGHT);
+			add(_activeBadgeTxt);
+		}
+		else
+		{
+			_activeBadgeTxt = MiuixUI.makeText(260, 30, 280, '', 11, MiuixUI.COL_PRIMARY, true, LEFT);
+			add(_activeBadgeTxt);
+		}
 
 		// Header page arrows (clean replacement for removed Q/E hotkeys)
 		_headerPrevBtn = new MiuixButton(
@@ -119,7 +180,8 @@ class GameBananaBrowserState extends MusicBeatState
 		);
 		add(_headerNextBtn);
 
-		add(MiuixUI.makeText(FlxG.width - 470, 30, 338, 'Paste a mod URL or Drive file/folder link', 11, MiuixUI.COL_SUMMARY, false, RIGHT));
+		if (_serverSources.length == 0)
+			add(MiuixUI.makeText(FlxG.width - 470, 30, 338, 'Paste a mod URL or Drive file/folder link', 11, MiuixUI.COL_SUMMARY, false, RIGHT));
 
 		// Search row
 		_searchInput = new MiuixInputField(20, 72, FlxG.width - 160, 40, '', 'Search mods, or paste a mod / Google Drive file or folder...', 13);
@@ -148,7 +210,9 @@ class GameBananaBrowserState extends MusicBeatState
 					_catIdx = idx;
 					_focusCatCursor = idx;
 					refreshFilterStyles();
-					triggerSearch(true);
+					clearSearchIfDirectLink();
+					_page = 1;
+					fetchPage();
 				},
 				MiuixUI.isDarkMode ? 0x8A1A202E : 0xB8FFFFFF,
 				MiuixUI.COL_CARD_HOVER, MiuixUI.COL_SUMMARY, 10, 11
@@ -173,7 +237,9 @@ class GameBananaBrowserState extends MusicBeatState
 				function() {
 					_sortIdx = sIdx;
 					refreshFilterStyles();
-					triggerSearch(true);
+					clearSearchIfDirectLink();
+					_page = 1;
+					fetchPage();
 				},
 				MiuixUI.isDarkMode ? 0x8A1A202E : 0xB8FFFFFF,
 				MiuixUI.COL_CARD_HOVER, MiuixUI.COL_SUMMARY, 10, 11
@@ -219,13 +285,25 @@ class GameBananaBrowserState extends MusicBeatState
 		_toastTxt = MiuixUI.makeText(154, FlxG.height - 42, 420, '', 11, MiuixUI.COL_SUCCESS, true, LEFT);
 		add(_toastTxt);
 
+		if (_activeServerSourceIdx >= 0) refreshFilterStyles();
 		triggerSearch(true);
 	}
 
 	function refreshFilterStyles()
 	{
+		var inServerSrc = (_activeServerSourceIdx >= 0 && _activeServerSourceIdx < _serverSources.length);
+		for (i in 0..._sourceBtns.length)
+		{
+			var act = (i == 0 ? !inServerSrc : (i - 1) == _activeServerSourceIdx);
+			_sourceBtns[i].setColors(
+				act ? 0xFF277AF7 : (MiuixUI.isDarkMode ? 0x28FFFFFF : 0x18000000),
+				act ? MiuixUI.COL_PRIMARY_HOVER : MiuixUI.COL_CARD_HOVER,
+				act ? FlxColor.WHITE : MiuixUI.COL_SUMMARY
+			);
+		}
 		for (i in 0..._catBtns.length)
 		{
+			_catBtns[i].visible = _catBtns[i].active = !inServerSrc;
 			var act = (i == _catIdx);
 			_catBtns[i].setColors(
 				act ? 0xFF277AF7 : (MiuixUI.isDarkMode ? 0x8A1A202E : 0xB8FFFFFF),
@@ -235,12 +313,27 @@ class GameBananaBrowserState extends MusicBeatState
 		}
 		for (i in 0..._sortBtns.length)
 		{
+			_sortBtns[i].visible = _sortBtns[i].active = !inServerSrc;
 			var act = (i == _sortIdx);
 			_sortBtns[i].setColors(
 				act ? 0xFF277AF7 : (MiuixUI.isDarkMode ? 0x8A1A202E : 0xB8FFFFFF),
 				act ? MiuixUI.COL_PRIMARY_HOVER : MiuixUI.COL_CARD_HOVER,
 				act ? FlxColor.WHITE : MiuixUI.COL_SUMMARY
 			);
+		}
+	}
+
+	function clearSearchIfDirectLink()
+	{
+		if (_searchInput == null || _searchInput.text == null) return;
+		var raw = _searchInput.text.trim();
+		if (raw.length == 0) return;
+		if (GameBananaClient.sanitizeGoogleDriveFolderUrl(raw).length > 0
+			|| GameBananaClient.sanitizeGoogleDriveUrl(raw).length > 0
+			|| GameBananaClient.extractModIdFromUrl(raw) > 0
+			|| GameBananaClient.isExternalBrowserMirrorUrl(raw))
+		{
+			_searchInput.text = '';
 		}
 	}
 
@@ -306,6 +399,12 @@ class GameBananaBrowserState extends MusicBeatState
 		_statusTxt.color = MiuixUI.COL_SUMMARY;
 		_pageTxt.text = 'Page $_page';
 
+		if (_activeServerSourceIdx >= 0 && _activeServerSourceIdx < _serverSources.length)
+		{
+			fetchServerSourcePage(_serverSources[_activeServerSourceIdx], (_searchInput != null && _searchInput.text != null) ? _searchInput.text.trim() : '');
+			return;
+		}
+		_serverCardMeta = [];
 		var raw = (_searchInput != null && _searchInput.text != null) ? _searchInput.text.trim() : '';
 		var queryParts:Array<String> = [];
 		var sortIdx = _sortIdx;
@@ -443,15 +542,140 @@ class GameBananaBrowserState extends MusicBeatState
 				_gridGroup.add(MiuixUI.makeText(cx + 10, cy + 182, cardW - 20, likesTxt, 10, MiuixUI.COL_SUMMARY, false, LEFT));
 
 			var capMod = mod;
+			var metaIdx = i;
+			var isServerSrc = (_activeServerSourceIdx >= 0 && metaIdx < _serverCardMeta.length);
+			var sMeta = isServerSrc ? _serverCardMeta[metaIdx] : null;
+			var btnLbl = isServerSrc ? (sMeta.downloadUrl.length > 0 ? 'Install' : 'Open Link') : 'Get Files';
 			_gridGroup.add(new MiuixButton(
 				cx + 8, cy + cardH - 36, cardW - 16, 28,
-				'Get Files',
+				btnLbl,
 				function() {
-					openSubState(new ModDownloadFilesSubState(capMod.id, capMod.name, capMod.profileUrl, onModInstalled));
+					if (isServerSrc && sMeta != null)
+					{
+						if (sMeta.downloadUrl.length > 0)
+						{
+							CustomModInstaller.promptAndInstall(openSubState, sMeta.downloadUrl, sMeta.sha256, capMod.name, function(msg) {
+								if (!_destroyed && _toastTxt != null) { _toastTxt.text = msg; _toastTimer = 4.5; }
+							});
+						}
+						else if (sMeta.pageUrl.length > 0)
+						{
+							var targetUrl = sMeta.pageUrl;
+							var isTrusted = GameBananaClient.isTrustedModHostUrl(targetUrl);
+							var warnBody = isTrusted
+								? ('Open external mod link?\n' + targetUrl)
+								: ('Caution: Unrecognized external site.\nVerify the source before downloading:\n' + targetUrl);
+							openSubState(new OnlineConfirmSubState(
+								capMod.name,
+								warnBody,
+								'Continue',
+								function(ok:Bool) {
+									if (ok) openSubState(new ModDownloadFilesSubState(0, capMod.name, targetUrl, onModInstalled));
+								},
+								'Cancel',
+								!isTrusted
+							));
+						}
+					}
+					else
+					{
+						openSubState(new ModDownloadFilesSubState(capMod.id, capMod.name, capMod.profileUrl, onModInstalled));
+					}
 				},
 				MiuixUI.COL_PRIMARY, MiuixUI.COL_PRIMARY_HOVER, FlxColor.WHITE, 9, 11
 			));
 		}
+	}
+
+	function fetchServerSourcePage(src:ServerModSource, query:String)
+	{
+		#if sys
+		var resolved = OnlineServerInfo.resolveModSourceUrl(src.searchUrl);
+		if (resolved.length == 0)
+		{
+			_loading = false;
+			_statusTxt.text = 'Invalid server source URL.';
+			_statusTxt.color = MiuixUI.COL_ERROR;
+			destroyGrid();
+			return;
+		}
+		var sep = resolved.indexOf('?') >= 0 ? '&' : '?';
+		var fullUrl = resolved + sep + 'q=' + StringTools.urlEncode(query) + '&page=' + _page;
+		sys.thread.Thread.create(function() {
+			var res = CompetitiveClient.httpRequest('GET', fullUrl, '', 12.0);
+			CompetitiveClient.queueMain(function() {
+				if (_destroyed) return;
+				_loading = false;
+				if (res.error.length > 0 || res.status < 200 || res.status >= 300)
+				{
+					_statusTxt.text = 'Server source error: ' + (res.error.length > 0 ? res.error : ('HTTP ' + res.status));
+					_statusTxt.color = MiuixUI.COL_ERROR;
+					destroyGrid();
+					return;
+				}
+				var parsed:Dynamic = try haxe.Json.parse(res.body) catch (_:Dynamic) null;
+				var rawList:Array<Dynamic> = null;
+				if (parsed != null && Std.isOfType(parsed, Array)) rawList = cast parsed;
+				else if (parsed != null && parsed.mods != null && Std.isOfType(parsed.mods, Array)) rawList = cast parsed.mods;
+				else if (parsed != null && parsed.results != null && Std.isOfType(parsed.results, Array)) rawList = cast parsed.results;
+				if (rawList == null)
+				{
+					_statusTxt.text = 'Server source returned invalid JSON.';
+					_statusTxt.color = MiuixUI.COL_ERROR;
+					destroyGrid();
+					return;
+				}
+				var mods:Array<GBModSummary> = [];
+				var metas:Array<{downloadUrl:String, sha256:String, pageUrl:String}> = [];
+				for (item in rawList)
+				{
+					if (mods.length >= 15) break;
+					if (item == null) continue;
+					var nm = item.name != null ? Std.string(item.name).trim() : (item.title != null ? Std.string(item.title).trim() : '');
+					if (nm.length == 0) continue;
+					var rawDl = item.downloadUrl != null ? Std.string(item.downloadUrl).trim() : '';
+					var dlParsed = rawDl.length > 0 ? CustomModInstaller.parseHttpsUrl(rawDl) : null;
+					var rawSha = item.sha256 != null ? Std.string(item.sha256).trim() : '';
+					var cleanSha = CustomModInstaller.validateSha256(rawSha);
+					if (rawSha.length > 0 && cleanSha.length != 64) dlParsed = null;
+					var rawPg = item.pageUrl != null ? Std.string(item.pageUrl).trim() : (item.profileUrl != null ? Std.string(item.profileUrl).trim() : (item.mirrorUrl != null ? Std.string(item.mirrorUrl).trim() : ''));
+					var safePg = (rawPg.startsWith('https://')) ? GameBananaClient.sanitizeExternalMirrorUrl(rawPg) : '';
+					var rawThumb = item.thumbUrl != null ? Std.string(item.thumbUrl).trim() : '';
+					var safeThumb = (rawThumb.startsWith('https://')) ? rawThumb : '';
+					var author = item.author != null ? Std.string(item.author).trim() : (item.owner != null ? Std.string(item.owner).trim() : src.label);
+					mods.push({
+						id: item.id != null ? Std.int(Std.parseFloat(Std.string(item.id))) : 0,
+						name: nm.substr(0, 64),
+						category: (item.category != null && Std.string(item.category).trim().length > 0) ? Std.string(item.category).substr(0, 24) : author.substr(0, 24),
+						version: item.version != null ? Std.string(item.version).substr(0, 16) : '',
+						thumbUrl: safeThumb,
+						profileUrl: safePg,
+						likes: item.likes != null ? Std.int(Std.parseFloat(Std.string(item.likes))) : 0
+					});
+					metas.push({
+						downloadUrl: dlParsed != null ? dlParsed.cleanUrl : '',
+						sha256: (dlParsed != null && cleanSha.length == 64) ? cleanSha : '',
+						pageUrl: safePg
+					});
+				}
+				_mods = mods;
+				_serverCardMeta = metas;
+				if (mods.length == 0)
+				{
+					_statusTxt.text = 'No mods returned by ${src.label}.';
+					destroyGrid();
+					return;
+				}
+				_statusTxt.text = '${src.label}: ${mods.length} results (downloads prompt & verify host)';
+				_statusTxt.color = MiuixUI.COL_SUMMARY;
+				rebuildGrid();
+			});
+		});
+		#else
+		_loading = false;
+		_statusTxt.text = 'Server sources unavailable on this target.';
+		_statusTxt.color = MiuixUI.COL_ERROR;
+		#end
 	}
 
 	function onModInstalled(folderName:String)
@@ -498,7 +722,7 @@ class GameBananaBrowserState extends MusicBeatState
 			{
 				goBack();
 			}
-			else if (FlxG.keys.justPressed.TAB && !_loading)
+			else if (FlxG.keys.justPressed.TAB && !_loading && _activeServerSourceIdx < 0)
 			{
 				var dir = FlxG.keys.pressed.SHIFT ? -1 : 1;
 				_focusCatCursor = (_focusCatCursor + dir + GameBananaClient.CATEGORIES.length) % GameBananaClient.CATEGORIES.length;

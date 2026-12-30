@@ -962,7 +962,13 @@ class OnlineRoomState extends MusicBeatState
 	var asymDescTxt:FlxText;
 	var asymEnableBtn:MiuixButton;
 	var syncModeBtn:MiuixButton;
-	var transferModeBtn:MiuixButton;
+	var fullModGroup:FlxGroup;
+	var fullModTitleTxt:FlxText;
+	var fullModBodyTxt:FlxText;
+	var fullModYesBtn:MiuixButton;
+	var fullModNoBtn:MiuixButton;
+	var _fullModWarnMode:Bool = false;
+	var _lastFullModKey:String = '';
 	var streamOptBtn:MiuixButton;
 	var winCondBtn:MiuixButton;
 	var skinsAllowBtn:MiuixButton;
@@ -1205,6 +1211,10 @@ class OnlineRoomState extends MusicBeatState
 		{
 			_stageRosterSig = '';
 			refreshUI();
+		};
+		OnlineManager.onFullModPromptChanged = function()
+		{
+			if (FlxG.state == this) refreshFullModPromptUI();
 		};
 		OnlineManager.onSongPreviewReady = function()
 		{
@@ -3054,6 +3064,7 @@ class OnlineRoomState extends MusicBeatState
 		local __added = {}
 		local __addedSet = {}
 		local __meta = {}
+		function __seedMeta(k, v) __meta[k] = v end
 
 		lowQuality = false
 		downscroll = false
@@ -3234,12 +3245,12 @@ class OnlineRoomState extends MusicBeatState
 			if not dot then return end
 			local tag = string.sub(prop, 1, dot - 1)
 			local rest = string.sub(prop, dot + 1)
-			if tag == 'boyfriend' or tag == 'dad' or tag == 'boyfriendGroup' or tag == 'dadGroup' then
+			if tag == 'boyfriend' or tag == 'dad' or tag == 'gf' or tag == 'boyfriendGroup' or tag == 'dadGroup' or tag == 'gfGroup' then
 				if rest == 'camera' then
 					local cv = string.lower(tostring(val or ''))
 					if cv ~= '' and cv ~= 'game' and cv ~= 'camgame' then
 						if tag == 'boyfriend' or tag == 'boyfriendGroup' then __meta.bfHud = 1
-						else __meta.dadHud = 1 end
+						elseif tag == 'dad' or tag == 'dadGroup' then __meta.dadHud = 1 end
 					end
 					return
 				end
@@ -3249,7 +3260,7 @@ class OnlineRoomState extends MusicBeatState
 						__meta[tag..'_'..rest] = nv
 					elseif (rest == 'scale.x' or rest == 'scale.y') and nv > 0.02 then
 						if tag == 'boyfriend' or tag == 'boyfriendGroup' then __meta.bfScale = nv
-						else __meta.dadScale = nv end
+						elseif tag == 'dad' or tag == 'dadGroup' then __meta.dadScale = nv end
 					end
 				end
 				return
@@ -3278,14 +3289,16 @@ class OnlineRoomState extends MusicBeatState
 			if nv == nil then return end
 			local c = string.lower(tostring(charType or ''))
 			if c == 'bf' or c == 'boyfriend' then __meta.boyfriendGroup_x = nv
-			elseif c == 'dad' or c == 'opponent' then __meta.dadGroup_x = nv end
+			elseif c == 'dad' or c == 'opponent' then __meta.dadGroup_x = nv
+			elseif c == 'gf' or c == 'girlfriend' then __meta.gfGroup_x = nv; __meta.gf_x = nv end
 		end
 		function setCharacterY(charType, val)
 			local nv = tonumber(val)
 			if nv == nil then return end
 			local c = string.lower(tostring(charType or ''))
 			if c == 'bf' or c == 'boyfriend' then __meta.boyfriendGroup_y = nv
-			elseif c == 'dad' or c == 'opponent' then __meta.dadGroup_y = nv end
+			elseif c == 'dad' or c == 'opponent' then __meta.dadGroup_y = nv
+			elseif c == 'gf' or c == 'girlfriend' then __meta.gfGroup_y = nv; __meta.gf_y = nv end
 		end
 
 		function getProperty(prop)
@@ -3295,7 +3308,7 @@ class OnlineRoomState extends MusicBeatState
 				if dot then
 					local tag = string.sub(prop, 1, dot - 1)
 					local rest = string.sub(prop, dot + 1)
-					if (tag == 'boyfriend' or tag == 'dad' or tag == 'boyfriendGroup' or tag == 'dadGroup') and (rest == 'x' or rest == 'y') then
+					if (tag == 'boyfriend' or tag == 'dad' or tag == 'gf' or tag == 'boyfriendGroup' or tag == 'dadGroup' or tag == 'gfGroup') and (rest == 'x' or rest == 'y') then
 						return __meta[tag..'_'..rest] or 0
 					end
 					local s = __sprites[tag]
@@ -3512,11 +3525,13 @@ class OnlineRoomState extends MusicBeatState
 				LuaL.dostring(L, 'difficultyName = "' + diffDisplay.replace('\\', '\\\\').replace('"', '\\"') + '"');
 			if (outMeta != null)
 			{
-				if (outMeta.bfX != null) LuaL.dostring(L, '__meta.boyfriendGroup_x = ' + outMeta.bfX + '; __meta.boyfriend_x = ' + outMeta.bfX);
-				if (outMeta.bfY != null) LuaL.dostring(L, '__meta.boyfriendGroup_y = ' + outMeta.bfY + '; __meta.boyfriend_y = ' + outMeta.bfY);
-				if (outMeta.dadX != null) LuaL.dostring(L, '__meta.dadGroup_x = ' + outMeta.dadX + '; __meta.dad_x = ' + outMeta.dadX);
-				if (outMeta.dadY != null) LuaL.dostring(L, '__meta.dadGroup_y = ' + outMeta.dadY + '; __meta.dad_y = ' + outMeta.dadY);
-				if (outMeta.defaultZoom != null) LuaL.dostring(L, '__meta.defaultZoom = ' + outMeta.defaultZoom);
+				if (outMeta.bfX != null) LuaL.dostring(L, '__seedMeta("boyfriendGroup_x", ' + outMeta.bfX + '); __seedMeta("boyfriend_x", ' + outMeta.bfX + ')');
+				if (outMeta.bfY != null) LuaL.dostring(L, '__seedMeta("boyfriendGroup_y", ' + outMeta.bfY + '); __seedMeta("boyfriend_y", ' + outMeta.bfY + ')');
+				if (outMeta.dadX != null) LuaL.dostring(L, '__seedMeta("dadGroup_x", ' + outMeta.dadX + '); __seedMeta("dad_x", ' + outMeta.dadX + ')');
+				if (outMeta.dadY != null) LuaL.dostring(L, '__seedMeta("dadGroup_y", ' + outMeta.dadY + '); __seedMeta("dad_y", ' + outMeta.dadY + ')');
+				if (outMeta.gfX != null) LuaL.dostring(L, '__seedMeta("gfGroup_x", ' + outMeta.gfX + '); __seedMeta("gf_x", ' + outMeta.gfX + ')');
+				if (outMeta.gfY != null) LuaL.dostring(L, '__seedMeta("gfGroup_y", ' + outMeta.gfY + '); __seedMeta("gf_y", ' + outMeta.gfY + ')');
+				if (outMeta.defaultZoom != null) LuaL.dostring(L, '__seedMeta("defaultZoom", ' + outMeta.defaultZoom + ')');
 			}
 			var scriptSrc = File.getContent(luaPath);
 			if (scriptSrc != null && scriptSrc.length > 0)
@@ -4572,6 +4587,7 @@ class OnlineRoomState extends MusicBeatState
 			var luaMeta:Dynamic = {
 				bfX: rawOriginBfX, bfY: rawOriginBfY,
 				dadX: rawOriginDadX, dadY: rawOriginDadY,
+				gfX: rawOriginGfX, gfY: rawOriginGfY,
 				defaultZoom: rawDefaultZoom
 			};
 			// classic Psych 0.6.3 / 0.7.x / 1.0 Lua stages (stages/<stageId>.lua) when JSON has no objects array
@@ -6122,9 +6138,9 @@ class OnlineRoomState extends MusicBeatState
 			if (pr == null || pr.mirrorUrl == null || pr.mirrorUrl.length == 0) return;
 			var isDriveFolder = online.mods.GameBananaClient.isGoogleDriveFolderUrl(pr.mirrorUrl);
 			var isDriveFile = !isDriveFolder && online.mods.GameBananaClient.isGoogleDriveUrl(pr.mirrorUrl);
-			var isMediaFire = !isDriveFolder && !isDriveFile && online.mods.GameBananaClient.isMediaFireUrl(pr.mirrorUrl);
-			var mId = (isDriveFolder || isDriveFile || isMediaFire) ? 0 : online.mods.GameBananaClient.extractModIdFromUrl(pr.mirrorUrl);
-			if (!isDriveFolder && !isDriveFile && !isMediaFire && mId <= 0)
+			var isExtMirror = !isDriveFolder && !isDriveFile && online.mods.GameBananaClient.isExternalBrowserMirrorUrl(pr.mirrorUrl);
+			var mId = (isDriveFolder || isDriveFile || isExtMirror) ? 0 : online.mods.GameBananaClient.extractModIdFromUrl(pr.mirrorUrl);
+			if (!isDriveFolder && !isDriveFile && !isExtMirror && mId <= 0)
 			{
 				OnlineManager.triggerDirectFallbackFromMirror('unsupported link');
 				return;
@@ -6155,6 +6171,82 @@ class OnlineRoomState extends MusicBeatState
 		}, OnlineUiKit.ACCENT_RED_BG, OnlineUiKit.ACCENT_RED, OnlineUiKit.ACCENT_RED_TXT, 11, 13, camUI), 12);
 		confirmGroup.add(confirmDeclineBtn);
 		confirmGroup.visible = false;
+
+		// Non-blocking full-mod download prompt shown alongside active direct transfer
+		var fmW:Int = 520;
+		var fmH:Int = 158;
+		var fmX:Float = Math.round((FlxG.width - fmW) * 0.5);
+		var fmY:Float = 76;
+		fullModGroup = new FlxGroup();
+		add(fullModGroup);
+		var fmBg = new FlxSprite(fmX, fmY);
+		fmBg.loadGraphic(OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, fmW, fmH, 20,
+			OnlineUiKit.isDarkMode ? 0xE6141A29 : 0xF2FFFFFF,
+			OnlineUiKit.isDarkMode ? 0x66FFFFFF : 0x33000000, 1.3, 0.12), false, 0, 0, true);
+		fmBg.antialiasing = true;
+		fmBg.scrollFactor.set();
+		fmBg.cameras = [camUI];
+		fullModGroup.add(fmBg);
+
+		fullModTitleTxt = MiuixUI.makeText(fmX + 20, fmY + 14, fmW - 40, tr('online_full_mod_title', 'Download Full Mod?'), 16, OnlineUiKit.TXT_PRIMARY, true, LEFT, camUI);
+		fullModGroup.add(fullModTitleTxt);
+
+		fullModBodyTxt = MiuixUI.makeText(fmX + 20, fmY + 42, fmW - 40, '', 12, OnlineUiKit.TXT_SECONDARY, false, LEFT, camUI);
+		fullModGroup.add(fullModBodyTxt);
+
+		fullModYesBtn = OnlineUiKit.styleMiuixSuccess(new MiuixButton(fmX + 20, fmY + fmH - 48, 232, 36, tr('online_full_mod_yes', 'Yes'), function()
+		{
+			var fm = OnlineManager.fullModPrompt;
+			if (fm == null) return;
+			if (!fm.trusted && !_fullModWarnMode)
+			{
+				FlxG.sound.play(Paths.sound('cancelMenu'), 0.55);
+				_fullModWarnMode = true;
+				refreshFullModPromptUI();
+				return;
+			}
+			var targetUrl = fm.mirrorUrl;
+			var targetTitle = fm.modTitle;
+			var trusted = fm.trusted;
+			OnlineManager.dismissFullModPrompt();
+			FlxG.sound.play(Paths.sound('confirmMenu'), 0.65);
+			// Route GameBanana, Drive, MediaFire, GameJolt, and confirmed external mirrors through ModDownloadFilesSubState
+			// (same isolated scraper/browser auto-importer used in GameBananaBrowserState).
+			var isDriveFolder = online.mods.GameBananaClient.isGoogleDriveFolderUrl(targetUrl);
+			var isDriveFile = !isDriveFolder && online.mods.GameBananaClient.isGoogleDriveUrl(targetUrl);
+			var isExtMirror = !isDriveFolder && !isDriveFile && online.mods.GameBananaClient.isExternalBrowserMirrorUrl(targetUrl);
+			var mId = (isDriveFolder || isDriveFile || isExtMirror) ? 0 : online.mods.GameBananaClient.extractModIdFromUrl(targetUrl);
+			if (!isDriveFolder && !isDriveFile && !isExtMirror && mId <= 0)
+			{
+				backend.CoolUtil.browserLoad(targetUrl);
+				return;
+			}
+			openSubState(new online.substates.ModDownloadFilesSubState(
+				mId,
+				targetTitle,
+				targetUrl,
+				function(_:String)
+				{
+					OnlineManager.requestSongResync(false);
+					if (FlxG.state == this) refreshUI();
+				},
+				function(_:String)
+				{
+					if (FlxG.state == this) refreshUI();
+				}
+			));
+		}, OnlineUiKit.ACCENT_GREEN, OnlineUiKit.ACCENT_GREEN_HOVER, FlxColor.WHITE, 11, 13, camUI), 12);
+		fullModGroup.add(fullModYesBtn);
+
+		fullModNoBtn = OnlineUiKit.styleMiuixDangerSoft(new MiuixButton(fmX + fmW - 252, fmY + fmH - 48, 232, 36, tr('online_full_mod_no', 'No'), function()
+		{
+			FlxG.sound.play(Paths.sound('cancelMenu'), 0.55);
+			_fullModWarnMode = false;
+			OnlineManager.dismissFullModPrompt();
+		}, OnlineUiKit.ACCENT_RED_BG, OnlineUiKit.ACCENT_RED, OnlineUiKit.ACCENT_RED_TXT, 11, 13, camUI), 12);
+		fullModGroup.add(fullModNoBtn);
+		fullModGroup.visible = false;
+		fullModGroup.active = false;
 
 		// VIEW c: clean minimalist streaming HUD card
 		progressGroup = new FlxGroup();
@@ -6959,9 +7051,9 @@ class OnlineRoomState extends MusicBeatState
 		}, 0xFFDC2626, 0xFFEF4444, 0xFFFFFFFF, 10, 11, camUI);
 		settingsDrawerGroup.add(drawerMuteAllBtn);
 
-		// row 5: notes only mode + quick access to built-in GameBanana/Drive Downloader
+		// row 5: notes only mode (full width after removing Transfer: Link toggle)
 		var r5Y:Float = r4Y + 38;
-		notesOnlyBtn = new MiuixButton(dx + pad, r5Y, colW, 32, tr('online_drawer_notes_only_off', 'Notes Only: OFF'), function()
+		notesOnlyBtn = new MiuixButton(dx + pad, r5Y, dw - pad * 2, 32, tr('online_drawer_notes_only_off', 'Notes Only: OFF'), function()
 		{
 			if (OnlineManager.room != null)
 			{
@@ -6974,18 +7066,6 @@ class OnlineRoomState extends MusicBeatState
 			}
 		}, roomInsetCol(), roomHoverCol(), OnlineUiKit.TXT_PRIMARY, 10, 11, camUI);
 		settingsDrawerGroup.add(notesOnlyBtn);
-
-		transferModeBtn = new MiuixButton(dx + pad + colW + halfGap, r5Y, colW, 32, tr('online_drawer_transfer_link', 'Transfer: Link (if has)'), function()
-		{
-			if (OnlineManager.room == null) return;
-			var nextMode = (OnlineManager.room.transferMode == 'direct') ? 'link' : 'direct';
-			OnlineManager.updateRoomSettings(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, nextMode);
-			showNotice(nextMode == 'direct'
-				? tr('online_notice_transfer_direct', 'Transfer: Direct — sends directly first; falls back to mod link after 6/6 failed attempts.')
-				: tr('online_notice_transfer_link', 'Transfer: Link (if has) — uses mod download link first when available.'),
-				nextMode == 'direct' ? OnlineUiKit.ACCENT_AMBER_TXT : OnlineUiKit.ACCENT_BLUE_TXT);
-		}, roomInsetCol(), roomHoverCol(), OnlineUiKit.TXT_PRIMARY, 10, 11, camUI);
-		settingsDrawerGroup.add(transferModeBtn);
 
 		// row 6: live room password
 		settingsDrawerGroup.add(OnlineUiKit.makeDivider(dx + pad, r5Y + 38, dw - pad * 2, OnlineUiKit.BORDER_SUBTLE, camUI));
@@ -7034,7 +7114,7 @@ class OnlineRoomState extends MusicBeatState
 		settingsDrawerGroup.add(roomPassClearBtn);
 
 		// style all rule toggle buttons in the drawer with Miuix secondary squircle pills
-		for (btn in [winCondBtn, skinsAllowBtn, modchartsBtn, shadersRuleBtn, sideModeBtn, streamOptBtn, fairPlayBtn, syncModeBtn, notesOnlyBtn, transferModeBtn])
+		for (btn in [winCondBtn, skinsAllowBtn, modchartsBtn, shadersRuleBtn, sideModeBtn, streamOptBtn, fairPlayBtn, syncModeBtn, notesOnlyBtn])
 		{
 			if (btn != null)
 				OnlineUiKit.styleMiuixSecondary(btn, 10);
@@ -11760,7 +11840,7 @@ function spawnIsolatedLobbyChar(
 		{
 			_lastHeaderModeIsLan = true;
 			var lanVis = r.isPrivate ? tr('online_vis_private', 'Private') : tr('online_vis_discoverable', 'Discoverable');
-			var nextSub = '${activeCount}/${r.maxPlayers}  •  ${tr("online_win_prefix", "Win")}: $wcName  •  ${OnlineManager.pingMs} ms  •  $lanVis';
+			var nextSub = '${activeCount}/${r.maxPlayers}  •  ${tr("online_win_prefix", "Win")}: $wcName  •  ${OnlineManager.getEffectivePingMs()} ms  •  $lanVis';
 			if (headerSub.text != nextSub) headerSub.text = nextSub;
 			codeBtn.setText(_hideCodeIp ? 'IP: •••.•••.•••' : ('IP: ' + OnlineManager.getLanShareAddress()));
 		}
@@ -11769,7 +11849,7 @@ function spawnIsolatedLobbyChar(
 			_lastHeaderModeIsLan = false;
 			var globalOnline = OnlineManager.serverOnlineCount > 0 ? '  •  ${OnlineManager.serverOnlineCount} Online' : '';
 			var pubPriv = r.isPrivate ? tr('online_vis_private', 'Private') : tr('online_vis_public', 'Public');
-			var nextSub = '${activeCount}/${r.maxPlayers}  •  ${tr("online_win_prefix", "Win")}: $wcName  •  ${OnlineManager.pingMs} ms$globalOnline  •  $pubPriv';
+			var nextSub = '${activeCount}/${r.maxPlayers}  •  ${tr("online_win_prefix", "Win")}: $wcName  •  ${OnlineManager.getEffectivePingMs()} ms$globalOnline  •  $pubPriv';
 			if (headerSub.text != nextSub) headerSub.text = nextSub;
 			codeBtn.setText(_hideCodeIp ? '#••••••' : '#${r.id}');
 		}
@@ -12018,18 +12098,6 @@ function spawnIsolatedLobbyChar(
 					notesOnlyOn ? OnlineUiKit.ACCENT_BLUE_BG : roomInsetCol(),
 					notesOnlyOn ? OnlineUiKit.ACCENT_BLUE : roomHoverCol(),
 					notesOnlyOn ? OnlineUiKit.ACCENT_BLUE_TXT : OnlineUiKit.TXT_PRIMARY
-				);
-			}
-			if (transferModeBtn != null)
-			{
-				var isDirect = (r.transferMode == 'direct');
-				transferModeBtn.setText(isDirect
-					? tr('online_drawer_transfer_direct', 'Transfer: Direct')
-					: tr('online_drawer_transfer_link', 'Transfer: Link (if has)'));
-				transferModeBtn.setColors(
-					isDirect ? OnlineUiKit.ACCENT_AMBER_BG : OnlineUiKit.ACCENT_BLUE_BG,
-					isDirect ? OnlineUiKit.BTN_SECONDARY_HOVER : OnlineUiKit.ACCENT_BLUE,
-					isDirect ? OnlineUiKit.ACCENT_AMBER_TXT : OnlineUiKit.ACCENT_BLUE_TXT
 				);
 			}
 			// auto-sync host's gameplay "Turn countdown" setting to all players in the room
@@ -12281,7 +12349,50 @@ function spawnIsolatedLobbyChar(
 						: 'Installs to your mods/ folder.'));
 		}
 
+		refreshFullModPromptUI();
 		refreshProgressBar();
+	}
+
+	function refreshFullModPromptUI()
+	{
+		if (fullModGroup == null) return;
+		var fm = OnlineManager.fullModPrompt;
+		var showFm = (fm != null && !OnlineManager.inMatch);
+		if (!showFm)
+		{
+			_fullModWarnMode = false;
+			_lastFullModKey = '';
+			fullModGroup.visible = false;
+			fullModGroup.active = false;
+			return;
+		}
+		var fmKey = fm.modFolder + '|' + fm.mirrorUrl;
+		if (fmKey != _lastFullModKey)
+		{
+			_lastFullModKey = fmKey;
+			_fullModWarnMode = false;
+		}
+		fullModGroup.visible = true;
+		fullModGroup.active = true;
+		if (_fullModWarnMode)
+		{
+			fullModTitleTxt.text = tr('online_untrusted_title', 'Unrecognized Website');
+			fullModTitleTxt.color = OnlineUiKit.ACCENT_AMBER_TXT;
+			var hLabel = (fm.rawHost != null && fm.rawHost.length > 0) ? fm.rawHost : fm.hostLabel;
+			fullModBodyTxt.text = tr('online_untrusted_body', 'Be careful where you go! "{1}" is not recognized by Uli Engine.\nOnly continue if you trust this link.', [hLabel]);
+			fullModYesBtn.setText(tr('online_untrusted_continue', 'Continue'));
+			fullModYesBtn.setColors(OnlineUiKit.ACCENT_AMBER, OnlineUiKit.ACCENT_AMBER, FlxColor.BLACK);
+			fullModNoBtn.setText(tr('online_untrusted_cancel', 'Cancel'));
+		}
+		else
+		{
+			fullModTitleTxt.text = tr('online_full_mod_title', 'Download Full Mod?');
+			fullModTitleTxt.color = OnlineUiKit.TXT_PRIMARY;
+			fullModBodyTxt.text = tr('online_full_mod_body', 'This song has a link on {1} ({2}).\nDirect transfer is running in the background.', [fm.hostLabel, fm.modTitle]);
+			fullModYesBtn.setText(tr('online_full_mod_yes', 'Yes'));
+			fullModYesBtn.setColors(OnlineUiKit.ACCENT_GREEN, OnlineUiKit.ACCENT_GREEN_HOVER, FlxColor.WHITE);
+			fullModNoBtn.setText(tr('online_full_mod_no', 'No'));
+		}
 	}
 
 	function refreshProgressBar()
@@ -15667,7 +15778,7 @@ function spawnIsolatedLobbyChar(
 		if (backdrop == null)
 		{
 			var fb = makeVoicePillConceptBgGraphic(110, 32, active, false);
-			if (spr.graphic != fb)
+			if (Paths.isGraphicValid(fb) && spr.graphic != fb)
 			{
 				var prevOwned = (spr.graphic != null && spr.graphic.key != null && spr.graphic.key.startsWith('__uli_vpb_')) ? spr.graphic : null;
 				spr.loadGraphic(fb);
@@ -15951,7 +16062,8 @@ function spawnIsolatedLobbyChar(
 					if (!voiceMicWaveDynamic)
 					{
 						voiceMicWaveDynamic = true;
-						voiceMicWaveSpr.loadGraphic(voiceMicWaveGfx);
+						if (Paths.isGraphicValid(voiceMicWaveGfx))
+							voiceMicWaveSpr.loadGraphic(voiceMicWaveGfx);
 						voiceMicWaveSpr.origin.set(0, 0);
 						voiceMicWaveSpr.antialiasing = true;
 					}
@@ -15965,7 +16077,9 @@ function spawnIsolatedLobbyChar(
 			{
 				voiceMicWaveDynamic = false;
 				voiceMicWaveIsOn = isMicOn;
-				voiceMicWaveSpr.loadGraphic(makeVoiceFlatLineGraphic(50, 22, isMicOn));
+				var flatGfx = makeVoiceFlatLineGraphic(50, 22, isMicOn);
+				if (Paths.isGraphicValid(flatGfx))
+					voiceMicWaveSpr.loadGraphic(flatGfx);
 				voiceMicWaveSpr.origin.set(0, 0);
 				voiceMicWaveSpr.antialiasing = true;
 			}
@@ -16035,14 +16149,18 @@ function spawnIsolatedLobbyChar(
 			var badge = _actorVoiceBadges.get(pid);
 			if (wantBadge && badge == null && voiceOverlayGroup != null)
 			{
-				var bBg = new FlxSprite(0, 0).loadGraphic(makeVoicePillConceptBgGraphic(110, 32, !isMutedPeer, false));
+				var bBg = new FlxSprite(0, 0);
+				var bBgGfx = makeVoicePillConceptBgGraphic(110, 32, !isMutedPeer, false);
+				if (Paths.isGraphicValid(bBgGfx)) bBg.loadGraphic(bBgGfx);
 				bBg.origin.set(0, 0);
 				bBg.antialiasing = true;
 				bBg.scrollFactor.set();
 				bBg.cameras = [camUI];
 				voiceOverlayGroup.add(bBg);
 
-				var bIco = new FlxSprite(0, 0).loadGraphic(makeVoiceConceptMicGraphic(isMutedPeer));
+				var bIco = new FlxSprite(0, 0);
+				var bIcoGfx = makeVoiceConceptMicGraphic(isMutedPeer);
+				if (Paths.isGraphicValid(bIcoGfx)) bIco.loadGraphic(bIcoGfx);
 				bIco.setGraphicSize(17, 17);
 				bIco.updateHitbox();
 				bIco.origin.set(0, 0);
@@ -16053,8 +16171,10 @@ function spawnIsolatedLobbyChar(
 
 				var bWaveBmp = new BitmapData(52, 20, true, 0x00000000);
 				var bWaveGfx = FlxGraphic.fromBitmapData(bWaveBmp, false, '__uli_actor_wave_${pid}_${Std.random(999999)}', false);
-				bWaveGfx.persist = true;
-				var bWave = new FlxSprite(0, 0).loadGraphic(makeVoiceFlatLineGraphic(52, 20, !isMutedPeer));
+				if (bWaveGfx != null) bWaveGfx.persist = true;
+				var bWave = new FlxSprite(0, 0);
+				var bWaveFlat = makeVoiceFlatLineGraphic(52, 20, !isMutedPeer);
+				if (Paths.isGraphicValid(bWaveFlat)) bWave.loadGraphic(bWaveFlat);
 				bWave.origin.set(0, 0);
 				bWave.antialiasing = true;
 				bWave.scrollFactor.set();
@@ -16095,14 +16215,16 @@ function spawnIsolatedLobbyChar(
 					badge.bg.origin.set(0, 0);
 					if (badge.icon != null)
 					{
-						badge.icon.loadGraphic(makeVoiceConceptMicGraphic(isMutedPeer));
+						var icGfx = makeVoiceConceptMicGraphic(isMutedPeer);
+						if (Paths.isGraphicValid(icGfx)) badge.icon.loadGraphic(icGfx);
 						badge.icon.origin.set(0, 0);
 						badge.icon.offset.set(0, 0);
 					}
 					badge.waveDynamic = false;
 					if (badge.wave != null)
 					{
-						badge.wave.loadGraphic(makeVoiceFlatLineGraphic(52, 20, !isMutedPeer));
+						var fwGfx = makeVoiceFlatLineGraphic(52, 20, !isMutedPeer);
+						if (Paths.isGraphicValid(fwGfx)) badge.wave.loadGraphic(fwGfx);
 						badge.wave.origin.set(0, 0);
 					}
 				}
@@ -16142,7 +16264,8 @@ function spawnIsolatedLobbyChar(
 							if (!badge.waveDynamic)
 							{
 								badge.waveDynamic = true;
-								badge.wave.loadGraphic(badge.waveGfx);
+								if (Paths.isGraphicValid(badge.waveGfx))
+									badge.wave.loadGraphic(badge.waveGfx);
 								badge.wave.origin.set(0, 0);
 								badge.wave.antialiasing = true;
 							}
@@ -16155,7 +16278,9 @@ function spawnIsolatedLobbyChar(
 					else if (badge.waveDynamic)
 					{
 						badge.waveDynamic = false;
-						badge.wave.loadGraphic(makeVoiceFlatLineGraphic(52, 20, !isMutedPeer));
+						var bFlat = makeVoiceFlatLineGraphic(52, 20, !isMutedPeer);
+						if (Paths.isGraphicValid(bFlat))
+							badge.wave.loadGraphic(bFlat);
 						badge.wave.origin.set(0, 0);
 						badge.wave.antialiasing = true;
 					}
@@ -16171,7 +16296,9 @@ function spawnIsolatedLobbyChar(
 			var stIcons = _actorStatusIcons.get(pid);
 			if ((showDeaf || showSkinHid) && stIcons == null && voiceOverlayGroup != null)
 			{
-				var dSpr = new FlxSprite(0, 0).loadGraphic(makeDeafenedHeadphonesGraphic());
+				var dSpr = new FlxSprite(0, 0);
+				var dGfx = makeDeafenedHeadphonesGraphic();
+				if (Paths.isGraphicValid(dGfx)) dSpr.loadGraphic(dGfx);
 				dSpr.setGraphicSize(16, 16);
 				dSpr.updateHitbox();
 				dSpr.antialiasing = true;
@@ -16180,7 +16307,9 @@ function spawnIsolatedLobbyChar(
 				dSpr.visible = false;
 				voiceOverlayGroup.add(dSpr);
 
-				var sSpr = new FlxSprite(0, 0).loadGraphic(makeSkinHiddenEyeGraphic());
+				var sSpr = new FlxSprite(0, 0);
+				var sGfx = makeSkinHiddenEyeGraphic();
+				if (Paths.isGraphicValid(sGfx)) sSpr.loadGraphic(sGfx);
 				sSpr.setGraphicSize(16, 16);
 				sSpr.updateHitbox();
 				sSpr.antialiasing = true;

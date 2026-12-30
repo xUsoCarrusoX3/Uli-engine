@@ -1,43 +1,80 @@
-# Uli Engine Online Server
+# Uli Engine Online Server (Rust + axum)
 
-Open-source Node.js WebSocket relay, account store, and Host-to-Guest mod sync server for **Uli Engine**.
+Rust + `axum` + Tokio implementation of the Uli Engine online backend in `online_server/`, replacing the previous Node.js server with protocol and data-format parity.
 
 ## Features
-- Public and password-protected rooms with 6-character invite codes (up to 8 players).
-- Real-time multiplayer gameplay sync, chat, emotes, voice relay, and custom skins.
-- Streaming Host-to-Guest mod/song sync with P2P coordination and chunked relay fallback.
-- Server-side score verification and community reporting hooks so hosts can moderate their own instances.
-- Cross-platform Windows & Android support over `ws://` and `wss://`.
-- Configurable regional hosting (China, Asia, Europe, Americas).
 
-## Documentation
-- Database schema, persistence layers, environment variables, and JSON formats: [DATABASE.md](DATABASE.md)
-- Canonical chart hash, replay validation, FP formula, fairness filter, and REST endpoints: [COMPETITIVE_PROTOCOL.md](COMPETITIVE_PROTOCOL.md)
-- Declarative server capabilities (`GET /api/server/info`), `authForm`, `customButtons[]`, `lobbySlot`, `uiData`, and `installMod`: [UI_EXTENSION_TEMPLATES.md](UI_EXTENSION_TEMPLATES.md)
+- Public and password-protected rooms, 6-char invite codes, chat, emotes, lobby actions, skins, team swap, kick/ban/host transfer.
+- Song selection, modchart metadata, `modStatus`/`modRequest`/`modAck`/`modComplete`, host-to-guest chunk relay, P2P signaling, voice signaling and binary relay.
+- Full gameplay sync (`startMatch`, `enterPlayState`, `startSong`, `clockSync`, `fpsUpdate`, `playerEnded`, `matchResults`, `returnLobby`).
+- Accounts, recovery codes, friends, profiles, avatar moderation, reports, bug reports, net audits, suggestions, IP bans.
+- Competitive engine (`baseCharts.json`, chart fairness, replays, leaderboards, mod index/match, hub/compat APIs).
+- Optional backup persistence (set `GITHUB_BACKUP_REPO` + `GITHUB_BACKUP_TOKEN`), admin route placeholder (`admin_nsfw.rs`, `/admin`), and optional emergency drop relay.
+- Declarative UI, Hub moderation actions, custom mod downloader sources (`SERVER_MOD_SOURCES_JSON`), and `netPolicy` routing — see [`EXTENSION_UI_TEMPLATE.md`](EXTENSION_UI_TEMPLATE.md).
+- Optional embedded WebTransport (`wtransport`) UDP relay when `WT_BIND` is set.
 
-## Run Locally
+## Build and Run
+
 ```bash
 cd online_server
-npm install
-npm start
+cargo build --release
+PORT=2567 DATA_DIR=./data ./target/release/uli-online-server
 ```
-Default port is `2567` (`ws://localhost:2567`).
 
-## Run with Docker (Regional / Community Nodes)
+## Configuration (`config.toml`)
+
+One binary can run WebSocket-only (default / Render), WebTransport-only, or both sharing the exact same rooms (`AppState`):
+
 ```bash
-cd online_server
-docker build -t uli-online-server .
-docker run -p 2567:2567 uli-online-server
+cp config.example.toml config.toml
+SERVER_CONFIG=./config.toml ./target/release/uli-online-server
 ```
 
-## Connecting from Uli Engine
-- **Direct IP / LAN**: Enter the server IP or `ws://<host>:2567` in the Online menu's Direct Join bar.
-- **Custom / Regional Builds**: Point `DEFAULT_SERVER_URL` in `source/online/OnlineManager.hx` (or `online_server/servers.txt`) to your `ws://` or `wss://` endpoint.
+- `webtransport.mode = "shared"`: WebTransport clients (`u32` LE length-prefixed JSON on the control bi-stream + datagram `PING`/`PONG` and voice) join the exact same rooms and handlers as WebSocket clients.
+- `webtransport.mode = "relay"`: standalone ticket-authenticated UDP relay for split deployments.
+- Environment variables always override `config.toml`.
 
-## Optional Environment Variables
+## Key Environment Variables
+
 | Variable | Default | Purpose |
 |---|---|---|
+| `SERVER_CONFIG` | `./config.toml` (optional) | Path to TOML config file |
+| `WS_ENABLED` / `WS_BIND` | `true` / `0.0.0.0` | Toggle/bind WebSocket HTTP server |
 | `PORT` | `2567` | HTTP/WebSocket listen port |
-| `DATA_DIR` | `./data` | Local directory for account and avatar storage when `DATABASE_URL` is unset |
-| `DATABASE_URL` | *(empty)* | Optional PostgreSQL connection string for persistent accounts |
-| `ENABLE_EMERGENCY_DROP` | `0` | Set to `1` to enable temporary `.upak` HTTP relay fallback |
+| `DATA_DIR` | `./data` | Local accounts, avatars, and reports directory |
+| `TOKIO_WORKER_THREADS` | CPU count | Tokio worker thread count |
+| `VERSION_JSON` | auto-detect | Local `version.json` override |
+| `REQUIRE_OFFICIAL_HASH` | `0` | Require client source-hash / commit verification when set to `1` |
+| `ULI_BUILD_SIG_SALT` | unset | Optional HMAC/SHA-256 salt for custom release build signatures |
+| `GITHUB_BACKUP_REPO` | unset | Optional `owner/repo` for JSON backup sync (`GITHUB_BACKUP_TOKEN` required) |
+| `SERVER_MOD_SOURCES_JSON` | `[]` | JSON array of custom mod downloader sections (`{id, label, searchUrl, replaceDefault?}`) |
+| `SERVER_ALLOWED_MOD_HOSTS_JSON` | `[]` | JSON array of HTTPS domains allowed for `installMod` / custom sources |
+| `ADMIN_PANEL_KEY` | unset | Optional key protecting the `/admin` template endpoint |
+| `ADMIN_PANEL_PATH` | `/admin` | Admin panel route |
+| `WT_ENABLED` | `false` (`true` if `WT_BIND` set) | Enable embedded WebTransport server |
+| `WT_MODE` | `shared` | `shared` (same rooms as WS) or `relay` (ticket relay) |
+| `WT_BIND` | unset | UDP bind address (e.g. `0.0.0.0:4433`) |
+| `WT_ENDPOINT` / `WT_EDGE_URL` | unset | Advertised WebTransport endpoint URL |
+| `WT_SHARED_SECRET` | unset | HMAC-SHA256 secret for `wtTicket` |
+| `WT_CERT` / `WT_KEY` / `WT_CERT_SHA256` | auto self-signed | TLS cert/key and SHA-256 fingerprint |
+| `PING_SOURCE` | `control` | `[net_policy]` RTT source advertised to clients: `control` (WS) or `edge` (WebTransport) |
+| `TRANSFER_POLICY` | `p2p_first` | `[net_policy]` transfer routing: `p2p_first` (default), `edge_first` (edge -> P2P -> drops), or `edge_only` |
+| `DROP_RELAY_URL` | unset | Optional HTTPS drop upload endpoint advertised as `server_edge` |
+| `ALLOWED_DROP_HOSTS_JSON` | `[]` | JSON array (or comma-separated list) of extra trusted HTTPS drop hostnames |
+| `RUST_LOG` | `uli_online_server=info` | Tracing filter |
+
+## Health Check and Docker
+
+- `GET /health` returns server status including `"runtime": "rust"`.
+- Render deploys via `online_server/Dockerfile` (`runtime: docker`, `rootDir: online_server`, `dockerfilePath: ./Dockerfile`).
+
+```bash
+docker build -t uli-online-server .
+docker run --rm -p 2567:2567 -v "$PWD/data:/app/data" uli-online-server
+```
+
+## Tests
+
+```bash
+PARITY_FIXTURE=/path/to/parity_fixture.json cargo test parity_against_node_fixture -- --nocapture
+```

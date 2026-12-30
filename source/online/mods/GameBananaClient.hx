@@ -445,15 +445,49 @@ class GameBananaClient
 		return s;
 	}
 
+	public static function getUrlHost(raw:String):String
+	{
+		var clean = sanitizeExternalMirrorUrl(raw);
+		if (clean.length == 0) return '';
+		var re = ~/^https?:\/\/([^\/:]+)/i;
+		if (!re.match(clean)) return '';
+		var host = re.matched(1).toLowerCase();
+		if (host.startsWith('www.')) host = host.substr(4);
+		return host;
+	}
+
+	static function hostMatchesDomain(host:String, domain:String):Bool
+	{
+		return host == domain || host.endsWith('.' + domain);
+	}
+
+	public static function isGameJoltUrl(raw:String):Bool
+	{
+		var host = getUrlHost(raw);
+		return host.length > 0 && hostMatchesDomain(host, 'gamejolt.com');
+	}
+
+	/** Recognized mod hosts allowed to launch without the unrecognized-website caution prompt. */
+	public static function isTrustedModHostUrl(raw:String):Bool
+	{
+		var host = getUrlHost(raw);
+		if (host.length == 0) return false;
+		return hostMatchesDomain(host, 'gamebanana.com')
+			|| hostMatchesDomain(host, 'gamejolt.com')
+			|| hostMatchesDomain(host, 'drive.google.com')
+			|| hostMatchesDomain(host, 'mediafire.com');
+	}
+
 	public static function getMirrorHostLabel(raw:String):String
 	{
 		var clean = sanitizeExternalMirrorUrl(raw);
 		if (clean.length == 0) return 'Browser Mirror';
-		var re = ~/^https?:\/\/([^\/:]+)/i;
-		if (!re.match(clean)) return 'Browser Mirror';
-		var host = re.matched(1).toLowerCase();
-		if (host.startsWith('www.')) host = host.substr(4);
-		if (host.indexOf('mediafire.com') >= 0) return 'MediaFire';
+		var host = getUrlHost(clean);
+		if (host.length == 0) return 'Browser Mirror';
+		if (hostMatchesDomain(host, 'gamebanana.com')) return 'GameBanana';
+		if (hostMatchesDomain(host, 'gamejolt.com')) return 'GameJolt';
+		if (hostMatchesDomain(host, 'drive.google.com')) return 'Google Drive';
+		if (hostMatchesDomain(host, 'mediafire.com')) return 'MediaFire';
 		if (host.indexOf('mega.nz') >= 0 || host.indexOf('mega.co.nz') >= 0) return 'MEGA';
 		if (host.indexOf('gofile.io') >= 0) return 'Gofile';
 		if (host.indexOf('pixeldrain.com') >= 0) return 'Pixeldrain';
@@ -1102,6 +1136,22 @@ class GameBananaClient
 		return '';
 	}
 
+	/** Reads mods/<mod>/mod_url.txt allowing safe external http(s) links (for room full-mod prompts). */
+	public static function getLocalAnyModUrl(modFolder:String):String
+	{
+		#if sys
+		if (modFolder == null || modFolder.trim().length == 0) return '';
+		var path = mobile.StorageUtil.getModsDirectory() + modFolder + '/mod_url.txt';
+		try
+		{
+			if (FileSystem.exists(path) && !FileSystem.isDirectory(path))
+				return sanitizeExternalMirrorUrl(File.getContent(path));
+		}
+		catch (_:Dynamic) {}
+		#end
+		return '';
+	}
+
 	public static function sanitizeDlUrl(raw:String):String
 	{
 		if (raw == null) return '';
@@ -1255,8 +1305,7 @@ class GameBananaClient
 	{
 		if (fileName == null) return false;
 		var low = fileName.toLowerCase().trim();
-		if (low.endsWith('.7z')) return false;
-		return low.endsWith('.zip') || low.endsWith('.tar') || low.endsWith('.tgz') || low.endsWith('.tar.gz') || low.endsWith('.rar');
+		return low.endsWith('.zip') || low.endsWith('.7z') || low.endsWith('.tar') || low.endsWith('.tgz') || low.endsWith('.tar.gz') || low.endsWith('.rar');
 	}
 
 	public static function formatBytes(bytes:Float):String

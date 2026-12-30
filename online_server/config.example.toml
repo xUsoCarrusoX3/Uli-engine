@@ -1,0 +1,40 @@
+# Uli Engine Online Server configuration.
+# Load with SERVER_CONFIG=/path/to/config.toml or place as ./config.toml.
+# Environment variables always override values defined here.
+
+[server]
+data_dir = "data"
+
+[websocket]
+enabled = true
+bind = "0.0.0.0"
+port = 2567
+
+[webtransport]
+enabled = false
+# "shared": WebTransport clients share the exact same rooms, accounts, chat, and handlers as WebSocket.
+# "relay":  Ticket-authenticated standalone UDP relay for split edge deployments (e.g. Render WS + home node).
+mode = "shared"
+bind = "0.0.0.0:4433"
+# Optional public URL advertised to clients in hello/joined (e.g. "https://wt.example.com:4433").
+endpoint = ""
+# Shared HMAC-SHA256 secret used for wtTicket signing (required for mode = "relay" unless allow_dev = true).
+shared_secret = ""
+# Optional PEM certificate/key paths. Leave empty to generate a self-signed cert and log WT_CERT_SHA256.
+cert = ""
+key = ""
+cert_sha256 = ""
+allow_dev = false
+
+[net_policy]
+# "control": clients report RTT to the main WebSocket server (default).
+# "edge":    clients measure and report RTT against the configured WebTransport edge (falls back to control).
+ping_source = "control"
+# "p2p_first":  existing direct P2P hole-punch first (default).
+# "edge_first": try drop_relay_url / edge first, then fall back to direct P2P -> public drop hosts.
+# "edge_only":  always route transfers through drop_relay_url / edge (no direct P2P or public drops).
+transfer_policy = "p2p_first"
+# Optional HTTPS drop endpoint (e.g. "https://edge.example.com/api/drop") advertised to clients.
+drop_relay_url = ""
+# Optional comma-separated or JSON array of extra HTTPS hostnames trusted for drops (e.g. "edge.example.com").
+allowed_drop_hosts = ""

@@ -1146,6 +1146,7 @@ casing.angularVelocity = 100;
 	function showPicoFade()
 	{
 		if(ClientPrefs.data.lowQuality) return;
+		if(picoFade == null || boyfriend == null || boyfriend.frames == null || boyfriend.frame == null || !Paths.isGraphicValid(boyfriend.graphic)) return;
 
 		picoFade.setPosition(boyfriend.x, boyfriend.y);
 		picoFade.frames = boyfriend.frames;
@@ -1166,10 +1167,12 @@ casing.angularVelocity = 100;
 		// Darken the background, then fade it back.
 		for (sprite in darkenable)
 		{
+			if (sprite == null) continue;
 			// If not excluded, darken.
 			sprite.color = 0xFF111111;
 			new FlxTimer().start(1/24, (tmr) ->
 			{
+				if (sprite == null || !sprite.exists) return;
 				sprite.color = 0xFF222222;
 				FlxTween.color(sprite, 1.4, 0xFF222222, 0xFFFFFFFF);
 			});

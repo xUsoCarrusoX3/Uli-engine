@@ -909,7 +909,12 @@ class OnlineCharacterSelectSubState extends MusicBeatSubstate
 		}
 		else
 		{
-			var fallbackBg = new FlxSprite().loadGraphic(Paths.image('menuDesat'));
+			var desatGfx = Paths.image('menuDesat');
+			var fallbackBg = new FlxSprite();
+			if (Paths.isGraphicValid(desatGfx))
+				fallbackBg.loadGraphic(desatGfx);
+			else
+				fallbackBg.makeGraphic(FlxG.width, FlxG.height, 0xFF181818);
 			fallbackBg.color = 0xFF181818;
 			fallbackBg.setGraphicSize(Std.int(FlxG.width * 1.4), Std.int(FlxG.height * 1.4));
 			fallbackBg.updateHitbox();
@@ -924,7 +929,7 @@ class OnlineCharacterSelectSubState extends MusicBeatSubstate
 		try
 		{
 			var bgGfx = Paths.image('charSelect/charSelectBG', null, false);
-			if (bgGfx != null)
+			if (Paths.isGraphicValid(bgGfx))
 			{
 				var stageBg = new FlxSprite(0, -220).loadGraphic(bgGfx);
 				stageBg.setGraphicSize(Std.int(stageBg.width * 1.1));
@@ -976,7 +981,7 @@ class OnlineCharacterSelectSubState extends MusicBeatSubstate
 			try
 			{
 				var lGfx = Paths.image('charSelect/charLight', null, false);
-				if (lGfx != null)
+				if (Paths.isGraphicValid(lGfx))
 				{
 					for (lx in [200, 700])
 					{
@@ -994,7 +999,7 @@ class OnlineCharacterSelectSubState extends MusicBeatSubstate
 			try
 			{
 				var cGfx = Paths.image('charSelect/curtains', null, false);
-				if (cGfx != null)
+				if (Paths.isGraphicValid(cGfx))
 				{
 					var curtains = new FlxSprite(0, 0).loadGraphic(cGfx);
 					curtains.setGraphicSize(Std.int(curtains.width * 1.05));
@@ -2680,7 +2685,7 @@ class OnlineCharacterSelectSubState extends MusicBeatSubstate
 			var bx:Float = _listX + rowMainW - pillW - 8;
 			var bgGfx = getCachedBadgeGfx(pillW, 20, pillBgCol);
 			row.badgeBg.visible = true;
-			if (bgGfx != null && row.badgeBg.graphic != bgGfx)
+			if (Paths.isGraphicValid(bgGfx) && row.badgeBg.graphic != bgGfx)
 			{
 				row.badgeBg.loadGraphic(bgGfx);
 				row.badgeBg.updateHitbox();
@@ -2698,7 +2703,7 @@ class OnlineCharacterSelectSubState extends MusicBeatSubstate
 			{
 				row.starBtn.setGameGraphics(isFav ? _starBtnGfxOn : _starBtnGfxOff, isFav ? _starBtnGfxOnHover : _starBtnGfxOffHover, 0xFFFACC15, false);
 				var sGfx = getStarGraphic(isFav);
-				if (sGfx != null && row.starIcon.graphic != sGfx)
+				if (Paths.isGraphicValid(sGfx) && row.starIcon.graphic != sGfx)
 				{
 					row.starIcon.loadGraphic(sGfx);
 					row.starIcon.setGraphicSize(18, 18);

@@ -1496,7 +1496,7 @@ class LanLocalServer
 				room.portKeys = (pkRaw >= 1 && pkRaw <= 9) ? pkRaw : 0;
 				var ocRaw:Int = (msg.overchart != null) ? Std.int(Math.round(OnlineManager.parseFloatField(msg.overchart, 0))) : 0;
 				room.overchart = (ocRaw >= 1 && ocRaw <= 3) ? ocRaw : 0;
-				room.mirrorUrl = msg.mirrorUrl != null ? online.mods.GameBananaClient.sanitizeMirrorUrl(Std.string(msg.mirrorUrl)) : '';
+				room.mirrorUrl = msg.mirrorUrl != null ? online.mods.GameBananaClient.sanitizeExternalMirrorUrl(Std.string(msg.mirrorUrl)) : '';
 				var rawCh = msg.chartHash != null ? Std.string(msg.chartHash).trim().toLowerCase() : '';
 				room.chartHash = (~/^[a-f0-9]{64}$/.match(rawCh)) ? rawCh : '';
 				room.hasModchart = msg.hasModchart == true;

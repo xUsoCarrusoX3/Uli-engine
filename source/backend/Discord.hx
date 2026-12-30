@@ -223,6 +223,31 @@ class DiscordClient
 		//trace('Discord RPC Updated. Arguments: $details, $state, $smallImageKey, $hasStartTimestamp, $endTimestamp, $resolvedLargeKey');
 	}
 
+	public static function changePresenceRaw(details:String, ?state:String, ?smallImageKey:String, ?largeImageKey:String, ?largeImageText:String, ?startTimestampSec:Int = 0, ?endTimestampSec:Int = 0)
+	{
+		if (ClientPrefs.data != null && !ClientPrefs.data.discordRPC) return;
+		var resolvedLargeKey:String = largeImageKey;
+		if (clientID == _defaultID && (resolvedLargeKey == null || resolvedLargeKey == '' || resolvedLargeKey == 'icon'))
+			resolvedLargeKey = getDefaultLogoKey();
+		presence.details = details;
+		presence.state = state;
+		presence.smallImageKey = smallImageKey;
+		presence.largeImageKey = resolvedLargeKey;
+		presence.largeImageText = (largeImageText != null && largeImageText.length > 0)
+			? largeImageText
+			: ("Uli Engine " + states.MainMenuState.ulisegasVersion);
+		presence.startTimestamp = startTimestampSec;
+		presence.endTimestamp = endTimestampSec;
+		updatePresence();
+	}
+
+	public static function clearPresence()
+	{
+		#if !android
+		Discord.ClearPresence();
+		#end
+	}
+
 	public static function updatePresence()
 	{
 		#if android

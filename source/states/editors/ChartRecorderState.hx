@@ -100,7 +100,7 @@ enum abstract OverlayMode(String) {
 
 class ChartRecorderState extends MusicBeatState
 {
-	public static inline var APP_VERSION:String = "5.6.1 Native";
+	public static inline var APP_VERSION:String = "5.6.2 Native";
 	public static inline var PANEL_WIDTH:Int = 300;
 	public static var LANE_WIDTH:Int = 50;
 	public static inline var SCROLLBAR_WIDTH:Int = 20;

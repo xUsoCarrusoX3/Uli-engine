@@ -16,6 +16,7 @@ import flixel.text.FlxText;
 import online.OnlineAvatarManager;
 import online.OnlineCharPreviewUtil;
 import online.OnlineManager;
+import online.OnlineServerInfo;
 import online.OnlineUiKit;
 import online.competitive.CompetitiveClient;
 import online.mods.GameBananaClient;
@@ -722,8 +723,10 @@ class OnlineHubState extends MusicBeatState
 	function showToast(msg:String, accent:Int = 0xFF277AF7)
 	{
 		if (_destroyed || FlxG.state != this || _toastTxt == null || _toastBg == null || !_toastBg.exists || !_toastTxt.exists) return;
+		var toastGfx = MiuixUI.getCachedRoundedGraphic(420, 36, OnlineUiKit.isDarkMode ? 0xF0171D2C : 0xFAFFFFFF, 18, accent, 1.5, false);
+		if (toastGfx == null || !Paths.isGraphicValid(toastGfx)) return;
 		_toastTxt.text = msg != null ? msg : '';
-		_toastBg.loadGraphic(MiuixUI.getCachedRoundedGraphic(420, 36, OnlineUiKit.isDarkMode ? 0xF0171D2C : 0xFAFFFFFF, 18, accent, 1.5, false));
+		_toastBg.loadGraphic(toastGfx);
 		_toastBg.visible = true;
 		_toastTxt.visible = true;
 		_toastTimer = 3.0;
@@ -1160,6 +1163,7 @@ class OnlineHubState extends MusicBeatState
 
 		var btnY:Float = y0 + cardH - 52;
 		var myName = CompetitiveClient.getCurrentUsername().toLowerCase();
+		var hasJoinBtn = false;
 		if (prof != null && uname.toLowerCase() != myName && !isBan)
 		{
 			var isFriend = prof.isFriend == true;
@@ -1173,11 +1177,47 @@ class OnlineHubState extends MusicBeatState
 
 			if (stStr == 'lobby' && prof.roomId != null && Std.string(prof.roomId).length > 0 && prof.hasPassword != true)
 			{
+				hasJoinBtn = true;
 				var rId = Std.string(prof.roomId);
 				_contentGroup.add(makePillBtn(x0 + 18, btnY - 44, sideW - 36, 34, txt('Join Room', 'Unirse a sala'), function()
 				{
 					OnlineManager.joinRoom(rId, '');
 				}, OnlineUiKit.ACCENT_GREEN, OnlineUiKit.ACCENT_GREEN_HOVER, BTN_WHITE, 12, 11));
+			}
+		}
+		if (prof != null && prof.actions != null && Std.isOfType(prof.actions, Array))
+		{
+			var actY:Float = hasJoinBtn ? (btnY - 88) : (btnY - 44);
+			var actCount = 0;
+			for (rawAct in (cast prof.actions : Array<Dynamic>))
+			{
+				if (actCount >= 3) break;
+				var btn = OnlineServerInfo.parseCustomButton(rawAct);
+				if (btn == null) continue;
+				var capBtn = btn;
+				var bgCol = btn.danger == true ? 0xFFDC2626 : OnlineUiKit.ACCENT_BLUE;
+				var hovCol = btn.danger == true ? 0xFFEF4444 : OnlineUiKit.ACCENT_BLUE_HOVER;
+				_contentGroup.add(makePillBtn(x0 + 18, actY, sideW - 36, 32, btn.label, function()
+				{
+					OnlineServerInfo.executeButton(
+						capBtn,
+						function(t) { showToast(t, OnlineUiKit.ACCENT_BLUE); },
+						null,
+						function(ok, msg, _)
+						{
+							if (ok)
+							{
+								showToast(msg.length > 0 ? msg : txt('Done.', 'Listo.'), OnlineUiKit.ACCENT_GREEN);
+								loadProfileData(false);
+							}
+							else
+								showToast(msg.length > 0 ? msg : txt('Action failed.', 'Error en la acción.'), OnlineUiKit.ACCENT_RED);
+						},
+						openSubState
+					);
+				}, bgCol, hovCol, BTN_WHITE, 12, 11));
+				actY -= 38;
+				actCount++;
 			}
 		}
 
@@ -1379,6 +1419,39 @@ class OnlineHubState extends MusicBeatState
 			if (pBan) addBannedBadge(x0 + 300, ry + 9);
 
 			var icX = x0 + innerW - 504;
+			if (sc.actions != null && Std.isOfType(sc.actions, Array))
+			{
+				var ax = icX - 46;
+				var aCnt = 0;
+				for (rawAct in (cast sc.actions : Array<Dynamic>))
+				{
+					if (aCnt >= 2) break;
+					var btn = OnlineServerInfo.parseCustomButton(rawAct);
+					if (btn == null) continue;
+					var capBtn = btn;
+					_contentGroup.add(makePillBtn(ax, ry + 5, 42, 24, shorten(btn.label, 5), function()
+					{
+						OnlineServerInfo.executeButton(
+							capBtn,
+							function(t) { showToast(t, OnlineUiKit.ACCENT_BLUE); },
+							null,
+							function(ok, msg, _)
+							{
+								if (ok)
+								{
+									showToast(msg.length > 0 ? msg : txt('Done.', 'Listo.'), OnlineUiKit.ACCENT_GREEN);
+									loadChartData(false);
+								}
+								else
+									showToast(msg.length > 0 ? msg : txt('Action failed.', 'Error en la acción.'), OnlineUiKit.ACCENT_RED);
+							},
+							openSubState
+						);
+					}, btn.danger == true ? 0xFFDC2626 : OnlineUiKit.ACCENT_BLUE, btn.danger == true ? 0xFFEF4444 : OnlineUiKit.ACCENT_BLUE_HOVER, BTN_WHITE, 7, 10));
+					ax -= 46;
+					aCnt++;
+				}
+			}
 			if (mUrl.length > 0)
 				addIconBtn(icX, ry + 4, 26, 26, 'link', 0xFF60A5FA, function() { openModDownload(mUrl, _chartSong); });
 			if (sc.hasReplay == true)
@@ -1497,6 +1570,39 @@ class OnlineHubState extends MusicBeatState
 		});
 
 		var icX = x + w - 380;
+		if (sc.actions != null && Std.isOfType(sc.actions, Array))
+		{
+			var ax = icX - 46;
+			var aCnt = 0;
+			for (rawAct in (cast sc.actions : Array<Dynamic>))
+			{
+				if (aCnt >= 2) break;
+				var btn = OnlineServerInfo.parseCustomButton(rawAct);
+				if (btn == null) continue;
+				var capBtn = btn;
+				_contentGroup.add(makePillBtn(ax, y + 5, 42, 24, shorten(btn.label, 5), function()
+				{
+					OnlineServerInfo.executeButton(
+						capBtn,
+						function(t) { showToast(t, OnlineUiKit.ACCENT_BLUE); },
+						null,
+						function(ok, msg, _)
+						{
+							if (ok)
+							{
+								showToast(msg.length > 0 ? msg : txt('Done.', 'Listo.'), OnlineUiKit.ACCENT_GREEN);
+								loadProfileData(false);
+							}
+							else
+								showToast(msg.length > 0 ? msg : txt('Action failed.', 'Error en la acción.'), OnlineUiKit.ACCENT_RED);
+						},
+						openSubState
+					);
+				}, btn.danger == true ? 0xFFDC2626 : OnlineUiKit.ACCENT_BLUE, btn.danger == true ? 0xFFEF4444 : OnlineUiKit.ACCENT_BLUE_HOVER, BTN_WHITE, 7, 10));
+				ax -= 46;
+				aCnt++;
+			}
+		}
 		if (mUrl.length > 0)
 			addIconBtn(icX, y + 5, 24, 24, 'link', 0xFF60A5FA, function() { openModDownload(mUrl, sName); });
 		if (sc.hasReplay == true)
@@ -2269,11 +2375,11 @@ class OnlineHubState extends MusicBeatState
 		}
 
 		// Zero-allocation hover tinting & clicks
-		if (!_modalOpen && subState == null && _camUI != null)
+		if (!_destroyed && !_modalOpen && subState == null && _camUI != null && _camUI.exists)
 		{
 			for (ht in _hoverTargets)
 			{
-				if (ht.spr == null || !ht.spr.exists) continue;
+				if (ht == null || ht.spr == null || !ht.spr.exists || !ht.spr.alive) continue;
 				var hov = FlxG.mouse.overlaps(ht.spr, _camUI);
 				if (hov != ht.isHov)
 				{
@@ -2287,7 +2393,7 @@ class OnlineHubState extends MusicBeatState
 				for (i in 0..._clickTargets.length)
 				{
 					var ct = _clickTargets[_clickTargets.length - 1 - i];
-					if (ct.spr != null && ct.spr.exists && FlxG.mouse.overlaps(ct.spr, _camUI))
+					if (ct != null && ct.spr != null && ct.spr.exists && ct.spr.alive && FlxG.mouse.overlaps(ct.spr, _camUI))
 					{
 						ct.onClick();
 						break;

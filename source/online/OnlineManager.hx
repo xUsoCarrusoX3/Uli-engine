@@ -163,6 +163,17 @@ typedef OnlineMatchResultsData =
 	var results:Array<OnlineResultRow>;
 }
 
+typedef FullModPrompt =
+{
+	var modFolder:String;
+	var modTitle:String;
+	var mirrorUrl:String;
+	var mirrorDlUrl:String;
+	var trusted:Bool;
+	var hostLabel:String;
+	var rawHost:String;
+}
+
 typedef PendingModPrompt =
 {
 	var modFolder:String;
@@ -316,6 +327,56 @@ class OnlineManager
 	public static var connecting(default, null):Bool = false;
 	public static var myId(default, null):String = '';
 	public static var pingMs(default, null):Int = 0;
+	public static var edgePingMs(default, null):Int = 0;
+	public static var serverPingSource(default, null):String = 'control';
+	public static var serverTransferPolicy(default, null):String = 'p2p_first';
+	public static var wtEndpoint(default, null):String = '';
+	public static var wtTicket(default, null):String = '';
+	public static var wtCertSha256(default, null):String = '';
+	static var _guestDeferredP2PTid:String = '';
+
+	public static inline function getEffectivePingMs():Int
+	{
+		return (serverPingSource == 'edge' && edgePingMs > 0) ? edgePingMs : pingMs;
+	}
+
+	static function resetServerNetPolicy():Void
+	{
+		serverPingSource = 'control';
+		serverTransferPolicy = 'p2p_first';
+		wtEndpoint = '';
+		wtTicket = '';
+		wtCertSha256 = '';
+		edgePingMs = 0;
+		_guestDeferredP2PTid = '';
+		OnlineCloudDrop.clearServerPolicy();
+		OnlineWtClient.disconnect();
+	}
+
+	static function applyServerNetPolicy(msg:Dynamic):Void
+	{
+		if (msg == null) return;
+		if (msg.netPolicy != null)
+		{
+			var np = OnlineServerInfo.parseNetPolicy(msg.netPolicy);
+			if (np != null)
+			{
+				serverPingSource = np.pingSource;
+				serverTransferPolicy = np.transferPolicy;
+				OnlineCloudDrop.applyServerPolicy(np.dropRelayUrl, np.allowedDropHosts, np.transferPolicy == 'edge_only');
+			}
+		}
+		if (msg.wtEndpoint != null) wtEndpoint = Std.string(msg.wtEndpoint).trim();
+		if (msg.wtTicket != null) wtTicket = Std.string(msg.wtTicket).trim();
+		if (msg.wtCertSha256 != null) wtCertSha256 = Std.string(msg.wtCertSha256).trim().toLowerCase();
+		OnlineWtClient.onStateChanged = function(isReady:Bool)
+		{
+			if (!isReady) edgePingMs = 0;
+			if (connected) sendJson({t: 'wtReady', ready: isReady});
+		};
+		if (wtEndpoint.length > 0 && OnlineWtClient.isSupported())
+			OnlineWtClient.connect(wtEndpoint, wtTicket, wtCertSha256);
+	}
 	public static var serverOnlineCount(default, null):Int = 0;
 	public static var serverRoomCount(default, null):Int = 0;
 
@@ -326,6 +387,8 @@ class OnlineManager
 	static var _serverMaxManifestBytes:Float = 256.0 * 1024.0 * 1024.0;
 	static var _serverMaxSingleFileBytes:Int = 64 * 1024 * 1024;
 	public static var pendingModPrompt(default, null):PendingModPrompt = null;
+	public static var fullModPrompt(default, null):FullModPrompt = null;
+	static var _dismissedFullModKeys:Map<String, Bool> = new Map();
 	public static var lastResults(default, null):OnlineMatchResultsData = null;
 	public static var lastMatchBfChar:String = '';
 	public static var lastMatchDadChar:String = '';
@@ -599,6 +662,7 @@ class OnlineManager
 	public static var onRoomPasswordRequired:String->Void = null;
 	public static var onDetailedError:String->String->Void = null;
 	public static var onModPromptChanged:Void->Void = null;
+	public static var onFullModPromptChanged:Void->Void = null;
 	public static var onLobbyPose:String->Int->Bool->Bool->Void = null;
 	public static var onLobbyEmote:String->String->Void = null;
 	public static var onMatchEmote:String->String->Void = null;
@@ -1315,7 +1379,10 @@ class OnlineManager
 						room.weekName,
 						room.syncMode,
 						room.streamOptimized,
-						room.isCodename
+						room.isCodename,
+						null,
+						null,
+						true
 					);
 				}
 			}
@@ -2158,6 +2225,7 @@ class OnlineManager
 			ws.close('client_disconnect');
 			ws = null;
 		}
+		resetServerNetPolicy();
 		if (stopHostedLan)
 		{
 			stopLanServer();
@@ -2249,7 +2317,7 @@ class OnlineManager
 		lines.push('Engine: Uli Engine ${states.MainMenuState.ulisegasVersion} (${backend.UpdateChecker.BUILD_GIT_HASH}) [$plat]');
 		lines.push('Song: "$song"  |  Slug: "$songPath"  |  Diff: "$diff"');
 		lines.push('Mod Folder: "$modFolder"  |  Sync: $syncMode  |  StreamOpt: $streamOpt');
-		lines.push('Engine Mode: isCodename=$isCodename  |  isVSlice=$isVSlice  |  VSliceActive=${backend.VSliceModCompat.isActive()}');
+		lines.push('Engine Mode: isCodename=$isCodename  |  isVSlice=$isVSlice  |  VSliceForce=${backend.VSliceModCompat.onlineForceActive}');
 		lines.push('Mods.currentModDirectory: "${backend.Mods.currentModDirectory}"');
 		lines.push('Mods.onlineModCacheRoot: "${backend.Mods.onlineModCacheRoot}"');
 		lines.push('Mods.onlineStrictCacheOnly: ${backend.Mods.onlineStrictCacheOnly}');
@@ -2270,7 +2338,9 @@ class OnlineManager
 		{
 			lines.push('');
 			lines.push('Active Root Exists (${inspectRoot}): ${sys.FileSystem.exists(inspectRoot)}');
-			var sampleDirs = ['data', 'data/$songPath', 'data/songs', 'data/songs/$songPath', 'shared/data/songs/$songPath', 'preload/data/songs/$songPath', 'songs/$songPath'];
+			var sampleDirs = ['data', 'data/$songPath', 'data/songs', 'data/songs/$songPath', 'shared/data/songs/$songPath', 'preload/data/songs/$songPath', 'songs/$songPath', 'songs/$songPath/charts'];
+			if (song != null && song.length > 0 && song != songPath)
+				sampleDirs.push('songs/$song/charts');
 			for (sd in sampleDirs)
 			{
 				var full = inspectRoot + sd;
@@ -2279,8 +2349,26 @@ class OnlineManager
 					try
 					{
 						var items = sys.FileSystem.readDirectory(full);
-						if (items.length > 16) items = items.slice(0, 16).concat(['... (+${items.length - 16} more)']);
-						lines.push('  $sd/: [' + items.join(', ') + ']');
+						var showSizes = (sd.endsWith('/charts') || sd == 'data/$songPath');
+						var formatted:Array<String> = [];
+						for (it in items.slice(0, 16))
+						{
+							if (showSizes)
+							{
+								var szTag = '';
+								try
+								{
+									var fp = full + '/' + it;
+									if (!sys.FileSystem.isDirectory(fp))
+										szTag = '(' + sys.FileSystem.stat(fp).size + 'B)';
+								}
+								catch (_:Dynamic) {}
+								formatted.push(it + szTag);
+							}
+							else formatted.push(it);
+						}
+						if (items.length > 16) formatted.push('... (+${items.length - 16} more)');
+						lines.push('  $sd/: [' + formatted.join(', ') + ']');
 					}
 					catch (_:Dynamic) {}
 				}
@@ -2325,7 +2413,7 @@ class OnlineManager
 		if (!connected) return;
 		var nowMs:Float = localMonotonicMs();
 		_pingSentAt = nowMs / 1000.0;
-		sendJson({t: 'ping', ts: nowMs, clientTs: nowMs, lastPing: pingMs});
+		sendJson({t: 'ping', ts: nowMs, clientTs: nowMs, lastPing: getEffectivePingMs()});
 	}
 
 	public static function poll()
@@ -2345,6 +2433,8 @@ class OnlineManager
 			_lastPolledSeq = _pollFrameSeq;
 		}
 		OnlineAvatarManager.poll();
+		OnlineWtClient.update(FlxG.elapsed);
+		edgePingMs = OnlineWtClient.rttMs;
 		var curSt = flixel.FlxG.state;
 		if (curSt != _lastPollStateRef)
 		{
@@ -3327,10 +3417,10 @@ class OnlineManager
 		// already worked never gets prematurely cut off at 2 attempts by a transient post-stall punch miss
 		var isZeroUdpReply:Bool = (reasonDiag != null && (reasonDiag.indexOf('no_udp_reply') >= 0 || reasonDiag.indexOf('rx=0') >= 0));
 		var provenUdpPeer = (_p2pEverConnectedKey == curKey);
-		var hasDirectLinkFallback:Bool = (room != null && room.transferMode == 'direct' && currentMatchMirrorUrl != null && currentMatchMirrorUrl.length > 0 && _p2pMirrorFallbackKey != curKey);
+		var hasDirectLinkFallback:Bool = (currentMatchMirrorUrl != null && currentMatchMirrorUrl.length > 0 && online.mods.GameBananaClient.sanitizeMirrorUrl(currentMatchMirrorUrl).length > 0 && _p2pMirrorFallbackKey != curKey);
 		var attempt:Int;
 		var maxRetriesForReason:Int;
-		if (isZeroUdpReply && !provenUdpPeer && !hasDirectLinkFallback)
+		if (isZeroUdpReply && !provenUdpPeer)
 		{
 			_p2pBlockedRetryCount++;
 			attempt = _p2pBlockedRetryCount;
@@ -3459,16 +3549,20 @@ class OnlineManager
 		?streamOptOverride:Null<Bool> = null,
 		?isCodenameSong:Null<Bool> = null,
 		?streamOptExtremeOverride:Null<Bool> = null,
-		?voiceTrackOverride:String = null
+		?voiceTrackOverride:String = null,
+		isSkinRefresh:Bool = false
 	)
 	{
 		if (!connected || room == null || !canSelectSong() || inMatch) return;
 		var mySelEpoch:Int = ++_selectSongEpoch;
 		#if sys
-		// immediately stop any active host upload / stale Full-Mod transfer so switching full
-		OnlineModSync.cancelAll();
-		OnlineP2PTransfer.cancelAll();
-		clearCloudDropQueue();
+		if (!isSkinRefresh)
+		{
+			// immediately stop any active host upload / stale Full-Mod transfer when changing songs/modes
+			OnlineModSync.cancelAll();
+			OnlineP2PTransfer.cancelAll();
+			clearCloudDropQueue();
+		}
 		#end
 		var isBase:Bool = (modFolder == null || modFolder.trim().length == 0);
 		var vt:String = (voiceTrackOverride != null)
@@ -3528,6 +3622,7 @@ class OnlineManager
 					overchart: overchartVal,
 					syncMode: mode,
 					streamOptimized: false,
+					isSkinRefresh: isSkinRefresh,
 					manifest: manifest
 				});
 				if (room != null)
@@ -3569,6 +3664,7 @@ class OnlineManager
 					overchart: overchartVal,
 				syncMode: mode,
 				streamOptimized: false,
+				isSkinRefresh: isSkinRefresh,
 				manifest: []
 			});
 			if (onSongPreviewReady != null) onSongPreviewReady();
@@ -3627,7 +3723,7 @@ class OnlineManager
 			{
 				var _prepT0:Float = haxe.Timer.stamp();
 				var mc = OnlineModSync.detectSongModchart(modFolder, manSnap);
-				var mirrorUrl = online.mods.GameBananaClient.getLocalModUrl(modFolder);
+				var mirrorUrl = online.mods.GameBananaClient.getLocalAnyModUrl(modFolder);
 				var mirrorDlUrl = online.mods.GameBananaClient.getLocalModDlUrl(modFolder);
 				var chartHash = '';
 				try
@@ -3675,6 +3771,7 @@ class OnlineManager
 						mirrorUrl: mirrorUrl,
 						mirrorDlUrl: mirrorDlUrl,
 						chartHash: chartHash,
+						isSkinRefresh: isSkinRefresh,
 						manifest: manSnap
 					});
 					// pre-warm host's optimized mirror in the background immediately so start match is instant
@@ -3689,6 +3786,23 @@ class OnlineManager
 	}
 
 	public static var currentMatchMirrorUrl:String = '';
+
+	public static function dismissFullModPrompt()
+	{
+		if (fullModPrompt != null && room != null)
+			_dismissedFullModKeys.set(room.id + '|' + fullModPrompt.modFolder + '|' + fullModPrompt.mirrorUrl, true);
+		fullModPrompt = null;
+		if (onFullModPromptChanged != null) onFullModPromptChanged();
+	}
+
+	public static function clearFullModPrompt()
+	{
+		if (fullModPrompt != null)
+		{
+			fullModPrompt = null;
+			if (onFullModPromptChanged != null) onFullModPromptChanged();
+		}
+	}
 	static var _attemptedMirrorKeys:Map<String, Bool> = new Map();
 
 	static function startAutoMirrorThenP2P(autoPrompt:PendingModPrompt, initPct:Int)
@@ -4742,13 +4856,13 @@ class OnlineManager
 					backend.Mods.onlineStrictCacheOnly = false;
 				}
 			}
-			else if (!isProvider && (syncMode == 'song' || matchStrictCache))
+			else if (!isProvider && matchStrictCache)
 			{
 				var cacheRoot = OnlineModSync.getGuestTargetRoot(modFolder, true) + '/';
 				if (sys.FileSystem.exists(cacheRoot))
 				{
 					backend.Mods.onlineModCacheRoot = cacheRoot;
-					// always isolate guest lite/verified matches so different local ports or global mods never mix
+					// always isolate verified mismatch matches so different local ports or global mods never mix
 					backend.Mods.onlineStrictCacheOnly = true;
 				}
 			}
@@ -4806,6 +4920,8 @@ class OnlineManager
 		backend.VSliceModCompat.onlineForceActive = (!isCodename && isVSlice);
 		if (backend.VSliceModCompat.isActive())
 			backend.VSliceModCompat.resetRuntimeCaches();
+		if (isCodename)
+			backend.CNECompact.clearMissingCaches();
 
 		if (isCodename)
 		{
@@ -4825,6 +4941,8 @@ class OnlineManager
 			}
 			if (cneChart == null || cneChart.strumLines == null || cneChart.strumLines.length == 0)
 			{
+				if (cneErr == null && backend.CNECompact.CneChart.lastLoadError != null)
+					cneErr = backend.CNECompact.CneChart.lastLoadError;
 				var rep:String = isPassive ? null : buildMatchErrorReport(
 					'Failed to load Codename chart "$songTitleStr" ($songPath) [$diffStr] (mod files missing or corrupted).',
 					songTitleStr, songPath, diffStr, effectiveModFolder, syncMode, streamOpt, true, false, cneErr
@@ -5125,6 +5243,7 @@ class OnlineManager
 				_hasServerClockSync = false;
 				_pingTimer = 0;
 				requestClockSyncBurst(3);
+				applyServerNetPolicy(msg);
 				updateServerStatsFromMsg(msg);
 				if (!isLanMode)
 				{
@@ -5412,6 +5531,7 @@ class OnlineManager
 				_lastJoinRequest = null;
 				FlxG.autoPause = false;
 				requestClockSyncBurst(3);
+				applyServerNetPolicy(msg);
 				OnlineVoiceChat.syncServerVoiceFlag();
 				if (room != null)
 				{
@@ -5709,7 +5829,10 @@ class OnlineManager
 										room.weekName,
 										room.syncMode,
 										room.streamOptimized,
-										room.isCodename
+										room.isCodename,
+										null,
+										null,
+										true
 									);
 								});
 							});
@@ -5814,7 +5937,12 @@ class OnlineManager
 						catch (_:Dynamic) {}
 						backend.DebugTrace.code('ONL:TX_START', 'tid=' + tid + ' mod=' + modF + ' files=' + files.length + ' bytes=' + upBytesEst + ' opt=' + streamOpt + ' seed=' + isGuestSeed + ' ips=' + localIps.length);
 
-						OnlineP2PTransfer.startSession(tid, true, localIps,
+						var manifestSnap = currentManifest.copy();
+						var filesSnap = files.copy();
+						var runHostP2P = function()
+						{
+							p2pStartT = Sys.time();
+							OnlineP2PTransfer.startSession(tid, true, localIps,
 							function(eps)
 							{
 								runOnMain(function()
@@ -5876,7 +6004,7 @@ class OnlineManager
 												var pktsTx = sess.packetsSent;
 												var pktsRe = sess.packetsRetransmitted;
 												var fDiag = sess.getDiagnosticSummary();
-												OnlineP2PTransfer.cancelSession(doneTid);
+												OnlineP2PTransfer.cancelSession(doneTid, !(flushed && !wasCancelled));
 												var txSec = Math.max(0.05, Sys.time() - p2pTxStart);
 												var wireBytes:Float = OnlineModSync.takeLastUploadWireBytes(doneTid);
 												var actualBytes:Float = (wireBytes > 0) ? wireBytes : upBytesEst;
@@ -6032,6 +6160,24 @@ class OnlineManager
 							null,
 							isSilentUpload
 						);
+						};
+						if (!isGuestSeed && serverTransferPolicy == 'edge_only')
+						{
+							OnlineModSync.addTransferLog('[NetPolicy] Enrutando envio solo por edge -> ${OnlineCloudDrop.dynamicRelayUrl}');
+							startHostCloudDropFallback(tid, modF, manifestSnap, filesSnap, streamOpt, streamExt, isSilent, null, 0, 'server_edge', null);
+						}
+						else if (!isGuestSeed && serverTransferPolicy == 'edge_first' && OnlineCloudDrop.dynamicRelayUrl.length > 0 && !OnlineCloudDrop.isHostCooledDown('server_edge'))
+						{
+							OnlineModSync.addTransferLog('[NetPolicy] Intentando edge primero -> ${OnlineCloudDrop.dynamicRelayUrl} (fallback P2P)');
+							startHostCloudDropFallback(tid, modF, manifestSnap, filesSnap, streamOpt, streamExt, isSilent, null, 0, 'server_edge', function()
+							{
+								runHostP2P();
+							});
+						}
+						else
+						{
+							runHostP2P();
+						}
 					}
 				};
 				if (isGuestSeed)
@@ -6077,75 +6223,26 @@ class OnlineManager
 				}
 				else
 				{
-					var localIps:Array<String> = [];
-					try
+					_guestDeferredP2PTid = '';
+					backend.DebugTrace.code('ONL:RX_START', 'tid=' + tid + ' mod=' + modF + ' files=' + _lastRequestedIndices.length + ' bytes=' + _lastRequestedBytes + ' seed=' + dlIsGuestSeed);
+					if (!dlIsGuestSeed && serverTransferPolicy == 'edge_only')
 					{
-						for (iface in LanDiscovery.getLocalInterfaces(false))
-						{
-							if (iface != null && iface.ip != null && iface.ip.length > 0)
-								localIps.push(iface.ip);
-						}
+						_cloudDropWatchdogGraceUntil = (localMonotonicMs() / 1000.0) + 120.0;
+						OnlineModSync.addTransferLog('[NetPolicy] Esperando relay edge del servidor ($tid)...');
+						OnlineModSync.setTransferTransport(tid, 'DROP');
+						if (onRoomUpdated != null) onRoomUpdated();
+						return;
 					}
-					catch (_:Dynamic) {}
-
-					var dlStartT = Sys.time();
-					backend.DebugTrace.code('ONL:RX_START', 'tid=' + tid + ' mod=' + modF + ' files=' + _lastRequestedIndices.length + ' bytes=' + _lastRequestedBytes + ' seed=' + dlIsGuestSeed + ' ips=' + localIps.length);
-					OnlineModSync.addTransferLog('Guest esperando transporte ($tid${dlIsGuestSeed ? ", P2P-assist" : ""}): ${_lastRequestedIndices.length} archivos (${OnlineModSync.formatBytes(_lastRequestedBytes)})');
-					OnlineP2PTransfer.startSession(tid, false, localIps,
-						function(eps)
-						{
-							runOnMain(function()
-							{
-								if (connected)
-									sendJson({t: 'p2pOffer', transferId: tid, endpoints: eps});
-							});
-						},
-						function(ok, sess)
-						{
-							runOnMain(function()
-							{
-								if (ok)
-								{
-									var hsMs = Math.round((Sys.time() - dlStartT) * 1000);
-									var d = sess != null ? sess.getDiagnosticSummary() : '';
-									OnlineModSync.addTransferLog('Guest P2P conectado (${hsMs}ms${dlIsGuestSeed ? ", assist" : ""} | $d)');
-									OnlineModSync.setTransferTransport(tid, 'P2P');
-								}
-								else if (dlIsGuestSeed)
-								{
-									var d = sess != null ? sess.getDiagnosticSummary() : '';
-									_activeDownloadIsGuestSeed = false;
-									OnlineP2PTransfer.cancelSession(tid);
-									OnlineModSync.addTransferLog('[Swarm] Guest P2P con seeder fallo ($d) -> cambiando a Host directo');
-									if (connected) sendJson({t: 'modSeedFallback', transferId: tid, reason: 'guest_p2p_fail'});
-								}
-								else
-								{
-									var d = sess != null ? sess.getDiagnosticSummary() : '';
-									OnlineModSync.addTransferLog('Guest P2P fallback ($d) -> requesting seeder failover / Cloud Drop');
-									recordNetMetric('p2p_fallback_cloud', {
-										role: 'guest',
-										mod: room != null ? room.modFolder : '',
-										song: room != null ? room.song : '',
-										diag: d
-									});
-									recordTransferDiag('transfer_guest', 'Guest P2P fallback ($d)',
-										'role=guest | tid=$tid | mod=${room != null ? room.modFolder : ""} | lan=$isLanMode | diag=$d');
-									// notify server immediately so 3+ player rooms can failover to an alternate verified P2P seeder before cloud drop
-									if (connected) sendJson({t: 'p2pFallback', transferId: tid});
-									// stay ready for host's tier-5 cloud drop URL if no alternate seeder is available
-									_cloudDropWatchdogGraceUntil = (localMonotonicMs() / 1000.0) + 95.0;
-									OnlineP2PTransfer.cancelSession(tid);
-									OnlineModSync.setTransferTransport(tid, 'DROP');
-								}
-								if (onRoomUpdated != null) onRoomUpdated();
-							});
-						},
-						function(pkt:Bytes)
-						{
-							handleBinaryMessage(pkt);
-						}
-					);
+					if (!dlIsGuestSeed && serverTransferPolicy == 'edge_first' && OnlineCloudDrop.dynamicRelayUrl.length > 0)
+					{
+						_guestDeferredP2PTid = tid;
+						_cloudDropWatchdogGraceUntil = (localMonotonicMs() / 1000.0) + 120.0;
+						OnlineModSync.addTransferLog('[NetPolicy] Esperando edge primero ($tid; P2P listo si falla)...');
+						OnlineModSync.setTransferTransport(tid, 'DROP');
+						if (onRoomUpdated != null) onRoomUpdated();
+						return;
+					}
+					startGuestP2PSession(tid, dlIsGuestSeed);
 				}
 				if (onRoomUpdated != null) onRoomUpdated();
 				#end
@@ -6167,7 +6264,16 @@ class OnlineManager
 					}
 				}
 				if (tid.length > 0 && eps.length > 0)
-					OnlineP2PTransfer.onPeerEndpoints(tid, eps);
+				{
+					if (_guestDeferredP2PTid == tid)
+					{
+						_guestDeferredP2PTid = '';
+						OnlineModSync.addTransferLog('[NetPolicy] Host paso a P2P directo ($tid) -> abriendo sesion guest');
+						startGuestP2PSession(tid, false, eps);
+					}
+					else
+						OnlineP2PTransfer.onPeerEndpoints(tid, eps);
+				}
 				#end
 
 			case 'voicePeer':
@@ -6237,6 +6343,7 @@ class OnlineManager
 				}
 				else if (tid.length > 0 && OnlineCloudDrop.isAllowedDropUrl(dropUrl))
 				{
+					if (_guestDeferredP2PTid == tid) _guestDeferredP2PTid = '';
 					_cloudDropWatchdogGraceUntil = (localMonotonicMs() / 1000.0) + 120.0;
 					OnlineP2PTransfer.cancelSession(tid);
 					OnlineModSync.setTransferTransport(tid, 'DROP');
@@ -6272,6 +6379,7 @@ class OnlineManager
 			case 'modUploadDone':
 				#if sys
 				var doneTidNotice = Std.string(msg.transferId);
+				if (_guestDeferredP2PTid == doneTidNotice) _guestDeferredP2PTid = '';
 				OnlineP2PTransfer.cancelSession(doneTidNotice);
 				if (isCloudDropTransferInFlight(doneTidNotice))
 				{
@@ -6416,7 +6524,7 @@ class OnlineManager
 						return;
 					}
 				}
-				if (tid.length > 0) _hostDropMeta.remove(tid); else _hostDropMeta.clear();
+				if (tid.length > 0) { _hostDropMeta.remove(tid); if (_guestDeferredP2PTid == tid) _guestDeferredP2PTid = ''; } else { _hostDropMeta.clear(); _guestDeferredP2PTid = ''; }
 				if (cancelReason == 'p2p_link_fallback' && connected && room != null && !isSongProvider() && _lastCancelledPrompt != null && !inMatch)
 				{
 					var fbPrompt = _lastCancelledPrompt;
@@ -6786,12 +6894,13 @@ class OnlineManager
 		var syncMode:String = msg.syncMode != null ? Std.string(msg.syncMode) : 'song';
 		var streamOpt = (!isBase) && (msg.streamOptimized == true);
 		var streamExt:Bool = streamOpt && ((msg.streamOptExtreme != null) ? (msg.streamOptExtreme == true) : (room != null && room.streamOptExtreme == true));
-		var isTempCache = (!isBase) && (syncMode == 'song');
+		var isTempCache = false;
 		var modFolder:String = msg.modFolder != null ? Std.string(msg.modFolder) : '';
 		var modTitle:String = msg.modTitle != null ? Std.string(msg.modTitle) : modFolder;
-		var mirrorUrl:String = msg.mirrorUrl != null ? online.mods.GameBananaClient.sanitizeMirrorUrl(Std.string(msg.mirrorUrl)) : '';
+		var mirrorUrl:String = msg.mirrorUrl != null ? online.mods.GameBananaClient.sanitizeExternalMirrorUrl(Std.string(msg.mirrorUrl)) : '';
 		var mirrorDlUrl:String = msg.mirrorDlUrl != null ? online.mods.GameBananaClient.sanitizeDlUrl(Std.string(msg.mirrorDlUrl)) : '';
 		currentMatchMirrorUrl = mirrorUrl;
+		clearFullModPrompt();
 		var incomingChartHash:String = msg.chartHash != null ? Std.string(msg.chartHash).trim().toLowerCase() : '';
 		if (!~/^[a-f0-9]{64}$/.match(incomingChartHash)) incomingChartHash = '';
 		var song:String = msg.song != null ? Std.string(msg.song) : '';
@@ -7020,22 +7129,34 @@ class OnlineManager
 				_lastRequestedBytes = diffRes.missingBytes;
 				_lastRequestedIsTemp = effTemp;
 				_lastRequestedIsOpt = streamOpt;
-				var preferDirect:Bool = (room != null && room.transferMode == 'direct');
-				if (!inMatch && !isBase && mirrorUrl.length > 0 && !diffRes.requireStrictCache && !preferDirect)
+				// Always start direct transfer immediately into mods/<mod>/ (unless integrity mismatch isolates to modsCache/).
+				// When the selected mod carries a link, also show the non-blocking "Download Full Mod?" prompt concurrently.
+				pendingModPrompt = null;
+				sendJson({
+					t: 'modStatus',
+					state: 'downloading',
+					percent: initPct,
+					missingFiles: diffRes.missing.length,
+					missingBytes: diffRes.missingBytes
+				});
+				sendJson({t: 'modRequest', files: diffRes.missing});
+				if (!inMatch && !isBase && mirrorUrl.length > 0 && room != null)
 				{
-					startAutoMirrorThenP2P(autoPrompt, initPct);
-				}
-				else
-				{
-					pendingModPrompt = null;
-					sendJson({
-						t: 'modStatus',
-						state: 'downloading',
-						percent: initPct,
-						missingFiles: diffRes.missing.length,
-						missingBytes: diffRes.missingBytes
-					});
-					sendJson({t: 'modRequest', files: diffRes.missing});
+					var fmKey = room.id + '|' + modFolder + '|' + mirrorUrl;
+					if (!_dismissedFullModKeys.exists(fmKey))
+					{
+						var hostRaw = online.mods.GameBananaClient.getUrlHost(mirrorUrl);
+						fullModPrompt = {
+							modFolder: modFolder,
+							modTitle: modTitle,
+							mirrorUrl: mirrorUrl,
+							mirrorDlUrl: mirrorDlUrl,
+							trusted: online.mods.GameBananaClient.isTrustedModHostUrl(mirrorUrl),
+							hostLabel: online.mods.GameBananaClient.getMirrorHostLabel(mirrorUrl),
+							rawHost: hostRaw
+						};
+						if (onFullModPromptChanged != null) onFullModPromptChanged();
+					}
 				}
 			}
 			if (onModPromptChanged != null) onModPromptChanged();
@@ -7071,6 +7192,36 @@ class OnlineManager
 		var dlKbps = snapBefore.speedBps / 1024.0;
 		OnlineModSync.onGuestUploadDoneNotice(doneTidNotice, function(doneTid:String)
 		{
+			var missCnt:Int = OnlineModSync.lastDownloadMissingCount;
+			if (missCnt > 0)
+			{
+				var missSample:String = OnlineModSync.lastDownloadSampleMissing;
+				OnlineModSync.addTransferLog('[Net] Descarga incompleta ($dlMod): faltan $missCnt arch. ($missSample)', true);
+				sendJson({t: 'modComplete', transferId: doneTid});
+				if (!isPassiveSpectator() && _guestRetryAttempts < 3 && connected && room != null && !inMatch)
+				{
+					_guestRetryAttempts++;
+					var rEpoch = _manifestEpoch;
+					sys.thread.Thread.create(function()
+					{
+						Sys.sleep(0.5);
+						runOnMain(function()
+						{
+							if (rEpoch == _manifestEpoch && connected && room != null && !inMatch && !isSongProvider())
+								requestSongResync(true);
+						});
+					});
+				}
+				else
+				{
+					_syncFailureNotice = backend.Language.getPhrase('online_sync_failed_short', 'Sync failed - tap Retry.');
+					if (!isPassiveSpectator())
+						sendJson({t: 'modStatus', state: 'error', percent: 0});
+					if (onSyncNotice != null) onSyncNotice(_syncFailureNotice);
+				}
+				if (onRoomUpdated != null) onRoomUpdated();
+				return;
+			}
 			if (wasCloud)
 			{
 				_usedCloudDropThisSession = true;
@@ -7319,6 +7470,78 @@ class OnlineManager
 		});
 	}
 
+	static function startGuestP2PSession(tid:String, dlIsGuestSeed:Bool, ?initialPeerEps:Array<OnlineP2PTransfer.P2PEndpoint>)
+	{
+		var localIps:Array<String> = [];
+		try
+		{
+			for (iface in LanDiscovery.getLocalInterfaces(false))
+			{
+				if (iface != null && iface.ip != null && iface.ip.length > 0)
+					localIps.push(iface.ip);
+			}
+		}
+		catch (_:Dynamic) {}
+
+		var dlStartT = Sys.time();
+		OnlineModSync.addTransferLog('Guest esperando transporte ($tid${dlIsGuestSeed ? ", P2P-assist" : ""}): ${_lastRequestedIndices.length} archivos (${OnlineModSync.formatBytes(_lastRequestedBytes)})');
+		OnlineP2PTransfer.startSession(tid, false, localIps,
+			function(eps)
+			{
+				runOnMain(function()
+				{
+					if (connected)
+						sendJson({t: 'p2pOffer', transferId: tid, endpoints: eps});
+				});
+			},
+			function(ok, sess)
+			{
+				runOnMain(function()
+				{
+					if (ok)
+					{
+						var hsMs = Math.round((Sys.time() - dlStartT) * 1000);
+						var d = sess != null ? sess.getDiagnosticSummary() : '';
+						OnlineModSync.addTransferLog('Guest P2P conectado (${hsMs}ms${dlIsGuestSeed ? ", assist" : ""} | $d)');
+						OnlineModSync.setTransferTransport(tid, 'P2P');
+					}
+					else if (dlIsGuestSeed)
+					{
+						var d = sess != null ? sess.getDiagnosticSummary() : '';
+						_activeDownloadIsGuestSeed = false;
+						OnlineP2PTransfer.cancelSession(tid);
+						OnlineModSync.addTransferLog('[Swarm] Guest P2P con seeder fallo ($d) -> cambiando a Host directo');
+						if (connected) sendJson({t: 'modSeedFallback', transferId: tid, reason: 'guest_p2p_fail'});
+					}
+					else
+					{
+						var d = sess != null ? sess.getDiagnosticSummary() : '';
+						OnlineModSync.addTransferLog('Guest P2P fallback ($d) -> requesting seeder failover / Cloud Drop');
+						recordNetMetric('p2p_fallback_cloud', {
+							role: 'guest',
+							mod: room != null ? room.modFolder : '',
+							song: room != null ? room.song : '',
+							diag: d
+						});
+						recordTransferDiag('transfer_guest', 'Guest P2P fallback ($d)',
+							'role=guest | tid=$tid | mod=${room != null ? room.modFolder : ""} | lan=$isLanMode | diag=$d');
+						if (connected) sendJson({t: 'p2pFallback', transferId: tid});
+						_cloudDropWatchdogGraceUntil = (localMonotonicMs() / 1000.0) + 95.0;
+						OnlineP2PTransfer.cancelSession(tid);
+						OnlineModSync.setTransferTransport(tid, 'DROP');
+					}
+					if (onRoomUpdated != null) onRoomUpdated();
+				});
+			},
+			function(pkt:Bytes)
+			{
+				handleBinaryMessage(pkt);
+			}
+		);
+		if (initialPeerEps != null && initialPeerEps.length > 0)
+			OnlineP2PTransfer.onPeerEndpoints(tid, initialPeerEps);
+	}
+
 	static function startHostCloudDropFallback(
 		tid:String,
 		modF:String,
@@ -7328,7 +7551,9 @@ class OnlineManager
 		streamExt:Bool,
 		silent:Bool = false,
 		?excludeHosts:Array<String> = null,
-		retryNum:Int = 0
+		retryNum:Int = 0,
+		?onlyKey:String = null,
+		?onEdgeOnlyFail:Void->Void = null
 	)
 	{
 		var exList:Array<String> = (excludeHosts != null) ? excludeHosts.copy() : [];
@@ -7443,7 +7668,7 @@ class OnlineManager
 								partDoneBytes[job.idx] = frac * job.size;
 							updateHostDropUi(false);
 							uploadLock.release();
-						}, meta, exList);
+						}, meta, exList, onlyKey);
 						try { if (sys.FileSystem.exists(job.path)) sys.FileSystem.deleteFile(job.path); } catch (_:Dynamic) {}
 
 						var pSec = Math.max(0.05, Sys.time() - pStart);
@@ -7605,6 +7830,7 @@ class OnlineManager
 				}
 				uploadLock.acquire();
 				var hadErr = uploadFailed || (partsUploaded < partPaths.length);
+				var emittedCount = nextUrlToSend;
 				var errMsg = uploadErrDetail.length > 0 ? uploadErrDetail : 'upload timeout (${partsUploaded}/${partPaths.length})';
 				var finalTotal = totalPackedBytes;
 				var finalParts = partPaths.length;
@@ -7615,6 +7841,19 @@ class OnlineManager
 
 				if (hadErr)
 				{
+					if (onEdgeOnlyFail != null && emittedCount == 0)
+					{
+						if (!silent) OnlineModSync.addTransferLog('[NetPolicy] Edge ($onlyKey) fallo ($errMsg) -> fallback a P2P directo', true);
+						runOnMain(function()
+						{
+							_hostDropMeta.remove(doneTid);
+							if (connected && room != null)
+								onEdgeOnlyFail();
+							else if (silent)
+								_silentHostTids.remove(doneTid);
+						});
+						return;
+					}
 					if (!silent) OnlineModSync.addTransferLog('Cloud Drop subida fallo: $errMsg', true);
 					runOnMain(function()
 					{
@@ -7985,8 +8224,10 @@ class OnlineManager
 		_peerSkinRenderMissing.clear();
 		_warnedUnpublishedSkin = '';
 		_attemptedMirrorKeys.clear();
+		_dismissedFullModKeys.clear();
 		_p2pMirrorFallbackKey = '';
 		currentMatchMirrorUrl = '';
+		clearFullModPrompt();
 		_lastPresenceFlagsSig = '';
 		_lastSpeakSentLvl = 0.0;
 	}

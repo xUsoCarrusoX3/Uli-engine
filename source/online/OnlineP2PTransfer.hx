@@ -109,8 +109,7 @@ class OnlineP2PTransfer
 		{host: 'stun.nextcloud.com', port: 443, provider: 'nextcloud'},
 		{host: 'stun.voip.blackberry.com', port: 3478, provider: 'blackberry'},
 		{host: 'stun1.l.google.com', port: 19302, provider: 'google'},
-		{host: 'stun.sipgate.net', port: 3478, provider: 'sipgate'},
-		{host: 'stun.stunprotocol.org', port: 3478, provider: 'stunprotocol'}
+		{host: 'stun.sipgate.net', port: 3478, provider: 'sipgate'}
 	];
 	static inline final STUN_FAIL_COOLDOWN_SEC:Float = 25.0;
 	static inline final MAX_OFFER_PUBLIC_EPS:Int = 20;
@@ -330,7 +329,7 @@ class OnlineP2PTransfer
 		return cnt;
 	}
 
-	public static function cancelSession(transferId:String)
+	public static function cancelSession(transferId:String, explicitCancel:Bool = true)
 	{
 		if (transferId == null || transferId.length == 0) return;
 		_sessionsMutex.acquire();
@@ -345,10 +344,10 @@ class OnlineP2PTransfer
 		_sessionsMutex.release();
 		if (sess != null)
 		{
-			sess.markCancelledExplicitly();
+			if (explicitCancel) sess.markCancelledExplicitly();
 			Thread.create(function()
 			{
-				try { sess.close(true); } catch (_:Dynamic) {}
+				try { sess.close(explicitCancel); } catch (_:Dynamic) {}
 			});
 		}
 	}
@@ -1011,8 +1010,9 @@ class OnlineP2PSession
 				remote = _remoteAddr;
 				if (alive && inFlight < lim)
 				{
+					var maxBatch:Int = (OnlineP2PTransfer.getActiveHeavyCount() > 1) ? 16 : 48;
 					avail = lim - inFlight;
-					if (avail > 64) avail = 64;
+					if (avail > maxBatch) avail = maxBatch;
 					_mutex.release();
 					break;
 				}
@@ -1091,7 +1091,7 @@ class OnlineP2PSession
 			}
 			else if (!silent && heavyPeers > 1)
 			{
-				Sys.sleep(Math.min(0.004, 0.0015 * heavyPeers));
+				Sys.sleep(Math.min(0.008, 0.002 * heavyPeers));
 			}
 		}
 		return true;

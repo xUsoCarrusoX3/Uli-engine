@@ -2636,10 +2636,10 @@ class PlayState extends MusicBeatState
 				}
 				catch (_:Dynamic) {}
 				#end
-				var camZ = Math.max(0.45, Math.min(1.0, defaultCamZoom));
-				var stepX = Math.max(210.0, Math.min(390.0, Math.max((mainW + exW) * 0.46, 170.0 / camZ)));
+				var camZ = Math.max(0.45, Math.min(2.6, defaultCamZoom));
+				var stepX = Math.max(72.0, Math.min(390.0, 170.0 / camZ));
 				var shiftX:Float = op.slotIndex * stepX;
-				var shiftY:Float = (op.slotIndex % 2 == 1) ? 20.0 : -14.0;
+				var shiftY:Float = 0.0;
 				var extraDrag = online.OnlineManager.getLobbyCharOffset(op.id);
 				if (op.bfSide)
 				{
@@ -3692,6 +3692,8 @@ class PlayState extends MusicBeatState
 
 	function set_playbackRate(value:Float):Float
 	{
+		if (isOnlineMatch() && !_isWatchingReplay && value != 1.0)
+			value = 1.0;
 		#if FLX_PITCH
 		if(generatedMusic)
 		{
@@ -3848,7 +3850,10 @@ class PlayState extends MusicBeatState
 			finalizeVSliceCharacterPosition(nextEx, bfSide ? 0 : 1);
 			if (mainRef != null)
 			{
-				nextEx.setPosition(mainRef.x + tr.signedShiftX, mainRef.y + tr.shiftY + tr.dragY);
+				var refBottomY:Float = getCharVisualBottomY(mainRef);
+				var exBottomY:Float = getCharVisualBottomY(nextEx);
+				nextEx.x = mainRef.x + tr.signedShiftX;
+				nextEx.y += (refBottomY + tr.shiftY + tr.dragY) - exBottomY;
 			}
 			else
 			{
@@ -7570,11 +7575,7 @@ class PlayState extends MusicBeatState
 			return false;
 
 		var norm = scriptPath.replace('\\', '/').toLowerCase();
-		var slashIdx:Int = norm.lastIndexOf('/');
-		var baseName:String = (slashIdx >= 0) ? norm.substr(slashIdx + 1) : norm;
-		if (baseName.contains('pause'))
-			return true;
-
+		var src:String = null;
 		#if sys
 		try
 		{
@@ -7582,24 +7583,12 @@ class PlayState extends MusicBeatState
 			{
 				var st = FileSystem.stat(scriptPath);
 				if (st != null && st.size > 0 && st.size < 262144)
-				{
-					var src = File.getContent(scriptPath);
-					if (src != null && src.length > 0)
-					{
-						var lowSrc = src.toLowerCase();
-						var hasFakePause = (lowSrc.contains('fakepaused') || lowSrc.contains('fakepause') || lowSrc.contains('custompause'));
-						var hasPauseHook = (lowSrc.contains('function onpause') || lowSrc.contains('onpause('));
-						var hijacksPause = (hasFakePause && (lowSrc.contains('keyjustpressed') || lowSrc.contains('conductor.songposition') || lowSrc.contains('opencustomsubstate')))
-							|| (hasPauseHook && lowSrc.contains('opencustomsubstate') && lowSrc.contains('pause'));
-						if (hijacksPause)
-							return true;
-					}
-				}
+					src = File.getContent(scriptPath);
 			}
 		}
 		catch (_:Dynamic) {}
 		#end
-		return false;
+		return online.OnlineModSync.isCustomPauseScript(norm, src);
 	}
 
 	static inline function isGlobalHudScriptPath(rawPath:String):Bool
@@ -9449,25 +9438,23 @@ class PlayState extends MusicBeatState
 					var visH = Math.max(24, strum.height);
 					// Tighter horizontal edge tolerance for local player's own lanes so singleplayer scripts that shove
 					// opponentStrums partly off the left/right edges are caught once their turn begins.
-					var xMargin:Float = cfg.isLocal ? 36.0 : 110.0;
-					var outX = (strum.x + visW < minValidX - xMargin) || (strum.x > maxValidX + xMargin)
-						|| (cfg.isLocal && (strum.x < minValidX - 48.0 || (strum.x + visW) > maxValidX + 48.0));
-					var outY = (strum.y + visH < -110) || (strum.y > FlxG.height + 110);
-					var minAlphaVis:Float = cfg.isLocal ? (midOn ? 0.55 : 0.21) : 0.08;
+					var xMargin:Float = 110.0;
+					var outX = (strum.x + visW < minValidX - xMargin) || (strum.x > maxValidX + xMargin);
+					var outY = (strum.y + visH < -140) || (strum.y > FlxG.height + 140);
+					var minAlphaVis:Float = cfg.isLocal ? (midOn ? 0.25 : 0.12) : 0.06;
 					var strumInvisible = (!strum.visible || strum.alpha < minAlphaVis || Math.abs(strum.scale.x) < 0.10 || Math.abs(strum.scale.y) < 0.10);
 					// stealth receptors where falling notes remain clearly visible are still fair
-					// except when local middlescroll/singleplayer scripts dim opponentStrums to <=0.20
 					var sideNotesVisible:Bool = isPlrStrum ? plrHasVisibleNotes : oppHasVisibleNotes;
-					var hidden = strumInvisible && (!sideNotesVisible || (cfg.isLocal && (!onlinePlaysAsBF() || midOn) && strum.alpha <= 0.20));
+					var hidden = strumInvisible && (!sideNotesVisible || (cfg.isLocal && (!onlinePlaysAsBF() || midOn) && strum.alpha <= 0.05));
 
 					// Allow custom note cameras, direction curves, angles & camera spins (e.g. Voiid Chronicles / Detected);
-					// only flag the active camera if it is truly hidden, thrown far off-screen, or zoomed away from HUD scale
+					// only flag the active camera if it is truly hidden, thrown far off-screen, or zoomed far away from HUD scale
 					var activeCam:FlxCamera = (strum.cameras != null && strum.cameras.length > 0 && strum.cameras[0] != null) ? strum.cameras[0] : camHUD;
 					var camTargetX:Float = (activeCam == camHUD) ? hudTargetX : 0.0;
-					var camZoomedOffHud:Bool = (activeCam != null && activeCam != camHUD && activeCam != camFairNotes && Math.abs(activeCam.zoom - 1.0) > 0.15);
-					var camUnplayable:Bool = (activeCam != null) && (!activeCam.visible || activeCam.alpha < 0.08
-						|| Math.abs(activeCam.x - camTargetX) > hudW * 0.85
-						|| Math.abs(activeCam.y) > FlxG.height * 0.85
+					var camZoomedOffHud:Bool = (activeCam != null && activeCam != camHUD && activeCam != camFairNotes && Math.abs(activeCam.zoom - 1.0) > 0.35);
+					var camUnplayable:Bool = (activeCam != null) && (!activeCam.visible || activeCam.alpha < 0.05
+						|| Math.abs(activeCam.x - camTargetX) > hudW * 0.90
+						|| Math.abs(activeCam.y) > FlxG.height * 0.90
 						|| camZoomedOffHud);
 
 					var notesDirectlyHidden:Bool = (isPlrStrum ? plrHasHiddenLiveNote : oppHasHiddenLiveNote);
@@ -9477,7 +9464,7 @@ class PlayState extends MusicBeatState
 						anySevereLocalHidden = true;
 					if (camZoomedOffHud)
 						anySevereLocalHidden = true;
-					if (cfg.isLocal && !onlinePlaysAsBF() && sideHasLiveNote && ((outX && hidden) || camUnplayable))
+					if (cfg.isLocal && !onlinePlaysAsBF() && sideHasLiveNote && outX && hidden)
 						localSabotagedImmediate = true;
 					if (outX || outY || hidden || camUnplayable || notesDirectlyHidden)
 					{
@@ -9496,14 +9483,14 @@ class PlayState extends MusicBeatState
 					_onlineModchartBadTimer += elapsed;
 					// Faster lock (0.42s) when local player's own lanes are hidden/offscreen/collapsed while notes approach
 					// or when a script splits either side / puts strums on a zoomed world camera
-					var lockThresh:Float = (anySevereLocalHidden || oppSplit || plrSplit) ? 0.42 : 1.25;
+					var lockThresh:Float = (anySevereLocalHidden || oppSplit || plrSplit) ? 1.0 : 2.0;
 					if (_onlineModchartBadTimer >= lockThresh)
 						triggerOnlineFairPlayLock();
 				}
 				else
 				{
 					if (_onlineModchartBadTimer > 0)
-						_onlineModchartBadTimer = Math.max(0, _onlineModchartBadTimer - elapsed * (anyExtremeOffscreen ? 0.25 : 0.45));
+						_onlineModchartBadTimer = Math.max(0, _onlineModchartBadTimer - elapsed * (anyExtremeOffscreen ? 0.5 : 1.0));
 					// Keep remote dimmed middlescroll strums from overlapping center if a script moved them wildly
 					if (midOn && !onlinePlaysAsBF() && onlineForcedSingleSide == 0)
 					{
@@ -10691,6 +10678,18 @@ class PlayState extends MusicBeatState
 					startCountdown();
 				}
 			}
+		}
+
+		if (isOnlineMatch() && !_isWatchingReplay)
+		{
+			if (FlxG.timeScale != 1.0) FlxG.timeScale = 1.0;
+			if (FlxG.animationTimeScale != 1.0) FlxG.animationTimeScale = 1.0;
+			if (playbackRate != 1.0) playbackRate = 1.0;
+			#if FLX_PITCH
+			if (FlxG.sound.music != null && FlxG.sound.music.pitch != 1.0) FlxG.sound.music.pitch = 1.0;
+			if (vocals != null && vocals.pitch != 1.0) vocals.pitch = 1.0;
+			if (opponentVocals != null && opponentVocals.pitch != 1.0) opponentVocals.pitch = 1.0;
+			#end
 		}
 
 		if ((startedCountdown || !startingSong) && !paused)
@@ -16317,6 +16316,7 @@ public var transitioning = false;
 	{
 		if (file == null || file.length == 0) return;
 		var normFile = file.replace('\\', '/');
+		if (isBlockedCustomPauseScript(normFile)) return;
 		if (isIncompatible4kHScriptModchart(normFile))
 		{
 			_bypassed4kModchartCount++;

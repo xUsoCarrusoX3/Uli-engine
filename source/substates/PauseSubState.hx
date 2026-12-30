@@ -36,6 +36,7 @@ class PauseSubState extends MusicBeatSubstate
 	var pauseCam:FlxCamera;
 	private var pauseAuxButtons:mobile.TouchAuxButtons = null;
 	private var cnePauseScript:backend.CNECompact.CneHScript = null;
+	private var hasCnePauseScript:Bool = false;
 
 	override function create()
 	{
@@ -211,6 +212,11 @@ class PauseSubState extends MusicBeatSubstate
 		missingText.visible = false;
 		add(missingText);
 
+		var pauseScriptPath:String = (!isOnline && PlayState.instance != null && PlayState.instance.isCNESession())
+			? backend.CNECompact.CnePaths.script('data/states/PauseSubState')
+			: null;
+		hasCnePauseScript = (pauseScriptPath != null && backend.CNECompact.CneAssets.exists(pauseScriptPath));
+
 		regenMenu();
 		pauseCam = new backend.PsychCamera();
 		pauseCam.bgColor.alpha = 0;
@@ -219,27 +225,24 @@ class PauseSubState extends MusicBeatSubstate
 
 		super.create();
 
-		if (PlayState.instance != null && PlayState.instance.isCNESession())
+		if (hasCnePauseScript)
 		{
-			var pauseScriptPath:String = backend.CNECompact.CnePaths.script('data/states/PauseSubState');
-			if (pauseScriptPath != null && backend.CNECompact.CneAssets.exists(pauseScriptPath))
-			{
-				cnePauseScript = new backend.CNECompact.CneHScript(pauseScriptPath);
-				cnePauseScript.setParent(this);
-				cnePauseScript.set('camera', pauseCam);
-				cnePauseScript.set('cameras', cameras);
-				cnePauseScript.set('members', members);
-				cnePauseScript.set('menuItems', menuItems);
-				cnePauseScript.set('curSelected', curSelected);
-				cnePauseScript.set('pauseMusic', pauseMusic);
-				cnePauseScript.set('add', function(obj:flixel.FlxBasic) return add(obj));
-				cnePauseScript.set('insert', function(pos:Int, obj:flixel.FlxBasic) return insert(pos, obj));
-				cnePauseScript.set('remove', function(obj:flixel.FlxBasic, ?splice:Bool = false) return remove(obj, splice));
-				cnePauseScript.load();
-				cnePauseScript.call('create');
-				cnePauseScript.call('postCreate');
-				cnePauseScript.call('onPause');
-			}
+			cnePauseScript = new backend.CNECompact.CneHScript(pauseScriptPath);
+			cnePauseScript.setParent(this);
+			cnePauseScript.set('camera', pauseCam);
+			cnePauseScript.set('cameras', cameras);
+			cnePauseScript.set('members', members);
+			cnePauseScript.set('menuItems', menuItems);
+			cnePauseScript.set('curSelected', curSelected);
+			cnePauseScript.set('pauseMusic', pauseMusic);
+			cnePauseScript.set('controls', backend.CNECompact.CnePlayerSettings.solo.controls);
+			cnePauseScript.set('add', function(obj:flixel.FlxBasic) return add(obj));
+			cnePauseScript.set('insert', function(pos:Int, obj:flixel.FlxBasic) return insert(pos, obj));
+			cnePauseScript.set('remove', function(obj:flixel.FlxBasic, ?splice:Bool = false) return remove(obj, splice));
+			cnePauseScript.load();
+			cnePauseScript.call('create');
+			cnePauseScript.call('postCreate');
+			cnePauseScript.call('onPause');
 		}
 
 		#if mobile
@@ -840,7 +843,13 @@ menuItems = menuItemsOG;
 		}
 		missingText.visible = false;
 		missingTextBG.visible = false;
-		FlxG.sound.play(Paths.sound('scrollMenu'), 0.4);
+		if (!hasCnePauseScript)
+		{
+			if (PlayState.instance != null && PlayState.instance.isCNESession())
+				backend.CNECompact.CneCoolUtil.playMenuSFX(0, 0.4);
+			else
+				FlxG.sound.play(Paths.sound('scrollMenu'), 0.4);
+		}
 	}
 
 	function regenMenu() {

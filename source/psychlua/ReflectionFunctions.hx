@@ -12,6 +12,8 @@ import substates.GameOverSubstate;
 
 class ReflectionFunctions
 {
+	static var _missingGroupLogCounts:Map<String, Int> = new Map();
+
 	static function resolveCompatClass(classVar:String):Dynamic
 	{
 		if (classVar == null) return null;
@@ -245,7 +247,11 @@ class ReflectionFunctions
 			}
 			if (PlayState.instance != null && PlayState.instance.isOnlineMatch())
 			{
-				if (variable == 'health')
+				if (variable == 'playbackRate')
+					return 1.0;
+				else if (variable == 'FlxG.sound.music.pitch' || variable == 'vocals.pitch' || variable == 'opponentVocals.pitch')
+					return 1.0;
+				else if (variable == 'health')
 				{
 					var hv:Float = Std.parseFloat(Std.string(value));
 					if (Math.isNaN(hv) || hv < 0.2) value = 0.2;
@@ -367,6 +373,10 @@ class ReflectionFunctions
 		Lua_helper.add_callback(lua, "setPropertyFromClass", function(classVar:String, variable:String, value:Dynamic, ?allowMaps:Bool = false, ?allowInstances:Bool = false) {
 			if (isModchartLocked() && classVar != null && classVar.indexOf('ClientPrefs') != -1 && (variable == 'data.downScroll' || variable == 'data.middleScroll'))
 				return value;
+			if (PlayState.instance != null && PlayState.instance.isOnlineMatch()
+				&& classVar != null && (classVar == 'FlxG' || classVar == 'flixel.FlxG')
+				&& (variable == 'timeScale' || variable == 'animationTimeScale' || variable == 'sound.music.pitch'))
+				return (1.0 : Dynamic);
 			var myClass:Dynamic = resolveCompatClass(classVar);
 			if(myClass == null)
 			{
@@ -616,7 +626,16 @@ class ReflectionFunctions
 						LuaUtils.setGroupStuff(realObject.members[index], variable, allowInstances ? parseInstances(value) : value, allowMaps);
 				}
 			}
-			else FunkinLua.luaTrace('setPropertyFromGroup: Group/Array $group doesn\'t exist!', false, false, FlxColor.RED);
+			else
+			{
+				var prevMiss:Int = _missingGroupLogCounts.exists(group) ? _missingGroupLogCounts.get(group) : 0;
+				if (prevMiss < 3)
+				{
+					_missingGroupLogCounts.set(group, prevMiss + 1);
+					var suffix:String = (prevMiss == 2) ? ' (suppressing further logs for this group)' : '';
+					FunkinLua.luaTrace('setPropertyFromGroup: Group/Array $group doesn\'t exist!$suffix', false, false, FlxColor.RED);
+				}
+			}
 			return value;
 		});
 		Lua_helper.add_callback(lua, "addToGroup", function(group:String, tag:String, ?index:Int = -1) {

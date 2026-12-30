@@ -19,6 +19,17 @@ typedef ServerCustomButton =
 	var action:String;
 	@:optional var target:String;
 	@:optional var sha256:String;
+	@:optional var confirm:String;
+	@:optional var danger:Bool;
+	@:optional var payload:Dynamic;
+}
+
+typedef ServerModSource =
+{
+	var id:String;
+	var label:String;
+	var searchUrl:String;
+	var replaceDefault:Bool;
 }
 
 typedef ServerLayoutButton =
@@ -89,6 +100,14 @@ typedef ServerAuthForm =
 	var fields:Array<ServerFormField>;
 }
 
+typedef ServerNetPolicy =
+{
+	var pingSource:String;
+	var transferPolicy:String;
+	var dropRelayUrl:String;
+	var allowedDropHosts:Array<String>;
+}
+
 typedef ServerInfoData =
 {
 	var name:String;
@@ -100,9 +119,12 @@ typedef ServerInfoData =
 	var accentHex:String;
 	var authForm:Null<ServerAuthForm>;
 	var lobbySlot:Null<ServerCustomButton>;
+	var modsSearchUrl:String;
+	var modSources:Array<ServerModSource>;
 	var allowedModHosts:Array<String>;
 	var customButtons:Array<ServerCustomButton>;
 	var uiLayout:Null<ServerUiLayout>;
+	var netPolicy:Null<ServerNetPolicy>;
 }
 
 /**
@@ -161,6 +183,34 @@ class OnlineServerInfo
 	public static function getRoomLayoutButtons():Array<ServerLayoutButton>
 	{
 		return (current != null && current.uiLayout != null && current.uiLayout.roomButtons != null) ? current.uiLayout.roomButtons : [];
+	}
+
+	public static function getModSources():Array<ServerModSource>
+	{
+		if (current == null || OnlineManager.isLanMode) return [];
+		if (current.modSources != null && current.modSources.length > 0)
+			return current.modSources;
+		if (current.modsSearchUrl != null && current.modsSearchUrl.length > 0)
+			return [{id: 'server', label: 'Server', searchUrl: current.modsSearchUrl, replaceDefault: false}];
+		return [];
+	}
+
+	public static function resolveModSourceUrl(rawUrl:String):String
+	{
+		if (rawUrl == null) return '';
+		var t = rawUrl.trim();
+		if (t.length == 0) return '';
+		if (t.startsWith('/api/'))
+		{
+			var rel = sanitizeRelativeApiPath(t);
+			if (rel.length == 0) return '';
+			var base = OnlineManager.getConnectedHttpBaseUrl();
+			if (base == null || base.length == 0) return '';
+			while (base.endsWith('/')) base = base.substr(0, base.length - 1);
+			return base + rel;
+		}
+		var parsed = online.mods.CustomModInstaller.parseHttpsUrl(t);
+		return parsed != null ? parsed.cleanUrl : '';
 	}
 
 	static function clampFloat(raw:Dynamic, minVal:Float, maxVal:Float, fallback:Float):Float
@@ -240,6 +290,39 @@ class OnlineServerInfo
 			room: roomLayout,
 			menuButtons: parseLayoutButtons(raw.menuButtons),
 			roomButtons: parseLayoutButtons(raw.roomButtons)
+		};
+	}
+
+	public static function parseNetPolicy(raw:Dynamic):Null<ServerNetPolicy>
+	{
+		if (raw == null) return null;
+		var psRaw = raw.pingSource != null ? Std.string(raw.pingSource).trim().toLowerCase() : 'control';
+		var pingSource = (psRaw == 'edge' || psRaw == 'wt' || psRaw == 'webtransport') ? 'edge' : 'control';
+		var tpRaw = raw.transferPolicy != null ? Std.string(raw.transferPolicy).trim().toLowerCase() : 'p2p_first';
+		var transferPolicy = (tpRaw == 'edge_only' || tpRaw == 'relay_only') ? 'edge_only'
+			: ((tpRaw == 'edge_first' || tpRaw == 'edge' || tpRaw == 'relay_first') ? 'edge_first' : 'p2p_first');
+		var relayUrl = raw.dropRelayUrl != null ? sanitizeSafeUrl(Std.string(raw.dropRelayUrl)) : '';
+		if (relayUrl.length > 0 && !relayUrl.toLowerCase().startsWith('https://')) relayUrl = '';
+		var hosts:Array<String> = [];
+		if (raw.allowedDropHosts != null && Std.isOfType(raw.allowedDropHosts, Array))
+		{
+			for (rh in (cast raw.allowedDropHosts : Array<Dynamic>))
+			{
+				if (hosts.length >= 12) break;
+				if (rh == null) continue;
+				var h = Std.string(rh).trim().toLowerCase();
+				if (h.length >= 3 && h.length <= 128 && h.indexOf('.') >= 0 && !h.startsWith('.') && !h.endsWith('.')
+					&& h != 'localhost' && !h.endsWith('.localhost') && !h.startsWith('127.') && !h.startsWith('10.')
+					&& !h.startsWith('192.168.') && !h.startsWith('169.254.') && h != '0.0.0.0'
+					&& ~/^[a-z0-9.-]+$/.match(h) && hosts.indexOf(h) < 0)
+					hosts.push(h);
+			}
+		}
+		return {
+			pingSource: pingSource,
+			transferPolicy: transferPolicy,
+			dropRelayUrl: relayUrl,
+			allowedDropHosts: hosts
 		};
 	}
 
@@ -343,7 +426,7 @@ class OnlineServerInfo
 		};
 	}
 
-	static function parseCustomButton(rb:Dynamic):Null<ServerCustomButton>
+	public static function parseCustomButton(rb:Dynamic):Null<ServerCustomButton>
 	{
 		if (rb == null || rb.id == null || rb.label == null || rb.action == null) return null;
 		var act = Std.string(rb.action).trim();
@@ -369,13 +452,73 @@ class OnlineServerInfo
 			sha = online.mods.CustomModInstaller.validateSha256(rawSha);
 			if (rawSha.length > 0 && sha.length == 0) return null;
 		}
+		var confirmTxt = '';
+		if (rb.confirm != null)
+			confirmTxt = Std.string(rb.confirm).trim().substr(0, 160);
+		var isDanger = (rb.danger == true);
+		var safePayload:Dynamic = null;
+		if (rb.payload != null && Reflect.isObject(rb.payload) && !Std.isOfType(rb.payload, Array) && !Std.isOfType(rb.payload, String))
+		{
+			var outPl:Dynamic = {};
+			var kept = 0;
+			for (k in Reflect.fields(rb.payload))
+			{
+				if (kept >= 8) break;
+				if (k == null || k.length == 0 || k.length > 32) continue;
+				var v = Reflect.field(rb.payload, k);
+				if (Std.isOfType(v, String))
+					Reflect.setField(outPl, k, Std.string(v).substr(0, 128));
+				else if (Std.isOfType(v, Bool) || Std.isOfType(v, Int) || Std.isOfType(v, Float))
+					Reflect.setField(outPl, k, v);
+				else
+					continue;
+				kept++;
+			}
+			if (kept > 0) safePayload = outPl;
+		}
 		return {
 			id: Std.string(rb.id).trim().substr(0, 40),
 			label: Std.string(rb.label).trim().substr(0, 28),
 			action: act,
 			target: tgt.substr(0, act == 'installMod' ? 500 : 240),
-			sha256: sha
+			sha256: sha,
+			confirm: confirmTxt,
+			danger: isDanger,
+			payload: safePayload
 		};
+	}
+
+	static function parseModSources(raw:Dynamic):Array<ServerModSource>
+	{
+		var out:Array<ServerModSource> = [];
+		if (raw == null || !Std.isOfType(raw, Array)) return out;
+		for (item in (cast raw : Array<Dynamic>))
+		{
+			if (out.length >= 8) break;
+			if (item == null || item.id == null || item.label == null || item.searchUrl == null) continue;
+			var id = Std.string(item.id).trim().substr(0, 32);
+			var label = Std.string(item.label).trim().substr(0, 24);
+			var sUrl = Std.string(item.searchUrl).trim();
+			if (id.length == 0 || label.length == 0 || sUrl.length == 0) continue;
+			if (sUrl.startsWith('/api/'))
+			{
+				sUrl = sanitizeRelativeApiPath(sUrl);
+				if (sUrl.length == 0) continue;
+			}
+			else
+			{
+				var parsed = online.mods.CustomModInstaller.parseHttpsUrl(sUrl);
+				if (parsed == null) continue;
+				sUrl = parsed.cleanUrl;
+			}
+			out.push({
+				id: id,
+				label: label,
+				searchUrl: sUrl,
+				replaceDefault: item.replaceDefault == true
+			});
+		}
+		return out;
 	}
 
 	static function parseInfo(raw:Dynamic, fallbackBase:String):ServerInfoData
@@ -431,9 +574,19 @@ class OnlineServerInfo
 			accentHex: accentHex,
 			authForm: parseAuthForm(raw.authForm),
 			lobbySlot: parseCustomButton(raw.lobbySlot),
+			modsSearchUrl: {
+				var msRaw = raw.modsSearchUrl != null ? Std.string(raw.modsSearchUrl).trim() : '';
+				if (msRaw.startsWith('/api/')) sanitizeRelativeApiPath(msRaw)
+				else {
+					var mp = online.mods.CustomModInstaller.parseHttpsUrl(msRaw);
+					mp != null ? mp.cleanUrl : '';
+				}
+			},
+			modSources: parseModSources(raw.modSources),
 			allowedModHosts: allowedModHosts,
 			customButtons: buttons,
-			uiLayout: parseUiLayout(raw.uiLayout)
+			uiLayout: parseUiLayout(raw.uiLayout),
+			netPolicy: parseNetPolicy(raw.netPolicy)
 		};
 	}
 
@@ -581,31 +734,56 @@ class OnlineServerInfo
 	public static function executeButton(btn:ServerCustomButton, ?onToast:String->Void, ?formPayload:Dynamic, ?onPostDone:Bool->String->Dynamic->Void, ?openConfirm:flixel.FlxSubState->Void):Void
 	{
 		if (btn == null || btn.action == null) return;
-		var tgt = btn.target != null ? btn.target.trim() : '';
-		switch (btn.action)
+		var runAction = function()
 		{
-			case 'openUrl':
-				var safe = sanitizeSafeUrl(tgt);
-				if (safe.length > 0) flixel.FlxG.openURL(safe);
-			case 'showToast':
-				if (onToast != null && tgt.length > 0) onToast(tgt);
-			case 'sendPacket':
-				if (tgt.length > 0 && OnlineManager.connected && !OnlineManager.isLanMode)
-					OnlineServerExt.sendUiAct(tgt, '', '', '', '');
-			case 'uiView':
-				if (OnlineManager.connected && !OnlineManager.isLanMode)
-				{
-					if (openConfirm != null)
-						openConfirm(new online.substates.OnlineServerViewSubState(tgt));
-					else
-						OnlineServerExt.requestUiView(tgt, '');
-				}
-			case 'postEndpoint':
-				var safePath = sanitizeRelativeApiPath(tgt);
-				if (safePath.length > 0)
-					postFormEndpointAsync(OnlineManager.getConnectedHttpBaseUrl(), safePath, formPayload, onPostDone);
-			case 'installMod':
-				online.mods.CustomModInstaller.promptAndInstall(openConfirm, tgt, btn.sha256, btn.label, onToast);
+			var tgt = btn.target != null ? btn.target.trim() : '';
+			switch (btn.action)
+			{
+				case 'openUrl':
+					var safe = sanitizeSafeUrl(tgt);
+					if (safe.length > 0) flixel.FlxG.openURL(safe);
+				case 'showToast':
+					if (onToast != null && tgt.length > 0) onToast(tgt);
+				case 'sendPacket':
+					if (tgt.length > 0 && OnlineManager.connected && !OnlineManager.isLanMode)
+						OnlineServerExt.sendUiAct(tgt, '', '', '', '');
+				case 'uiView':
+					if (OnlineManager.connected && !OnlineManager.isLanMode)
+					{
+						if (openConfirm != null)
+							openConfirm(new online.substates.OnlineServerViewSubState(tgt));
+						else
+							OnlineServerExt.requestUiView(tgt, '');
+					}
+				case 'postEndpoint':
+					var safePath = sanitizeRelativeApiPath(tgt);
+					if (safePath.length > 0)
+					{
+						var merged:Dynamic = {};
+						if (formPayload != null && Reflect.isObject(formPayload))
+							for (k in Reflect.fields(formPayload)) Reflect.setField(merged, k, Reflect.field(formPayload, k));
+						if (btn.payload != null && Reflect.isObject(btn.payload))
+							for (k in Reflect.fields(btn.payload)) Reflect.setField(merged, k, Reflect.field(btn.payload, k));
+						postFormEndpointAsync(OnlineManager.getConnectedHttpBaseUrl(), safePath, merged, onPostDone);
+					}
+				case 'installMod':
+					online.mods.CustomModInstaller.promptAndInstall(openConfirm, tgt, btn.sha256, btn.label, onToast);
+			}
+		};
+		var cf = (btn.confirm != null) ? btn.confirm.trim() : '';
+		if (cf.length > 0 && btn.action != 'installMod' && openConfirm != null)
+		{
+			var isDestr = (btn.danger == true);
+			openConfirm(new online.substates.OnlineConfirmSubState(
+				btn.label,
+				cf,
+				isDestr ? 'Confirm' : 'Continue',
+				function(ok:Bool) { if (ok) runAction(); },
+				'Cancel',
+				isDestr
+			));
+			return;
 		}
+		runAction();
 	}
 }

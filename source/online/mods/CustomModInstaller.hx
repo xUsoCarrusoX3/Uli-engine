@@ -228,7 +228,7 @@ class CustomModInstaller
 	static function hasSupportedArchiveExt(name:String):Bool
 	{
 		var low = name.toLowerCase();
-		return low.endsWith('.zip') || low.endsWith('.tar') || low.endsWith('.tgz') || low.endsWith('.tar.gz') || low.endsWith('.rar');
+		return low.endsWith('.zip') || low.endsWith('.7z') || low.endsWith('.tar') || low.endsWith('.tgz') || low.endsWith('.tar.gz') || low.endsWith('.rar');
 	}
 
 	static function startInstall(url:String, expectedSha256:String, title:String, ?onToast:String->Void):Void

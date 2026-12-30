@@ -1,1 +1,1 @@
-wss://ulisegas-online-singapore.onrender.com
+wss://your-server.example.com

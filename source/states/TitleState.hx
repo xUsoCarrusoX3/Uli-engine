@@ -460,18 +460,47 @@ var animFrames:Array<FlxFrame> = [];
 
 	function getIntroTextShit():Array<Array<String>>
 	{
-		#if MODS_ALLOWED
-		var firstArray:Array<String> = Mods.mergeAllTextsNamed('data/introText.txt');
-		#else
-		var fullText:String = Assets.getText(Paths.txt('introText'));
-		var firstArray:Array<String> = fullText.split('\n');
-		#end
+		var firstArray:Array<String> = [];
+		try
+		{
+			#if MODS_ALLOWED
+			firstArray = Mods.mergeAllTextsNamed('data/introText.txt');
+			#else
+			var fullText:String = Assets.getText(Paths.txt('introText'));
+			if (fullText != null) firstArray = fullText.split('\n');
+			#end
+		}
+		catch (e:Dynamic)
+		{
+			trace('[TitleState] introText fallback: $e');
+			firstArray = [];
+		}
+		if (firstArray == null || firstArray.length == 0)
+		{
+			try
+			{
+				var fbPath:String = Paths.txt('introText');
+				if (fbPath != null && openfl.Assets.exists(fbPath, TEXT))
+				{
+					var fbText:String = Assets.getText(fbPath);
+					if (fbText != null) firstArray = fbText.split('\n');
+				}
+			}
+			catch (_:Dynamic) {}
+		}
 		var swagGoodArray:Array<Array<String>> = [];
 
-		for (i in firstArray)
+		if (firstArray != null)
 		{
-			swagGoodArray.push(i.split('--'));
+			for (i in firstArray)
+			{
+				if (i == null || StringTools.trim(i).length == 0) continue;
+				swagGoodArray.push(i.split('--'));
+			}
 		}
+
+		if (swagGoodArray.length == 0)
+			swagGoodArray.push(['ULI ENGINE', 'ONLINE']);
 
 		return swagGoodArray;
 	}

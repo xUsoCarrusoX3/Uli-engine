@@ -555,7 +555,21 @@ class StoryMenuState extends MusicBeatState
 			isFallback = (newImage != null);
 		}
 
-		if(newImage == null)
+		if(newImage == null || !Paths.isGraphicValid(newImage))
+		{
+			if (isFallback && diff != null && diffSlug != null)
+			{
+				_fallbackDiffCache.remove('__diff_fallback_' + diffSlug);
+				newImage = buildFallbackDifficultyGraphic(diff, diffSlug);
+			}
+			else
+			{
+				newImage = buildFallbackDifficultyGraphic(diff, diffSlug);
+				isFallback = (newImage != null);
+			}
+		}
+
+		if(newImage == null || !Paths.isGraphicValid(newImage))
 		{
 			sprDifficulty.visible = false;
 		}
@@ -564,7 +578,15 @@ class StoryMenuState extends MusicBeatState
 			sprDifficulty.visible = true;
 			if(sprDifficulty.graphic != newImage)
 			{
-				sprDifficulty.loadGraphic(newImage);
+				try
+				{
+					sprDifficulty.loadGraphic(newImage);
+				}
+				catch (_:Dynamic)
+				{
+					sprDifficulty.visible = false;
+					return;
+				}
 				if (isFallback)
 				{
 					newImage.persist = false;
