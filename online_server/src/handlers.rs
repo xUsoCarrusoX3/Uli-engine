@@ -2023,9 +2023,7 @@ fn handle_join_room(state: &Arc<AppState>, client: &Arc<Client>, msg: &Value) {
         }
     }
     client.set_room_id(Some(room.id.clone()));
-    if let Some(lower) = client.account_lower() {
-        state.notify_friends_of_user(&lower);
-    }
+    let notify_lower = client.account_lower();
     let (wt_ep, wt_ticket, wt_cert) = state.wt_join_fields(&room.id, &client.id);
     let mut joined = json!({
         "t": "roomJoined",
@@ -2063,6 +2061,10 @@ fn handle_join_room(state: &Arc<AppState>, client: &Arc<Client>, msg: &Value) {
                 }));
             }
         }
+    }
+    drop(room);
+    if let Some(lower) = notify_lower {
+        state.notify_friends_of_user(&lower);
     }
 }
 
@@ -3900,15 +3902,6 @@ fn handle_start_match(state: &Arc<AppState>, client: &Arc<Client>, msg: &Value) 
     let st = state.serialize_room_state(&mut room);
     state.broadcast_room(&room, &st, None);
     let ids: Vec<String> = room.members.keys().cloned().collect();
-    for cid in ids {
-        if let Some(mc) = state.clients.get(&cid).map(|c| c.clone()) {
-            if let Some(lower) = mc.account_lower() {
-                if !lower.trim().is_empty() {
-                    state.notify_friends_of_user(&lower);
-                }
-            }
-        }
-    }
     let state2 = state.clone();
     let room2 = room_arc.clone();
     let handle = tokio::spawn(async move {
@@ -3939,6 +3932,16 @@ fn handle_start_match(state: &Arc<AppState>, client: &Arc<Client>, msg: &Value) 
         }
     });
     room.ready_timer = Some(handle);
+    drop(room);
+    for cid in ids {
+        if let Some(mc) = state.clients.get(&cid).map(|c| c.clone()) {
+            if let Some(lower) = mc.account_lower() {
+                if !lower.trim().is_empty() {
+                    state.notify_friends_of_user(&lower);
+                }
+            }
+        }
+    }
 }
 
 fn handle_player_ready(state: &Arc<AppState>, client: &Arc<Client>) {
