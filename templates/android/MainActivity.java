@@ -1799,98 +1799,251 @@ public class MainActivity extends org.haxe.lime.GameActivity {
 		new Thread(new Runnable() {
 			@Override
 			public void run() {
-				HttpURLConnection conn = null;
+				final int BUF_SZ = 262144;
+				final int PART_COUNT = 4;
+				File metaFile = null;
 				File tmpFile = null;
+				File[] partFiles = null;
+				boolean deletePartsOnExit = false;
 				try {
 					File updatesDir = new File(ctx.getCacheDir(), "updates");
 					if (!updatesDir.exists()) updatesDir.mkdirs();
-					File[] oldFiles = updatesDir.listFiles();
-					if (oldFiles != null) {
-						for (File f : oldFiles) {
-							try { f.delete(); } catch (Throwable ignored) {}
-						}
-					}
 
-					String curUrl = apkUrl;
-					int redirects = 0;
-					while (redirects < 7) {
-						if (updateCancelled) throw new InterruptedException("cancelled");
-						URL url = new URL(curUrl);
-						conn = (HttpURLConnection) url.openConnection();
-						conn.setInstanceFollowRedirects(false);
-						conn.setConnectTimeout(15000);
-						conn.setReadTimeout(20000);
-						conn.setRequestProperty("User-Agent", "UlisegasEngine-Android/2.2");
-						int code = conn.getResponseCode();
-						if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
-							String loc = conn.getHeaderField("Location");
-							conn.disconnect();
-							conn = null;
-							if (loc == null || loc.isEmpty()) throw new RuntimeException("Redirect missing Location");
-							curUrl = loc;
-							redirects++;
-							continue;
-						}
-						if (code < 200 || code >= 300) {
-							throw new RuntimeException("HTTP " + code);
-						}
-						break;
-					}
-					if (conn == null) throw new RuntimeException("Too many redirects");
+					metaFile = new File(updatesDir, "ulisegas_update.meta");
+					tmpFile = new File(updatesDir, "ulisegas_update.apk.part");
+					File finalApk = new File(updatesDir, "ulisegas_update.apk");
+					if (finalApk.exists()) try { finalApk.delete(); } catch (Throwable ignored) {}
 
-					long totalLen = conn.getContentLengthLong();
+					String curUrl = resolveHttpsRedirects(apkUrl, 8);
+					long[] probe = probeRangeSupport(curUrl);
+					long totalLen = probe[0];
+					boolean supportsRange = (probe[1] == 1L);
 					if (totalLen < 0L) totalLen = 0L;
+
 					synchronized (updateLock) {
 						updateTotalBytes = totalLen;
 					}
 
-					tmpFile = new File(updatesDir, "ulisegas_update.apk.part");
-					File finalApk = new File(updatesDir, "ulisegas_update.apk");
-
-					InputStream is = conn.getInputStream();
-					BufferedOutputStream bos = new BufferedOutputStream(new FileOutputStream(tmpFile), 32768);
-					byte[] buf = new byte[32768];
-					long received = 0L;
-					long startMs = System.currentTimeMillis();
-					long lastTick = startMs;
-					int read;
-					try {
-						while ((read = is.read(buf)) != -1) {
-							if (updateCancelled) {
-								throw new InterruptedException("cancelled");
-							}
-							bos.write(buf, 0, read);
-							received += read;
-							long now = System.currentTimeMillis();
-							if (now - lastTick >= 100L || (totalLen > 0L && received >= totalLen)) {
-								lastTick = now;
-								double sec = Math.max(0.05, (now - startMs) / 1000.0);
-								double spd = received / sec;
-								int pct = (totalLen > 0L) ? (int) Math.min(100L, Math.round((received * 100.0) / totalLen)) : 0;
-								synchronized (updateLock) {
-									updateBytesDone = received;
-									updateSpeedBps = spd;
-									updatePercent = pct;
-									updateStatusText = "Downloading APK " + pct + "% • " + formatUpdateBytes(received)
-										+ (totalLen > 0L ? (" / " + formatUpdateBytes(totalLen)) : "")
-										+ " • " + formatUpdateBytes((long) spd) + "/s";
+					String expectedMeta = apkUrl + "\n" + totalLen;
+					boolean metaMatch = false;
+					if (metaFile.isFile()) {
+						try {
+							String prevMeta = readUtf8Small(metaFile);
+							metaMatch = expectedMeta.equals(prevMeta);
+						} catch (Throwable ignored) {}
+					}
+					if (!metaMatch) {
+						File[] oldFiles = updatesDir.listFiles();
+						if (oldFiles != null) {
+							for (File f : oldFiles) {
+								if (!f.equals(metaFile)) {
+									try { f.delete(); } catch (Throwable ignored) {}
 								}
 							}
 						}
-						bos.flush();
-					} finally {
-						try { bos.close(); } catch (Throwable ignored) {}
-						try { is.close(); } catch (Throwable ignored) {}
+						writeUtf8Small(metaFile, expectedMeta);
 					}
 
-					if (received < 1024L * 512L) {
-						throw new RuntimeException("Downloaded APK is incomplete (" + formatUpdateBytes(received) + ")");
+					final long[] lastSampleMs = { System.currentTimeMillis() };
+					final long[] lastSampleBytes = { 0L };
+					final double[] emaSpeed = { 0.0 };
+					final java.util.concurrent.atomic.AtomicLong doneAtomic = new java.util.concurrent.atomic.AtomicLong(0L);
+					final long totalFinal = totalLen;
+					final boolean useParallel = supportsRange && totalLen >= 4L * 1024L * 1024L;
+					if (useParallel) {
+						partFiles = new File[PART_COUNT];
+						long chunkSize = (totalLen + PART_COUNT - 1L) / PART_COUNT;
+						final long[] starts = new long[PART_COUNT];
+						final long[] ends = new long[PART_COUNT];
+						long initialDone = 0L;
+						for (int i = 0; i < PART_COUNT; i++) {
+							long s = i * chunkSize;
+							long e = Math.min(totalLen - 1L, s + chunkSize - 1L);
+							starts[i] = s;
+							ends[i] = e;
+							partFiles[i] = new File(updatesDir, "ulisegas_update.apk.part" + i);
+							long wantLen = Math.max(0L, e - s + 1L);
+							if (partFiles[i].isFile()) {
+								long curLen = partFiles[i].length();
+								if (curLen > wantLen) {
+									try { partFiles[i].delete(); } catch (Throwable ignored) {}
+								} else {
+									initialDone += curLen;
+								}
+							}
+						}
+						doneAtomic.set(initialDone);
+						lastSampleBytes[0] = initialDone;
+
+						final java.util.concurrent.atomic.AtomicReference<Throwable> firstErr = new java.util.concurrent.atomic.AtomicReference<Throwable>(null);
+						final String resolvedUrl = curUrl;
+						final File[] partsRef = partFiles;
+						Thread[] workers = new Thread[PART_COUNT];
+						for (int i = 0; i < PART_COUNT; i++) {
+							final int idx = i;
+							final long cStart = starts[i];
+							final long cEnd = ends[i];
+							final long cNeed = Math.max(0L, cEnd - cStart + 1L);
+							final File pf = partsRef[i];
+							if (cNeed <= 0L) continue;
+							workers[i] = new Thread(new Runnable() {
+								@Override
+								public void run() {
+									for (int attempt = 0; attempt < 3; attempt++) {
+										if (updateCancelled || firstErr.get() != null) return;
+										long have = pf.isFile() ? pf.length() : 0L;
+										if (have >= cNeed) return;
+										HttpURLConnection wc = null;
+										InputStream is = null;
+										BufferedOutputStream bos = null;
+										try {
+											long rangeFrom = cStart + have;
+											wc = openHttpsFollow(resolvedUrl, 8, "bytes=" + rangeFrom + "-" + cEnd);
+											int wcode = wc.getResponseCode();
+											if (wcode != 206) {
+												if (wcode == 200 && rangeFrom == cStart) {
+													have = 0L;
+												} else {
+													throw new RuntimeException("HTTP " + wcode + " on part " + idx);
+												}
+											}
+											is = wc.getInputStream();
+											bos = new BufferedOutputStream(new FileOutputStream(pf, have > 0L), BUF_SZ);
+											byte[] buf = new byte[BUF_SZ];
+											long rem = cNeed - have;
+											while (rem > 0L) {
+												if (updateCancelled) throw new InterruptedException("cancelled");
+												if (firstErr.get() != null) return;
+												int toRead = (int) Math.min(buf.length, rem);
+												int r = is.read(buf, 0, toRead);
+												if (r == -1) break;
+												if (r == 0) continue;
+												bos.write(buf, 0, r);
+												rem -= r;
+												long totalNow = doneAtomic.addAndGet(r);
+												emitUpdateProgress(totalNow, totalFinal, lastSampleMs, lastSampleBytes, emaSpeed);
+											}
+											bos.flush();
+											if (pf.length() >= cNeed) return;
+											throw new RuntimeException("Part " + idx + " ended early");
+										} catch (InterruptedException ie) {
+											firstErr.compareAndSet(null, ie);
+											return;
+										} catch (Throwable t) {
+											if (attempt == 2) {
+												firstErr.compareAndSet(null, t);
+												return;
+											}
+											try { Thread.sleep(450L * (attempt + 1)); } catch (InterruptedException ignored) { return; }
+										} finally {
+											if (bos != null) try { bos.close(); } catch (Throwable ignored) {}
+											if (is != null) try { is.close(); } catch (Throwable ignored) {}
+											if (wc != null) try { wc.disconnect(); } catch (Throwable ignored) {}
+										}
+									}
+								}
+							}, "UliUpdPart" + i);
+							workers[i].setDaemon(true);
+							workers[i].start();
+						}
+						for (Thread w : workers) {
+							if (w != null) w.join();
+						}
+						if (updateCancelled) throw new InterruptedException("cancelled");
+						Throwable err = firstErr.get();
+						if (err != null) throw err;
+
+						// Concatenate parts into finalApk using 256 KB buffer
+						synchronized (updateLock) {
+							updatePercent = 99;
+							updateStatusText = "Verifying update package...";
+						}
+						BufferedOutputStream mergeOut = null;
+						try {
+							mergeOut = new BufferedOutputStream(new FileOutputStream(finalApk, false), BUF_SZ);
+							byte[] mbuf = new byte[BUF_SZ];
+							for (File pf : partsRef) {
+								if (updateCancelled) throw new InterruptedException("cancelled");
+								java.io.FileInputStream fis = null;
+								try {
+									fis = new java.io.FileInputStream(pf);
+									int r;
+									while ((r = fis.read(mbuf)) != -1) {
+										if (updateCancelled) throw new InterruptedException("cancelled");
+										mergeOut.write(mbuf, 0, r);
+									}
+								} finally {
+									if (fis != null) try { fis.close(); } catch (Throwable ignored) {}
+								}
+							}
+							mergeOut.flush();
+						} finally {
+							if (mergeOut != null) try { mergeOut.close(); } catch (Throwable ignored) {}
+						}
+						long finalLen = finalApk.length();
+						if (totalLen > 0L && finalLen != totalLen) {
+							throw new RuntimeException("Incomplete APK merge (" + finalLen + "/" + totalLen + ")");
+						}
+						deletePartsOnExit = true;
+					} else {
+						// Single-stream fallback with 256 KB buffer + resume support
+						long have = (supportsRange && tmpFile.isFile()) ? tmpFile.length() : 0L;
+						if (totalLen > 0L && have > totalLen) have = 0L;
+						lastSampleBytes[0] = have;
+						HttpURLConnection conn = null;
+						InputStream is = null;
+						BufferedOutputStream bos = null;
+						try {
+							String rangeHdr = (supportsRange && have > 0L) ? ("bytes=" + have + "-") : null;
+							conn = openHttpsFollow(curUrl, 8, rangeHdr);
+							int code = conn.getResponseCode();
+							if (code == 200 && have > 0L) {
+								have = 0L;
+								lastSampleBytes[0] = 0L;
+							} else if (code < 200 || code >= 300) {
+								throw new RuntimeException("HTTP " + code);
+							}
+							if (totalLen <= 0L) {
+								long cl = (Build.VERSION.SDK_INT >= 24) ? conn.getContentLengthLong() : (long) conn.getContentLength();
+								if (cl > 0L) {
+									totalLen = have + cl;
+									synchronized (updateLock) { updateTotalBytes = totalLen; }
+								}
+							}
+							is = conn.getInputStream();
+							bos = new BufferedOutputStream(new FileOutputStream(tmpFile, have > 0L), BUF_SZ);
+							byte[] buf = new byte[BUF_SZ];
+							long received = have;
+							int read;
+							while ((read = is.read(buf)) != -1) {
+								if (updateCancelled) throw new InterruptedException("cancelled");
+								bos.write(buf, 0, read);
+								received += read;
+								emitUpdateProgress(received, totalLen, lastSampleMs, lastSampleBytes, emaSpeed);
+							}
+							bos.flush();
+							if (received < 1024L * 512L) {
+								throw new RuntimeException("Downloaded APK is incomplete (" + formatUpdateBytes(received) + ")");
+							}
+						} finally {
+							if (bos != null) try { bos.close(); } catch (Throwable ignored) {}
+							if (is != null) try { is.close(); } catch (Throwable ignored) {}
+							if (conn != null) try { conn.disconnect(); } catch (Throwable ignored) {}
+						}
+						if (finalApk.exists()) finalApk.delete();
+						if (!tmpFile.renameTo(finalApk)) {
+							throw new RuntimeException("Could not finalize downloaded APK file");
+						}
+						deletePartsOnExit = true;
 					}
-					if (finalApk.exists()) finalApk.delete();
-					if (!tmpFile.renameTo(finalApk)) {
-						throw new RuntimeException("Could not finalize downloaded APK file");
+
+					if (partFiles != null) {
+						for (File pf : partFiles) {
+							if (pf != null && pf.exists()) try { pf.delete(); } catch (Throwable ignored) {}
+						}
 					}
-					tmpFile = null;
+					if (tmpFile != null && tmpFile.exists()) try { tmpFile.delete(); } catch (Throwable ignored) {}
+					if (metaFile != null && metaFile.exists()) try { metaFile.delete(); } catch (Throwable ignored) {}
 					pendingUpdateApkFile = finalApk;
 
 					synchronized (updateLock) {
@@ -1907,7 +2060,7 @@ public class MainActivity extends org.haxe.lime.GameActivity {
 						launchApkInstaller(finalApk);
 					}
 				} catch (InterruptedException ie) {
-					if (tmpFile != null && tmpFile.exists()) tmpFile.delete();
+					deletePartsOnExit = true;
 					synchronized (updateLock) {
 						updateActive = false;
 						updatePhase = "cancelled";
@@ -1915,7 +2068,6 @@ public class MainActivity extends org.haxe.lime.GameActivity {
 						updateError = "";
 					}
 				} catch (Throwable t) {
-					if (tmpFile != null && tmpFile.exists()) tmpFile.delete();
 					synchronized (updateLock) {
 						updateActive = false;
 						updatePhase = "error";
@@ -1923,12 +2075,163 @@ public class MainActivity extends org.haxe.lime.GameActivity {
 						updateError = (t.getMessage() != null && !t.getMessage().isEmpty()) ? t.getMessage() : t.toString();
 					}
 				} finally {
-					if (conn != null) {
-						try { conn.disconnect(); } catch (Throwable ignored) {}
+					if (deletePartsOnExit) {
+						if (partFiles != null) {
+							for (File pf : partFiles) {
+								if (pf != null && pf.exists()) try { pf.delete(); } catch (Throwable ignored) {}
+							}
+						}
+						if (tmpFile != null && tmpFile.exists()) try { tmpFile.delete(); } catch (Throwable ignored) {}
+						if (metaFile != null && metaFile.exists()) try { metaFile.delete(); } catch (Throwable ignored) {}
 					}
 				}
 			}
 		}, "UlisegasAndroidUpdater").start();
+	}
+
+	private static String resolveHttpsRedirects(String startUrl, int maxRedirects) throws Exception {
+		String curUrl = startUrl;
+		for (int i = 0; i <= maxRedirects; i++) {
+			if (updateCancelled) throw new InterruptedException("cancelled");
+			if (!curUrl.startsWith("https://")) throw new RuntimeException("Blocked non-HTTPS update URL");
+			HttpURLConnection c = null;
+			try {
+				URL u = new URL(curUrl);
+				c = (HttpURLConnection) u.openConnection();
+				c.setInstanceFollowRedirects(false);
+				c.setConnectTimeout(15000);
+				c.setReadTimeout(15000);
+				c.setRequestMethod("HEAD");
+				c.setRequestProperty("User-Agent", "UlisegasEngine-Android/2.3");
+				int code = c.getResponseCode();
+				if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+					String loc = c.getHeaderField("Location");
+					if (loc == null || loc.isEmpty()) throw new RuntimeException("Redirect missing Location");
+					curUrl = new URL(u, loc).toString();
+					continue;
+				}
+				return curUrl;
+			} finally {
+				if (c != null) try { c.disconnect(); } catch (Throwable ignored) {}
+			}
+		}
+		throw new RuntimeException("Too many redirects");
+	}
+
+	private static HttpURLConnection openHttpsFollow(String startUrl, int maxRedirects, String rangeHeader) throws Exception {
+		String curUrl = startUrl;
+		for (int i = 0; i <= maxRedirects; i++) {
+			if (updateCancelled) throw new InterruptedException("cancelled");
+			if (!curUrl.startsWith("https://")) throw new RuntimeException("Blocked non-HTTPS update URL");
+			URL u = new URL(curUrl);
+			HttpURLConnection c = (HttpURLConnection) u.openConnection();
+			c.setInstanceFollowRedirects(false);
+			c.setConnectTimeout(15000);
+			c.setReadTimeout(25000);
+			c.setRequestProperty("User-Agent", "UlisegasEngine-Android/2.3");
+			if (rangeHeader != null && !rangeHeader.isEmpty()) {
+				c.setRequestProperty("Range", rangeHeader);
+			}
+			int code = c.getResponseCode();
+			if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+				String loc = c.getHeaderField("Location");
+				c.disconnect();
+				if (loc == null || loc.isEmpty()) throw new RuntimeException("Redirect missing Location");
+				curUrl = new URL(u, loc).toString();
+				continue;
+			}
+			return c;
+		}
+		throw new RuntimeException("Too many redirects");
+	}
+
+	private static long[] probeRangeSupport(String startUrl) {
+		String curUrl = startUrl;
+		for (int i = 0; i <= 8; i++) {
+			HttpURLConnection c = null;
+			try {
+				if (!curUrl.startsWith("https://")) return new long[] { 0L, 0L };
+				URL u = new URL(curUrl);
+				c = (HttpURLConnection) u.openConnection();
+				c.setInstanceFollowRedirects(false);
+				c.setConnectTimeout(15000);
+				c.setReadTimeout(15000);
+				c.setRequestProperty("User-Agent", "UlisegasEngine-Android/2.3");
+				c.setRequestProperty("Range", "bytes=0-0");
+				int code = c.getResponseCode();
+				if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+					String loc = c.getHeaderField("Location");
+					c.disconnect();
+					c = null;
+					if (loc == null || loc.isEmpty()) return new long[] { 0L, 0L };
+					curUrl = new URL(u, loc).toString();
+					continue;
+				}
+				if (code == 206) {
+					String cr = c.getHeaderField("Content-Range");
+					if (cr != null) {
+						int slash = cr.lastIndexOf('/');
+						if (slash >= 0) {
+							long tot = Long.parseLong(cr.substring(slash + 1).trim());
+							if (tot > 0L) return new long[] { tot, 1L };
+						}
+					}
+				}
+				long cl = (Build.VERSION.SDK_INT >= 24) ? c.getContentLengthLong() : (long) c.getContentLength();
+				return new long[] { cl > 0L ? cl : 0L, 0L };
+			} catch (Throwable ignored) {
+				return new long[] { 0L, 0L };
+			} finally {
+				if (c != null) try { c.disconnect(); } catch (Throwable ignored) {}
+			}
+		}
+		return new long[] { 0L, 0L };
+	}
+
+	private static void emitUpdateProgress(long done, long total, long[] lastMs, long[] lastBytes, double[] emaSpeed) {
+		long now = System.currentTimeMillis();
+		long dtMs;
+		long prevB;
+		synchronized (updateLock) {
+			dtMs = now - lastMs[0];
+			if (dtMs < 150L && (total <= 0L || done < total)) return;
+			prevB = lastBytes[0];
+			lastMs[0] = now;
+			lastBytes[0] = done;
+			double inst = (dtMs > 0L) ? ((Math.max(0L, done - prevB) * 1000.0) / dtMs) : 0.0;
+			emaSpeed[0] = (emaSpeed[0] <= 1.0) ? inst : (inst * 0.35 + emaSpeed[0] * 0.65);
+			double spd = emaSpeed[0];
+			int pct = (total > 0L) ? (int) Math.min(99L, Math.round((done * 100.0) / total)) : 0;
+			updateBytesDone = done;
+			updateSpeedBps = spd;
+			updatePercent = pct;
+			updateStatusText = "Downloading APK " + pct + "% • " + formatUpdateBytes(done)
+				+ (total > 0L ? (" / " + formatUpdateBytes(total)) : "")
+				+ " • " + formatUpdateBytes((long) spd) + "/s";
+		}
+	}
+
+	private static String readUtf8Small(File f) throws Exception {
+		java.io.FileInputStream fis = null;
+		try {
+			fis = new java.io.FileInputStream(f);
+			byte[] b = new byte[(int) Math.min(4096L, f.length())];
+			int n = fis.read(b);
+			return n > 0 ? new String(b, 0, n, "UTF-8") : "";
+		} finally {
+			if (fis != null) try { fis.close(); } catch (Throwable ignored) {}
+		}
+	}
+
+	private static void writeUtf8Small(File f, String s) throws Exception {
+		FileOutputStream fos = null;
+		try {
+			fos = new FileOutputStream(f, false);
+			fos.write(s.getBytes("UTF-8"));
+			fos.flush();
+		} finally {
+			if (fos != null) try { fos.close(); } catch (Throwable ignored) {}
+		}
 	}
 
 	private static boolean tryRootSilentInstallApk(final File apkFile) {
