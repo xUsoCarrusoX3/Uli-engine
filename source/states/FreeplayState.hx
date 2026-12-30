@@ -1313,6 +1313,7 @@ class FreeplayState extends MusicBeatState
 				{
 					online.competitive.CompetitiveReplay.pendingPlayMode = false;
 					online.competitive.CompetitiveReplay.activeReplayData = null;
+					online.states.OnlineHubState.returnFromReplay = null;
 				}
 			}
 		);
@@ -1467,6 +1468,7 @@ class FreeplayState extends MusicBeatState
 			{
 				online.competitive.CompetitiveReplay.pendingPlayMode = false;
 				online.competitive.CompetitiveReplay.activeReplayData = null;
+				online.states.OnlineHubState.returnFromReplay = null;
 				var fallbackSc:Dynamic = (hubReq.scoreObj != null) ? hubReq.scoreObj : {
 					song: hubReq.song,
 					difficulty: hubReq.difficulty,
@@ -1514,6 +1516,7 @@ class FreeplayState extends MusicBeatState
 				{
 					online.competitive.CompetitiveReplay.pendingPlayMode = false;
 					online.competitive.CompetitiveReplay.activeReplayData = null;
+					online.states.OnlineHubState.returnFromReplay = null;
 				}
 			}
 		}
