@@ -723,10 +723,21 @@ class GameOverSubstate extends MusicBeatSubstate
 		if (PlayState.instance != null)
 			PlayState.instance.callOnScripts('onGameOverConfirm', [false]);
 
+		var hubRetState:flixel.FlxState = null;
+		if (PlayState.instance != null && @:privateAccess PlayState.instance._isWatchingReplay)
+		{
+			online.competitive.CompetitiveReplay.pendingPlayMode = false;
+			online.competitive.CompetitiveReplay.activePlayer = null;
+			online.competitive.CompetitiveReplay.activeReplayData = null;
+			if (!PlayState.isStoryMode)
+				hubRetState = online.states.OnlineHubState.consumeReplayReturnState();
+		}
+
 		if (PlayState.instance != null && PlayState.instance.isVSliceSession()
 			&& substates.StickerTransitionSubState.tryStartTransition(this, function():flixel.FlxState {
 			Mods.loadTopMod();
 			Paths.playMenuMusic();
+			if (hubRetState != null) return hubRetState;
 			return PlayState.isStoryMode ? cast new StoryMenuState() : cast new FreeplayState();
 		}))
 		{
@@ -737,7 +748,9 @@ class GameOverSubstate extends MusicBeatSubstate
 		Mods.loadTopMod();
 		if (PlayState.instance != null && PlayState.instance.isCNESession())
 			backend.CNECompact.clearPendingSong();
-		if (PlayState.isStoryMode)
+		if (hubRetState != null)
+			MusicBeatState.switchState(hubRetState);
+		else if (PlayState.isStoryMode)
 			MusicBeatState.switchState(new StoryMenuState());
 		else
 			MusicBeatState.switchState(new FreeplayState());
