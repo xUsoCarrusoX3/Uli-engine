@@ -13387,7 +13387,22 @@ public var transitioning = false;
 				{
 					online.competitive.CompetitiveReplay.activePlayer = null;
 					online.competitive.CompetitiveReplay.activeReplayData = null;
-					exitFreeplay();
+					var hubRet = online.states.OnlineHubState.consumeReplayReturnState();
+					if (hubRet != null)
+					{
+						if (!substates.StickerTransitionSubState.tryStartTransition(this, function():flixel.FlxState {
+							Mods.loadTopMod();
+							Paths.playMenuMusic();
+							return hubRet;
+						}))
+						{
+							Mods.loadTopMod();
+							Paths.playMenuMusic();
+							MusicBeatState.switchState(hubRet);
+						}
+					}
+					else
+						exitFreeplay();
 				}
 				else if (resCharKey != null)
 				{
