@@ -1,3 +1,8 @@
+# Uli Engine v5.6.2
+
+- new online rust server
+- 7z extraction support
+
 # Uli Engine v5.6.1
 
 ## Online
