@@ -440,6 +440,10 @@ class PlayState extends MusicBeatState
 	var _replayRecordedRate:Float = 1.0;
 	var _replayBadgeTxt:FlxText = null;
 	var _replayBadgeBG:FlxSprite = null;
+	var _replaySwipeActive:Bool = false;
+	var _replaySwipeId:Int = -1;
+	var _replaySwipeStartX:Float = 0.0;
+	var _replaySwipeStartY:Float = 0.0;
 
 	// 4K-to-Multikey runtime compatibility bridge
 	public var isPortedMultikey:Bool = false;
@@ -3112,14 +3116,16 @@ class PlayState extends MusicBeatState
 		if (_isWatchingReplay && online.competitive.CompetitiveReplay.activeReplayData != null)
 		{
 			var repOwner = Std.string(online.competitive.CompetitiveReplay.activeReplayData.player != null ? online.competitive.CompetitiveReplay.activeReplayData.player : 'Player');
-			var rbGfx = online.OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, 260, 30, 15, 0xB8090D18, 0x8860A5FA, 1.1, 0.18);
-			_replayBadgeBG = new FlxSprite((FlxG.width - 260) * 0.5, 14);
+			var rbW:Int = 290;
+			var rbCamW:Float = (camOther != null && camOther.width > 0) ? camOther.width : FlxG.width;
+			var rbGfx = online.OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, rbW, 30, 15, 0xB8090D18, 0x8860A5FA, 1.1, 0.18);
+			_replayBadgeBG = new FlxSprite((rbCamW - rbW) * 0.5, 14);
 			_replayBadgeBG.loadGraphic(rbGfx);
 			_replayBadgeBG.antialiasing = true;
 			_replayBadgeBG.scrollFactor.set();
 			_replayBadgeBG.cameras = [camOther];
 			add(_replayBadgeBG);
-			_replayBadgeTxt = new FlxText(_replayBadgeBG.x, 21, 260, 'REPLAY · $repOwner · ${Math.round(playbackRate * 100) / 100}x', 12);
+			_replayBadgeTxt = new FlxText(_replayBadgeBG.x, 21, rbW, 'REPLAY · $repOwner · ${Math.round(playbackRate * 100) / 100}x', 12);
 			_replayBadgeTxt.setFormat(Paths.font('vcr.ttf'), 12, 0xFFF8FAFC, CENTER);
 			_replayBadgeTxt.scrollFactor.set();
 			_replayBadgeTxt.cameras = [camOther];
@@ -3688,6 +3694,81 @@ class PlayState extends MusicBeatState
 		songSpeed = value;
 		noteKillOffset = Math.max(Conductor.stepCrochet, 350 / songSpeed * playbackRate);
 		return value;
+	}
+
+	public function updateReplaySpeedInput():Void
+	{
+		if (!_isWatchingReplay || paused || endingSong) return;
+		var deltaSpd:Float = 0.0;
+		if (FlxG.keys.justPressed.RIGHT) deltaSpd = 0.25;
+		else if (FlxG.keys.justPressed.LEFT) deltaSpd = -0.25;
+		#if mobile
+		if (FlxG.touches != null && FlxG.touches.list != null)
+		{
+			if (!_replaySwipeActive)
+			{
+				for (t in FlxG.touches.list)
+				{
+					if (t != null && t.justPressed)
+					{
+						var sx = t.screenX;
+						var sy = t.screenY;
+						if (!(sx > FlxG.width - 120 && sy < 120))
+						{
+							_replaySwipeActive = true;
+							_replaySwipeId = t.touchPointID;
+							_replaySwipeStartX = sx;
+							_replaySwipeStartY = sy;
+							break;
+						}
+					}
+				}
+			}
+			else
+			{
+				var tracked:flixel.input.touch.FlxTouch = null;
+				for (t in FlxG.touches.list)
+				{
+					if (t != null && t.touchPointID == _replaySwipeId) { tracked = t; break; }
+				}
+				if (tracked == null || tracked.released)
+				{
+					_replaySwipeActive = false;
+					_replaySwipeId = -1;
+				}
+				else
+				{
+					var dx = tracked.screenX - _replaySwipeStartX;
+					var dy = tracked.screenY - _replaySwipeStartY;
+					if (Math.abs(dx) >= 72.0 && Math.abs(dx) >= Math.abs(dy) * 1.4)
+					{
+						deltaSpd = (dx > 0) ? 0.25 : -0.25;
+						_replaySwipeStartX = tracked.screenX;
+						_replaySwipeStartY = tracked.screenY;
+					}
+				}
+			}
+		}
+		#end
+		if (deltaSpd != 0.0)
+		{
+			var nextSpd:Float = Math.round(Math.max(0.25, Math.min(3.0, playbackRate + deltaSpd)) * 100) / 100;
+			if (nextSpd != playbackRate)
+			{
+				playbackRate = nextSpd;
+				if (_replayBadgeTxt != null && online.competitive.CompetitiveReplay.activeReplayData != null)
+				{
+					var repOwner = Std.string(online.competitive.CompetitiveReplay.activeReplayData.player != null ? online.competitive.CompetitiveReplay.activeReplayData.player : 'Player');
+					_replayBadgeTxt.text = 'REPLAY · $repOwner · ${playbackRate}x';
+					if (_replayBadgeBG != null)
+					{
+						_replayBadgeBG.scale.set(1.06, 1.06);
+						FlxTween.cancelTweensOf(_replayBadgeBG.scale);
+						FlxTween.tween(_replayBadgeBG.scale, {x: 1.0, y: 1.0}, 0.16);
+					}
+				}
+			}
+		}
 	}
 
 	function set_playbackRate(value:Float):Float
@@ -10965,20 +11046,7 @@ class PlayState extends MusicBeatState
 			{
 				if (_isWatchingReplay && online.competitive.CompetitiveReplay.activePlayer != null && !startingSong && !paused && !endingSong)
 				{
-					if (FlxG.keys.justPressed.RIGHT || FlxG.keys.justPressed.LEFT)
-					{
-						var deltaSpd:Float = FlxG.keys.justPressed.RIGHT ? 0.25 : -0.25;
-						var nextSpd:Float = Math.round(Math.max(0.25, Math.min(3.0, playbackRate + deltaSpd)) * 100) / 100;
-						if (nextSpd != playbackRate)
-						{
-							playbackRate = nextSpd;
-							if (_replayBadgeTxt != null && online.competitive.CompetitiveReplay.activeReplayData != null)
-							{
-								var repOwner = Std.string(online.competitive.CompetitiveReplay.activeReplayData.player != null ? online.competitive.CompetitiveReplay.activeReplayData.player : 'Player');
-								_replayBadgeTxt.text = 'REPLAY · $repOwner · ${playbackRate}x';
-							}
-						}
-					}
+					updateReplaySpeedInput();
 					var replayClock:Float = (FlxG.sound.music != null && FlxG.sound.music.playing)
 						? (FlxG.sound.music.time + Conductor.offset)
 						: Conductor.songPosition;

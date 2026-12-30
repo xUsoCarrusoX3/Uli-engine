@@ -179,6 +179,7 @@ fn default_net_stats() -> Value {
 
 pub struct AccountStore {
     inner: Mutex<StoreInner>,
+    scrypt_gate: tokio::sync::Semaphore,
     dirty: tokio::sync::Notify,
     gh_dirty: tokio::sync::Notify,
     data_dir: PathBuf,
@@ -318,15 +319,18 @@ pub fn mask_email(email: &str) -> String {
         Some(idx) if idx > 0 => (&dom[..idx], &dom[idx..]),
         _ => (dom, ""),
     };
-    let l_mask = if local.len() <= 2 {
-        format!("{}*", &local[..1.min(local.len())])
+    let l_first_1: String = local.chars().take(1).collect();
+    let l_first_2: String = local.chars().take(2).collect();
+    let d_first_1: String = d_name.chars().take(1).collect();
+    let l_mask = if local.chars().count() <= 2 {
+        format!("{}*", l_first_1)
     } else {
-        format!("{}***", &local[..2])
+        format!("{}***", l_first_2)
     };
-    let d_mask = if d_name.len() <= 2 {
-        format!("{}*", &d_name[..1.min(d_name.len())])
+    let d_mask = if d_name.chars().count() <= 2 {
+        format!("{}*", d_first_1)
     } else {
-        format!("{}***", &d_name[..1])
+        format!("{}***", d_first_1)
     };
     format!("{}@{}{}", l_mask, d_mask, d_tld)
 }
@@ -415,6 +419,7 @@ impl AccountStore {
                 logs_cleared_epoch: String::new(),
                 avatar_cache: HashMap::new(),
             }),
+            scrypt_gate: tokio::sync::Semaphore::new(1),
             dirty: tokio::sync::Notify::new(),
             gh_dirty: tokio::sync::Notify::new(),
             backup_file: data_dir.join("accounts.json"),
@@ -871,7 +876,21 @@ impl AccountStore {
         v
     }
 
-    pub fn register(
+    async fn hash_password_async(&self, password: String) -> Result<String, String> {
+        let _permit = self.scrypt_gate.acquire().await.ok();
+        tokio::task::spawn_blocking(move || hash_password(&password))
+            .await
+            .map_err(|_| "Password hashing failed.".to_string())
+    }
+
+    async fn verify_password_async(&self, password: String, stored: String) -> bool {
+        let _permit = self.scrypt_gate.acquire().await.ok();
+        tokio::task::spawn_blocking(move || verify_password(&password, &stored))
+            .await
+            .unwrap_or(false)
+    }
+
+    pub async fn register(
         &self,
         raw_username: &str,
         raw_password: &str,
@@ -879,11 +898,21 @@ impl AccountStore {
     ) -> Result<(String, Account), String> {
         let (username, lower) = validate_username(raw_username)?;
         validate_password(raw_password)?;
+        {
+            let inner = self.inner.lock();
+            if inner.deleted_usernames.contains_key(&lower) {
+                return Err("This username is permanently unavailable.".into());
+            }
+            if inner.accounts.contains_key(&lower) {
+                return Err("That username is already taken.".into());
+            }
+        }
+        let pass_hash = self.hash_password_async(raw_password.to_string()).await?;
         let now = now_ms();
         let acc = Account {
             username,
             username_lower: lower.clone(),
-            pass_hash: hash_password(raw_password),
+            pass_hash,
             created_at: now,
             last_seen_at: now,
             skin: initial_skin.chars().take(64).collect(),
@@ -910,24 +939,37 @@ impl AccountStore {
         Ok((token, acc))
     }
 
-    pub fn login(&self, raw_username: &str, raw_password: &str) -> LoginResult {
+    pub async fn login(&self, raw_username: &str, raw_password: &str) -> LoginResult {
         let name = normalize_username(raw_username);
         if name.is_empty() {
             return LoginResult::Error("Enter your username and password.".into());
         }
         let lower = name.to_lowercase();
-        let mut inner = self.inner.lock();
-        let Some(acc) = inner.accounts.get(&lower).cloned() else {
-            return LoginResult::Error("Invalid username or password.".into());
+        let expected_hash = {
+            let inner = self.inner.lock();
+            let Some(acc) = inner.accounts.get(&lower) else {
+                return LoginResult::Error("Invalid username or password.".into());
+            };
+            acc.pass_hash.clone()
         };
-        if !verify_password(raw_password, &acc.pass_hash) {
+        if !self
+            .verify_password_async(raw_password.to_string(), expected_hash.clone())
+            .await
+        {
             return LoginResult::Error("Invalid username or password.".into());
         }
-        if acc.banned {
-            let msg = if acc.ban_reason.is_empty() {
+        let mut inner = self.inner.lock();
+        let Some(acc_ref) = inner.accounts.get(&lower) else {
+            return LoginResult::Error("Invalid username or password.".into());
+        };
+        if acc_ref.pass_hash != expected_hash {
+            return LoginResult::Error("Invalid username or password.".into());
+        }
+        if acc_ref.banned {
+            let msg = if acc_ref.ban_reason.is_empty() {
                 "This account has been banned.".to_string()
             } else {
-                format!("Account banned: {}", acc.ban_reason)
+                format!("Account banned: {}", acc_ref.ban_reason)
             };
             return LoginResult::Banned(msg);
         }
@@ -1242,7 +1284,7 @@ impl AccountStore {
         Ok(target)
     }
 
-    pub fn change_password(
+    pub async fn change_password(
         &self,
         username_lower: &str,
         current_password: &str,
@@ -1250,17 +1292,33 @@ impl AccountStore {
     ) -> Result<(String, Account), String> {
         validate_password(new_password)?;
         let lower = username_lower.to_lowercase();
-        let mut inner = self.inner.lock();
-        let Some(acc) = inner.accounts.get(&lower).cloned() else {
-            return Err("Account not found.".into());
+        let expected_hash = {
+            let inner = self.inner.lock();
+            let Some(acc) = inner.accounts.get(&lower) else {
+                return Err("Account not found.".into());
+            };
+            if acc.banned {
+                return Err("Account is banned.".into());
+            }
+            acc.pass_hash.clone()
         };
-        if acc.banned {
-            return Err("Account is banned.".into());
-        }
-        if !verify_password(current_password, &acc.pass_hash) {
+        if !self
+            .verify_password_async(current_password.to_string(), expected_hash.clone())
+            .await
+        {
             return Err("Current password is incorrect.".into());
         }
-        let new_hash = hash_password(new_password);
+        let new_hash = self.hash_password_async(new_password.to_string()).await?;
+        let mut inner = self.inner.lock();
+        let Some(acc_ref) = inner.accounts.get(&lower) else {
+            return Err("Account not found.".into());
+        };
+        if acc_ref.banned {
+            return Err("Account is banned.".into());
+        }
+        if acc_ref.pass_hash != expected_hash {
+            return Err("Current password is incorrect.".into());
+        }
         let StoreInner {
             accounts,
             token_index,
@@ -1632,9 +1690,10 @@ impl AccountStore {
     }
 
     pub fn get_net_stats(&self) -> Value {
-        let mut v = self.inner.lock().net_stats.clone();
+        let inner = self.inner.lock();
+        let mut v = inner.net_stats.clone();
         if let Some(obj) = v.as_object_mut() {
-            obj.insert("recentCount".into(), json!(self.inner.lock().net_audit.len()));
+            obj.insert("recentCount".into(), json!(inner.net_audit.len()));
         }
         v
     }
@@ -1670,23 +1729,13 @@ impl AccountStore {
         true
     }
 
-    pub fn set_recovery_email(
+    pub async fn set_recovery_email(
         &self,
         username_lower: &str,
         raw_email: &str,
         current_password: &str,
     ) -> Result<(Value, String), String> {
         let lower = username_lower.to_lowercase();
-        let mut inner = self.inner.lock();
-        let Some(acc) = inner.accounts.get(&lower).cloned() else {
-            return Err("Account not found.".into());
-        };
-        if acc.banned {
-            return Err("Account is banned.".into());
-        }
-        if !verify_password(current_password, &acc.pass_hash) {
-            return Err("Current password is incorrect.".into());
-        }
         let clean = raw_email.trim();
         let norm = if clean.is_empty() {
             String::new()
@@ -1697,6 +1746,32 @@ impl AccountStore {
             }
             n
         };
+        let expected_hash = {
+            let inner = self.inner.lock();
+            let Some(acc) = inner.accounts.get(&lower) else {
+                return Err("Account not found.".into());
+            };
+            if acc.banned {
+                return Err("Account is banned.".into());
+            }
+            acc.pass_hash.clone()
+        };
+        if !self
+            .verify_password_async(current_password.to_string(), expected_hash.clone())
+            .await
+        {
+            return Err("Current password is incorrect.".into());
+        }
+        let mut inner = self.inner.lock();
+        let Some(acc_ref) = inner.accounts.get(&lower) else {
+            return Err("Account not found.".into());
+        };
+        if acc_ref.banned {
+            return Err("Account is banned.".into());
+        }
+        if acc_ref.pass_hash != expected_hash {
+            return Err("Current password is incorrect.".into());
+        }
         let acc = inner.accounts.get_mut(&lower).unwrap();
         acc.email = norm.clone();
         acc.email_verified = false;
@@ -1756,7 +1831,7 @@ impl AccountStore {
         Ok(out)
     }
 
-    pub fn confirm_password_reset(
+    pub async fn confirm_password_reset(
         &self,
         raw_identifier: &str,
         raw_code: &str,
@@ -1768,46 +1843,59 @@ impl AccountStore {
             return Err("Enter the 6-digit recovery code.".into());
         }
         validate_password(new_password)?;
-        let mut inner = self.inner.lock();
-        let target_key = if s.contains('@') {
-            inner
-                .accounts
-                .values()
-                .find(|a| !a.email.is_empty() && a.email.eq_ignore_ascii_case(&s))
-                .map(|a| a.username_lower.clone())
-        } else {
-            inner.accounts.get(&s).map(|a| a.username_lower.clone())
+        let (tk, expected_reset_hash) = {
+            let mut inner = self.inner.lock();
+            let target_key = if s.contains('@') {
+                inner
+                    .accounts
+                    .values()
+                    .find(|a| !a.email.is_empty() && a.email.eq_ignore_ascii_case(&s))
+                    .map(|a| a.username_lower.clone())
+            } else {
+                inner.accounts.get(&s).map(|a| a.username_lower.clone())
+            };
+            let Some(tk) = target_key else {
+                return Err("Account not found.".into());
+            };
+            let acc = inner.accounts.get(&tk).cloned().unwrap();
+            if acc.banned {
+                return Err("Account is banned.".into());
+            }
+            let now = now_ms();
+            if acc.email_reset_hash.is_empty() || acc.email_reset_exp == 0 || now > acc.email_reset_exp {
+                return Err("Recovery code expired. Request a new one.".into());
+            }
+            if acc.email_reset_tries >= 5 {
+                if let Some(a) = inner.accounts.get_mut(&tk) {
+                    a.email_reset_hash.clear();
+                    a.email_reset_exp = 0;
+                }
+                drop(inner);
+                self.notify_dirty();
+                return Err("Too many wrong attempts. Request a new code.".into());
+            }
+            let got = hash_reset_code(&acc.username_lower, &code);
+            if !timing_safe_eq_hex(&acc.email_reset_hash, &got) {
+                if let Some(a) = inner.accounts.get_mut(&tk) {
+                    a.email_reset_tries += 1;
+                }
+                drop(inner);
+                self.notify_dirty();
+                return Err("Invalid recovery code.".into());
+            }
+            (tk, acc.email_reset_hash)
         };
-        let Some(tk) = target_key else {
+        let new_hash = self.hash_password_async(new_password.to_string()).await?;
+        let mut inner = self.inner.lock();
+        let Some(acc_ref) = inner.accounts.get(&tk) else {
             return Err("Account not found.".into());
         };
-        let acc = inner.accounts.get(&tk).cloned().unwrap();
-        if acc.banned {
+        if acc_ref.banned {
             return Err("Account is banned.".into());
         }
-        let now = now_ms();
-        if acc.email_reset_hash.is_empty() || acc.email_reset_exp == 0 || now > acc.email_reset_exp {
+        if acc_ref.email_reset_hash != expected_reset_hash || acc_ref.email_reset_hash.is_empty() {
             return Err("Recovery code expired. Request a new one.".into());
         }
-        if acc.email_reset_tries >= 5 {
-            if let Some(a) = inner.accounts.get_mut(&tk) {
-                a.email_reset_hash.clear();
-                a.email_reset_exp = 0;
-            }
-            drop(inner);
-            self.notify_dirty();
-            return Err("Too many wrong attempts. Request a new code.".into());
-        }
-        let got = hash_reset_code(&acc.username_lower, &code);
-        if !timing_safe_eq_hex(&acc.email_reset_hash, &got) {
-            if let Some(a) = inner.accounts.get_mut(&tk) {
-                a.email_reset_tries += 1;
-            }
-            drop(inner);
-            self.notify_dirty();
-            return Err("Invalid recovery code.".into());
-        }
-        let new_hash = hash_password(new_password);
         let StoreInner {
             accounts,
             token_index,

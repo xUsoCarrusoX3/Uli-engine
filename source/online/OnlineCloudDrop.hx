@@ -12,12 +12,20 @@ using StringTools;
 
 class OnlineCloudDrop
 {
-	public static inline final MAX_PART_BYTES:Int = 10 * 1024 * 1024; // 10 MB per bundle part: faster failover & far fewer catbox/host mid-stream drops
+	public static inline final MAX_PART_BYTES:Int = 10 * 1024 * 1024; // default 10 MB per bundle part
 	public static var lastError:String = '';
 	public static var dynamicAllowedHosts:Array<String> = [];
 	public static var dynamicRelayUrl:String = '';
 	public static var dynamicEdgeOnly:Bool = false;
 	public static var dynamicDropToken:String = '';
+	public static var dynamicDropMode:String = 'store';
+	public static var dynamicPartBytes:Int = MAX_PART_BYTES;
+	public static var dynamicUploadConcurrency:Int = 3;
+	public static var dynamicStreamChunkBytes:Int = 128 * 1024;
+	public static var dynamicTimeoutSec:Int = 120;
+	public static var dynamicProgressMs:Int = 120;
+	public static var dynamicFallbackToStore:Bool = true;
+	public static var dynamicCompress:Bool = true;
 
 	public static function clearServerPolicy():Void
 	{
@@ -25,13 +33,45 @@ class OnlineCloudDrop
 		dynamicRelayUrl = '';
 		dynamicEdgeOnly = false;
 		dynamicDropToken = '';
+		dynamicDropMode = 'store';
+		dynamicPartBytes = MAX_PART_BYTES;
+		dynamicUploadConcurrency = 3;
+		dynamicStreamChunkBytes = 128 * 1024;
+		dynamicTimeoutSec = 120;
+		dynamicProgressMs = 120;
+		dynamicFallbackToStore = true;
+		dynamicCompress = true;
 	}
 
-	public static function applyServerPolicy(relayUrl:String, allowedHosts:Array<String>, edgeOnly:Bool, ?dropToken:String = ''):Void
+	public static function applyServerPolicy(
+		relayUrl:String,
+		allowedHosts:Array<String>,
+		edgeOnly:Bool,
+		?dropToken:String = '',
+		?dropMode:String = 'store',
+		?partMb:Int = 10,
+		?uploadConcurrency:Int = 3,
+		?streamChunkKb:Int = 128,
+		?timeoutSec:Int = 120,
+		?progressMs:Int = 120,
+		?fallbackToStore:Bool = true,
+		?compress:Bool = true
+	):Void
 	{
 		dynamicRelayUrl = (relayUrl != null && StringTools.startsWith(relayUrl.trim().toLowerCase(), 'https://')) ? relayUrl.trim() : '';
 		dynamicEdgeOnly = edgeOnly;
 		dynamicDropToken = (dropToken != null) ? dropToken.trim() : '';
+		var dm = dropMode != null ? dropMode.trim().toLowerCase() : 'store';
+		dynamicDropMode = (dm == 'progressive' || dm == 'auto') ? dm : 'store';
+		var pMb = (partMb >= 1 && partMb <= 16) ? partMb : 10;
+		dynamicPartBytes = pMb * 1024 * 1024;
+		dynamicUploadConcurrency = (uploadConcurrency >= 1 && uploadConcurrency <= 4) ? uploadConcurrency : 3;
+		var scKb = (streamChunkKb >= 16 && streamChunkKb <= 512) ? streamChunkKb : 128;
+		dynamicStreamChunkBytes = scKb * 1024;
+		dynamicTimeoutSec = (timeoutSec >= 15 && timeoutSec <= 300) ? timeoutSec : 120;
+		dynamicProgressMs = (progressMs >= 50 && progressMs <= 1000) ? progressMs : 120;
+		dynamicFallbackToStore = fallbackToStore;
+		dynamicCompress = compress;
 		var cleanHosts:Array<String> = [];
 		if (allowedHosts != null)
 		{
@@ -44,6 +84,15 @@ class OnlineCloudDrop
 			}
 		}
 		dynamicAllowedHosts = cleanHosts;
+	}
+
+	public static function getRelayOrigin():String
+	{
+		var relay = dynamicRelayUrl;
+		if (relay == null || relay.length == 0) return '';
+		var p = parseHttpsUrl(relay);
+		if (p == null || p.host.length == 0) return '';
+		return (p.port != 443) ? ('https://' + p.host + ':' + p.port) : ('https://' + p.host);
 	}
 	#if sys
 	static var _cooldownMutex:sys.thread.Mutex = new sys.thread.Mutex();
@@ -286,7 +335,7 @@ class OnlineCloudDrop
 				try { sock.setHostname(parsed.host); } catch (_:Dynamic) {}
 				sock.setTimeout(15.0);
 				sock.connect(new Host(parsed.host), parsed.port);
-				sock.setTimeout(35.0);
+				sock.setTimeout(Math.max(30.0, dynamicTimeoutSec));
 
 				var rangeHdr = wantResume ? ('Range: bytes=$totalRead-\r\n') : '';
 				var req = 'GET ${parsed.path} HTTP/1.1\r\n'
@@ -315,6 +364,11 @@ class OnlineCloudDrop
 					{
 						var cl = Std.parseInt(line.substr(15).trim());
 						if (cl != null) contentLength = cl;
+					}
+					else if (low.startsWith('x-uli-expected-bytes:'))
+					{
+						var ex = Std.parseInt(line.substr(21).trim());
+						if (ex != null && ex > 0 && expectedTotalLen <= 0) expectedTotalLen = ex;
 					}
 				}
 
@@ -535,7 +589,7 @@ class OnlineCloudDrop
 			try { sock.setHostname(host); } catch (_:Dynamic) {}
 			sock.setTimeout(12.0);
 			sock.connect(new Host(host), (port != null && port > 0) ? port : 443);
-			sock.setTimeout(30.0);
+			sock.setTimeout(Math.max(30.0, dynamicTimeoutSec));
 
 			var hostHdr = (port != null && port > 0 && port != 443) ? '$host:$port' : host;
 			var tokenHdr = (dropToken != null && dropToken.length > 0) ? ('X-Uli-Drop-Token: ' + dropToken + '\r\n') : '';
@@ -665,6 +719,102 @@ class OnlineCloudDrop
 		}
 	}
 
+	public static function openProgressiveStream(expectedBytes:Int, ?outErr:{err:String}):{id:String, url:String, putUrl:String, writeKey:String, statusCode:Int}
+	{
+		var origin = getRelayOrigin();
+		if (origin.length == 0)
+		{
+			if (outErr != null) outErr.err = 'no relay origin';
+			return null;
+		}
+		var parsed = parseHttpsUrl(origin + '/api/drop/stream/open');
+		if (parsed == null)
+		{
+			if (outErr != null) outErr.err = 'bad relay origin';
+			return null;
+		}
+		var sock:SslSocket = null;
+		try
+		{
+			sock = new SslSocket();
+			sock.verifyCert = false;
+			try { sock.setHostname(parsed.host); } catch (_:Dynamic) {}
+			sock.setTimeout(12.0);
+			sock.connect(new Host(parsed.host), parsed.port);
+			sock.setTimeout(15.0);
+
+			var hostHdr = (parsed.port != 443) ? '${parsed.host}:${parsed.port}' : parsed.host;
+			var tokenHdr = (dynamicDropToken.length > 0) ? ('X-Uli-Drop-Token: ' + dynamicDropToken + '\r\n') : '';
+			var expHdr = (expectedBytes > 0) ? ('X-Uli-Expected-Bytes: ' + expectedBytes + '\r\n') : '';
+			var req = 'POST ${parsed.path} HTTP/1.1\r\n'
+				+ 'Host: $hostHdr\r\n'
+				+ 'User-Agent: curl/8.7.1 (UliEngine)\r\n'
+				+ 'Accept: application/json\r\n'
+				+ tokenHdr
+				+ expHdr
+				+ 'Content-Length: 0\r\n'
+				+ 'Connection: close\r\n\r\n';
+			sock.output.writeString(req);
+			sock.output.flush();
+
+			var statusLine = sock.input.readLine();
+			var stParts = statusLine.split(' ');
+			var statusCode:Int = stParts.length >= 2 ? Std.parseInt(stParts[1]) : 0;
+			var respLen = -1;
+			while (true)
+			{
+				var hl = sock.input.readLine();
+				if (hl.length == 0) break;
+				var low = hl.toLowerCase();
+				if (low.startsWith('content-length:'))
+				{
+					var cl = Std.parseInt(hl.substr(15).trim());
+					if (cl != null) respLen = cl;
+				}
+			}
+			var body = '';
+			if (respLen > 0)
+			{
+				var maxR = Std.int(Math.min(respLen, 4096));
+				var rb = Bytes.alloc(maxR);
+				var got = 0;
+				while (got < maxR)
+				{
+					var n = 0;
+					try { n = sock.input.readBytes(rb, got, maxR - got); } catch (_:Dynamic) { break; }
+					if (n <= 0) break;
+					got += n;
+				}
+				body = rb.sub(0, got).toString();
+			}
+			try { sock.close(); } catch (_:Dynamic) {}
+			sock = null;
+
+			if (statusCode < 200 || statusCode >= 300)
+			{
+				if (outErr != null) outErr.err = 'HTTP $statusCode';
+				return {id: '', url: '', putUrl: '', writeKey: '', statusCode: statusCode};
+			}
+			var parsedJson:Dynamic = haxe.Json.parse(body);
+			var id:String = parsedJson != null && parsedJson.id != null ? Std.string(parsedJson.id) : '';
+			var url:String = parsedJson != null && parsedJson.url != null ? Std.string(parsedJson.url) : '';
+			var putUrl:String = parsedJson != null && parsedJson.putUrl != null ? Std.string(parsedJson.putUrl) : '';
+			var writeKey:String = parsedJson != null && parsedJson.writeKey != null ? Std.string(parsedJson.writeKey) : '';
+			if (id.length == 0 || !isAllowedDropUrl(url) || !isAllowedDropUrl(putUrl) || writeKey.length == 0)
+			{
+				if (outErr != null) outErr.err = 'invalid stream open response';
+				return null;
+			}
+			return {id: id, url: url, putUrl: putUrl, writeKey: writeKey, statusCode: statusCode};
+		}
+		catch (e:Dynamic)
+		{
+			if (sock != null) try { sock.close(); } catch (_:Dynamic) {}
+			if (outErr != null) outErr.err = Std.string(e);
+			return null;
+		}
+	}
+
 	static function parseHttpsUrl(url:String):{host:String, port:Int, path:String}
 	{
 		if (url == null || !url.startsWith('https://')) return null;
@@ -693,3 +843,137 @@ class OnlineCloudDrop
 	}
 	#end
 }
+
+#if sys
+class ProgressiveStreamWriter
+{
+	public var bytesSent(default, null):Int = 0;
+	public var lastError(default, null):String = '';
+	var _sock:SslSocket = null;
+	var _buf:Bytes = null;
+	var _bufLen:Int = 0;
+	var _flushThreshold:Int = 131072;
+	var _closed:Bool = false;
+
+	public function new(putUrl:String, writeKey:String, chunkBytes:Int, timeoutSec:Int, dropToken:String)
+	{
+		_flushThreshold = (chunkBytes >= 16384 && chunkBytes <= 524288) ? chunkBytes : 131072;
+		_buf = Bytes.alloc(_flushThreshold + 65536);
+		var rest = putUrl.substr(8);
+		var slash = rest.indexOf('/');
+		var hostPort = slash >= 0 ? rest.substr(0, slash) : rest;
+		var path = slash >= 0 ? rest.substr(slash) : '/';
+		var colon = hostPort.indexOf(':');
+		var host = colon >= 0 ? hostPort.substr(0, colon) : hostPort;
+		var port = colon >= 0 ? Std.parseInt(hostPort.substr(colon + 1)) : 443;
+		if (port == null || port <= 0) port = 443;
+
+		_sock = new SslSocket();
+		_sock.verifyCert = false;
+		try { _sock.setHostname(host); } catch (_:Dynamic) {}
+		_sock.setTimeout(12.0);
+		_sock.connect(new Host(host), port);
+		_sock.setTimeout(Math.max(30.0, timeoutSec));
+
+		var hostHdr = (port != 443) ? '$host:$port' : host;
+		var tokHdr = (dropToken != null && dropToken.length > 0) ? ('X-Uli-Drop-Token: ' + dropToken + '\r\n') : '';
+		var hdr = 'POST $path HTTP/1.1\r\n'
+			+ 'Host: $hostHdr\r\n'
+			+ 'User-Agent: curl/8.7.1 (UliEngine)\r\n'
+			+ tokHdr
+			+ 'X-Uli-Write-Key: $writeKey\r\n'
+			+ 'Content-Type: application/octet-stream\r\n'
+			+ 'Transfer-Encoding: chunked\r\n'
+			+ 'Connection: close\r\n\r\n';
+		_sock.output.writeString(hdr);
+		_sock.output.flush();
+	}
+
+	public function writeFrame(pkt:Bytes):Bool
+	{
+		if (_closed || _sock == null || pkt == null) return false;
+		var frameLen:Int = 4 + pkt.length;
+		if (_bufLen + frameLen > _buf.length)
+		{
+			if (!flush()) return false;
+			if (frameLen > _buf.length)
+			{
+				var lenHdr = Bytes.alloc(4);
+				OnlineCloudDrop.writeU32BE(lenHdr, 0, pkt.length);
+				return writeHttpChunk(lenHdr, 4) && writeHttpChunk(pkt, pkt.length);
+			}
+		}
+		OnlineCloudDrop.writeU32BE(_buf, _bufLen, pkt.length);
+		_buf.blit(_bufLen + 4, pkt, 0, pkt.length);
+		_bufLen += frameLen;
+		if (_bufLen >= _flushThreshold)
+			return flush();
+		return true;
+	}
+
+	public function flush():Bool
+	{
+		if (_closed || _sock == null) return false;
+		if (_bufLen <= 0) return true;
+		var ok = writeHttpChunk(_buf, _bufLen);
+		_bufLen = 0;
+		return ok;
+	}
+
+	function writeHttpChunk(src:Bytes, len:Int):Bool
+	{
+		if (len <= 0) return true;
+		try
+		{
+			var chHdr = StringTools.hex(len).toLowerCase() + '\r\n';
+			_sock.output.writeString(chHdr);
+			_sock.output.writeFullBytes(src, 0, len);
+			_sock.output.writeString('\r\n');
+			_sock.output.flush();
+			bytesSent += len;
+			return true;
+		}
+		catch (e:Dynamic)
+		{
+			lastError = Std.string(e);
+			abort();
+			return false;
+		}
+	}
+
+	public function finish():Bool
+	{
+		if (_closed || _sock == null) return false;
+		if (!flush()) return false;
+		try
+		{
+			_sock.output.writeString('0\r\n\r\n');
+			_sock.output.flush();
+			var statusLine = _sock.input.readLine();
+			var parts = statusLine.split(' ');
+			var code:Int = parts.length >= 2 ? Std.parseInt(parts[1]) : 0;
+			abort();
+			if (code >= 200 && code < 300) return true;
+			lastError = 'HTTP $code';
+			return false;
+		}
+		catch (e:Dynamic)
+		{
+			lastError = Std.string(e);
+			abort();
+			return false;
+		}
+	}
+
+	public function abort():Void
+	{
+		if (_closed) return;
+		_closed = true;
+		if (_sock != null)
+		{
+			try { _sock.close(); } catch (_:Dynamic) {}
+			_sock = null;
+		}
+	}
+}
+#end

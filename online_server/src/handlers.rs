@@ -238,6 +238,9 @@ async fn handle_hello(state: Arc<AppState>, client: Arc<Client>, msg: Value) {
     client
         .supports_bg_sync
         .store(b(&msg, "bgSync"), Ordering::Relaxed);
+    client
+        .drop_stream_cap
+        .store(b(&msg, "dropStreamCap"), Ordering::Relaxed);
     client.can_seed.store(
         b(&msg, "canSeed") && raw_platform.to_lowercase() == "windows",
         Ordering::Relaxed,
@@ -323,7 +326,7 @@ pub async fn handle_json(state: Arc<AppState>, client: Arc<Client>, msg: Value) 
         return;
     };
     let t = t.to_string();
-    if !rl(&client, "_all", 240, 1000) {
+    if !rl(&client, "_all", 360, 1000) {
         return;
     }
     if !client.verified.load(Ordering::Relaxed) && t != "hello" {
@@ -410,11 +413,15 @@ pub async fn handle_json(state: Arc<AppState>, client: Arc<Client>, msg: Value) 
                 );
                 return;
             }
-            match state.accounts.register(
-                &s(&msg, "username"),
-                &s(&msg, "password"),
-                &client.skin(),
-            ) {
+            match state
+                .accounts
+                .register(
+                    &s(&msg, "username"),
+                    &s(&msg, "password"),
+                    &client.skin(),
+                )
+                .await
+            {
                 Ok((token, acc)) => {
                     state.attach_client_account(&client, &acc, &token);
                     client.send_json(&json!({
@@ -446,7 +453,7 @@ pub async fn handle_json(state: Arc<AppState>, client: Arc<Client>, msg: Value) 
                 );
                 return;
             }
-            match state.accounts.login(&username, &s(&msg, "password")) {
+            match state.accounts.login(&username, &s(&msg, "password")).await {
                 LoginResult::Ok { token, account } => {
                     if let Some(ban_reason) = state.accounts.is_ip_banned(&client.ip) {
                         if !state.is_privileged_account(&account) {
@@ -571,7 +578,11 @@ pub async fn handle_json(state: Arc<AppState>, client: Arc<Client>, msg: Value) 
                 auth_fail(&client, "setEmail", "Sign in first to update your recovery email.");
                 return;
             };
-            match state.accounts.set_recovery_email(&lower, &s(&msg, "email"), &s(&msg, "currentPassword")) {
+            match state
+                .accounts
+                .set_recovery_email(&lower, &s(&msg, "email"), &s(&msg, "currentPassword"))
+                .await
+            {
                 Ok((profile, _)) => {
                     client.send_json(&json!({ "t": "authResult", "ok": true, "mode": "setEmail", "account": profile }));
                 }
@@ -610,7 +621,15 @@ pub async fn handle_json(state: Arc<AppState>, client: Arc<Client>, msg: Value) 
                 auth_fail(&client, "resetPassword", "Too many attempts. Wait a few minutes.");
                 return;
             }
-            match state.accounts.confirm_password_reset(&s(&msg, "identifier"), &s(&msg, "code"), &s(&msg, "newPassword")) {
+            match state
+                .accounts
+                .confirm_password_reset(
+                    &s(&msg, "identifier"),
+                    &s(&msg, "code"),
+                    &s(&msg, "newPassword"),
+                )
+                .await
+            {
                 Ok((token, acc)) => {
                     state.attach_client_account(&client, &acc, &token);
                     client.send_json(&json!({
@@ -639,11 +658,15 @@ pub async fn handle_json(state: Arc<AppState>, client: Arc<Client>, msg: Value) 
                 );
                 return;
             };
-            match state.accounts.change_password(
-                &lower,
-                &s(&msg, "currentPassword"),
-                &s(&msg, "newPassword"),
-            ) {
+            match state
+                .accounts
+                .change_password(
+                    &lower,
+                    &s(&msg, "currentPassword"),
+                    &s(&msg, "newPassword"),
+                )
+                .await
+            {
                 Ok((token, acc)) => {
                     *client.auth_token.lock() = token.clone();
                     client.send_json(&json!({
@@ -1510,6 +1533,7 @@ pub async fn handle_json(state: Arc<AppState>, client: Arc<Client>, msg: Value) 
         "modCancel" => handle_mod_cancel(&state, &client, &msg),
         "startMatch" => handle_start_match(&state, &client, &msg),
         "playerReady" => handle_player_ready(&state, &client),
+        "playerLoadFailed" => handle_player_load_failed(&state, &client, &msg),
         "noteHit" | "noteMiss" | "strumPlay" | "charPlay" => handle_gameplay(&state, &client, &msg),
         "clockSync" => handle_clock_sync(&state, &client, &msg),
         "mechKey" => handle_mech_key(&state, &client, &msg),
@@ -2239,10 +2263,12 @@ fn handle_update_room(state: &Arc<AppState>, client: &Arc<Client>, msg: &Value) 
         "{}|{}|{}",
         room.sync_mode, room.stream_optimized as u8, room.stream_opt_extreme as u8
     );
+    let mut cancelled_transfers = false;
     if prev_mode != next_mode {
         let rid = room.id.clone();
-        state.cancel_transfers_for_room(&rid, "settings_changed");
+        state.cancel_transfers_for_room_no_drain(&rid, "settings_changed");
         reset_room_swarm(&mut room);
+        cancelled_transfers = true;
     }
     let wc = s(msg, "winCondition");
     if wc == "score" || wc == "accuracy" || wc == "misses" {
@@ -2283,6 +2309,10 @@ fn handle_update_room(state: &Arc<AppState>, client: &Arc<Client>, msg: &Value) 
     }
     let st = state.serialize_room_state(&mut room);
     state.broadcast_room(&room, &st, None);
+    drop(room);
+    if cancelled_transfers {
+        state.drain_transfer_queue();
+    }
 }
 
 fn handle_set_song_selector(state: &Arc<AppState>, client: &Arc<Client>, msg: &Value) {
@@ -2398,7 +2428,11 @@ fn handle_kick_ban(state: &Arc<AppState>, client: &Arc<Client>, msg: &Value, ban
             }
         }
     }
-    state.cancel_transfers_for_client(&target_id, if ban { "banned" } else { "kicked" });
+    state.cancel_transfers_for_client_locked(
+        &mut room,
+        &target_id,
+        if ban { "banned" } else { "kicked" },
+    );
     room.peer_skins.remove(&target_id);
     room.members.remove(&target_id);
     if let Some(tc) = &target_client {
@@ -2427,6 +2461,8 @@ fn handle_kick_ban(state: &Arc<AppState>, client: &Arc<Client>, msg: &Value, ban
     );
     let st = state.serialize_room_state(&mut room);
     state.broadcast_room(&room, &st, None);
+    drop(room);
+    state.drain_transfer_queue();
 }
 
 fn handle_select_song(state: &Arc<AppState>, client: &Arc<Client>, msg: &Value) {
@@ -2452,7 +2488,7 @@ fn handle_select_song(state: &Arc<AppState>, client: &Arc<Client>, msg: &Value) 
         return;
     }
     let rid = room.id.clone();
-    state.cancel_transfers_for_room(&rid, "song_changed");
+    state.cancel_transfers_for_room_no_drain(&rid, "song_changed");
     reset_room_swarm(&mut room);
     let prev_song_id = format!(
         "{}::{}::{}::{}",
@@ -2669,6 +2705,8 @@ fn handle_select_song(state: &Arc<AppState>, client: &Arc<Client>, msg: &Value) 
             ),
         );
     }
+    drop(room);
+    state.drain_transfer_queue();
 }
 
 fn pick_idle_seeder(
@@ -2843,7 +2881,7 @@ fn handle_resync_song(state: &Arc<AppState>, client: &Arc<Client>) {
         }
         return;
     }
-    state.cancel_transfers_for_client(&client.id, "resync");
+    state.cancel_transfers_for_client_locked(&mut room, &client.id, "resync");
     if let Some(m) = room.members.get_mut(&client.id) {
         m.mod_state = "checking".into();
         m.mod_percent = 0;
@@ -2853,6 +2891,8 @@ fn handle_resync_song(state: &Arc<AppState>, client: &Arc<Client>) {
     let st = state.serialize_room_state(&mut room);
     state.broadcast_room(&room, &st, None);
     state.send_manifest_to_client(&room, client);
+    drop(room);
+    state.drain_transfer_queue();
 }
 
 fn handle_mod_request(state: &Arc<AppState>, client: &Arc<Client>, msg: &Value) {
@@ -2909,7 +2949,7 @@ fn handle_mod_request(state: &Arc<AppState>, client: &Arc<Client>, msg: &Value) 
         return;
     }
     room.seed_waiters.remove(&client.id);
-    state.cancel_transfers_for_client(&client.id, "replaced");
+    state.cancel_transfers_for_client_locked(&mut room, &client.id, "replaced");
     let manifest_len = room.manifest.len();
     let mut indices: Vec<usize> = msg
         .get("files")
@@ -2949,6 +2989,7 @@ fn handle_mod_request(state: &Arc<AppState>, client: &Arc<Client>, msg: &Value) 
         let state_val = state.serialize_room_state(&mut room);
         state.broadcast_room(&room, &state_val, None);
         drop(room);
+        state.drain_transfer_queue();
         wake_seed_waiters(state, &room_arc);
         return;
     }
@@ -3063,8 +3104,9 @@ fn handle_mod_request(state: &Arc<AppState>, client: &Arc<Client>, msg: &Value) 
             });
         }
     }
+    drop(room);
+    state.drain_transfer_queue();
     if !handled {
-        drop(room);
         state.dispatch_transfer(&room_arc, tr, &client.id);
     }
 }
@@ -3646,14 +3688,25 @@ fn handle_p2p_drop_url(state: &Arc<AppState>, client: &Arc<Client>, msg: &Value)
     }
     let part_idx = msg.get("partIdx").and_then(Value::as_i64).unwrap_or(0);
     let total_parts = msg.get("totalParts").and_then(Value::as_i64).unwrap_or(1);
+    let is_stream = b(msg, "stream");
+    let expected_bytes = msg.get("expectedBytes").and_then(Value::as_i64).unwrap_or(0);
     if let Some(guest) = state.clients.get(&tr.guest_id).map(|c| c.clone()) {
-        guest.send_json(&json!({
+        let mut payload = json!({
             "t": "p2pDropUrl",
             "transferId": tid,
             "url": url,
             "partIdx": part_idx,
             "totalParts": total_parts,
-        }));
+        });
+        if is_stream {
+            if let Some(obj) = payload.as_object_mut() {
+                obj.insert("stream".into(), json!(true));
+                if expected_bytes > 0 {
+                    obj.insert("expectedBytes".into(), json!(expected_bytes));
+                }
+            }
+        }
+        guest.send_json(&payload);
     }
 }
 
@@ -3902,10 +3955,11 @@ fn handle_start_match(state: &Arc<AppState>, client: &Arc<Client>, msg: &Value) 
     let st = state.serialize_room_state(&mut room);
     state.broadcast_room(&room, &st, None);
     let ids: Vec<String> = room.members.keys().cloned().collect();
+    let ready_timeout_ms = state.wt_cfg.read().net_policy.ready_timeout_ms.clamp(10_000, 120_000);
     let state2 = state.clone();
     let room2 = room_arc.clone();
     let handle = tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(READY_TIMEOUT_MS)).await;
+        tokio::time::sleep(Duration::from_millis(ready_timeout_ms)).await;
         let mut room = room2.lock();
         if room.in_game && !room.match_started {
             room.match_started = true;
@@ -3976,8 +4030,78 @@ fn handle_player_ready(state: &Arc<AppState>, client: &Arc<Client>) {
     state.check_all_players_ready(&mut room);
 }
 
+fn handle_player_load_failed(state: &Arc<AppState>, client: &Arc<Client>, msg: &Value) {
+    let Some(room_arc) = room_of(state, client) else {
+        return;
+    };
+    let mut room = room_arc.lock();
+    if !room.in_game {
+        return;
+    }
+    let reason = sanitize_text(&s(msg, "reason"), 96);
+    let display = if let Some(m) = room.members.get_mut(&client.id) {
+        if m.is_spectator {
+            return;
+        }
+        m.left_match = true;
+        m.ended = true;
+        m.ready = true;
+        m.rating_fc = "Failed".into();
+        m.name.clone()
+    } else {
+        return;
+    };
+    let msg_txt = if reason.is_empty() {
+        format!("{} failed to load chart.", display)
+    } else {
+        format!("{} failed to load chart ({}).", display, reason)
+    };
+    state.push_system_chat(&mut room, &msg_txt);
+
+    let active_remaining: Vec<String> = room
+        .members
+        .iter()
+        .filter(|(_, m)| !m.is_spectator && !m.left_match)
+        .map(|(id, _)| id.clone())
+        .collect();
+    if !room.match_started && active_remaining.len() < 2 {
+        AppState::clear_match_timers(&mut room);
+        room.in_game = false;
+        room.match_started = false;
+        room.last_start_payload = None;
+        room.match_started_at = 0;
+        for m in room.members.values_mut() {
+            m.ready = false;
+            m.lobby_ready = m.is_host;
+            m.ended = false;
+            m.left_match = false;
+        }
+        state.broadcast_room(
+            &room,
+            &json!({ "t": "returnLobby", "reason": msg_txt }),
+            None,
+        );
+        let st = state.serialize_room_state(&mut room);
+        state.broadcast_room(&room, &st, None);
+        return;
+    }
+
+    let ready_count = active_remaining
+        .iter()
+        .filter(|id| room.members.get(*id).map(|m| m.ready).unwrap_or(false))
+        .count();
+    state.broadcast_room(
+        &room,
+        &json!({ "t": "readyProgress", "readyCount": ready_count, "totalCount": active_remaining.len() }),
+        None,
+    );
+    state.check_all_players_ready(&mut room);
+    drop(room);
+    state.check_all_players_ended(&room_arc);
+}
+
 fn handle_gameplay(state: &Arc<AppState>, client: &Arc<Client>, msg: &Value) {
-    if !rl(client, "gameplay", 45, 1000) {
+    if !rl(client, "gameplay", 240, 1000) {
         return;
     }
     let Some(room_arc) = room_of(state, client) else {

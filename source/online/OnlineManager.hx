@@ -368,7 +368,20 @@ class OnlineManager
 			{
 				serverPingSource = np.pingSource;
 				serverTransferPolicy = np.transferPolicy;
-				OnlineCloudDrop.applyServerPolicy(np.dropRelayUrl, np.allowedDropHosts, np.transferPolicy == 'edge_only', dropTok.length > 0 ? dropTok : OnlineCloudDrop.dynamicDropToken);
+				OnlineCloudDrop.applyServerPolicy(
+					np.dropRelayUrl,
+					np.allowedDropHosts,
+					np.transferPolicy == 'edge_only',
+					dropTok.length > 0 ? dropTok : OnlineCloudDrop.dynamicDropToken,
+					np.dropMode,
+					np.dropPartMb,
+					np.dropUploadConcurrency,
+					np.dropStreamChunkKb,
+					np.dropTimeoutSec,
+					np.dropProgressMs,
+					np.dropFallbackToStore,
+					np.dropCompress
+				);
 			}
 		}
 		else if (dropTok.length > 0)
@@ -2612,6 +2625,7 @@ class OnlineManager
 			authToken: authTok,
 			deviceId: backend.ClientPrefs.getOrCreateDeviceId(),
 			bgSync: true,
+			dropStreamCap: #if sys true #else false #end,
 			canSeed: #if (!mobile && sys) true #else false #end
 		});
 	}
@@ -4926,13 +4940,21 @@ class OnlineManager
 					backend.Mods.onlineStrictCacheOnly = false;
 				}
 			}
-			else if (!isProvider && matchStrictCache)
+			else if (!isProvider)
 			{
 				var cacheRoot = OnlineModSync.getGuestTargetRoot(modFolder, true) + '/';
-				if (sys.FileSystem.exists(cacheRoot))
+				var permRoot = mobile.StorageUtil.getModsDirectory() + modFolder + '/';
+				var permHasSong = sys.FileSystem.exists(permRoot) && hasSongInRoot(permRoot, songPath, songTitleStr);
+				if (matchStrictCache && sys.FileSystem.exists(cacheRoot))
 				{
 					backend.Mods.onlineModCacheRoot = cacheRoot;
 					// always isolate verified mismatch matches so different local ports or global mods never mix
+					backend.Mods.onlineStrictCacheOnly = true;
+				}
+				else if (!permHasSong && sys.FileSystem.exists(cacheRoot) && hasSongInRoot(cacheRoot, songPath, songTitleStr))
+				{
+					// fallback to modsCache/<mod>/ if permanent mods/<mod>/ does not contain the song
+					backend.Mods.onlineModCacheRoot = cacheRoot;
 					backend.Mods.onlineStrictCacheOnly = true;
 				}
 			}
@@ -5029,6 +5051,7 @@ class OnlineManager
 				}
 				reportDetailedError('Failed to Load Codename Chart', rep);
 				if (isHost()) sendReturnLobby();
+				else sendJson({t: 'playerLoadFailed', reason: 'cne_chart_load_failed'});
 				return;
 			}
 
@@ -5140,6 +5163,7 @@ class OnlineManager
 			}
 			reportDetailedError('Failed to Load Song Chart', rep);
 			if (isHost()) sendReturnLobby();
+			else sendJson({t: 'playerLoadFailed', reason: 'chart_load_failed'});
 			return;
 		}
 
@@ -5959,6 +5983,7 @@ class OnlineManager
 				if (isGuestSeed) _guestSeedTids.set(tid, true);
 				var streamOpt = msg.streamOptimized == true;
 				var streamExt:Bool = streamOpt && ((msg.streamOptExtreme != null) ? (msg.streamOptExtreme == true) : isStreamOptExtreme());
+				var forceStore:Bool = (msg.forceStore == true);
 				var preferCacheSeed:Bool = isGuestSeed && ((Std.string(msg.syncMode) == 'song') || (_lastGuestDiffMeta != null && _lastGuestDiffMeta.isTemp));
 				var files:Array<Int> = [];
 				if (Std.isOfType(msg.files, Array))
@@ -6238,16 +6263,16 @@ class OnlineManager
 						};
 						if (!isGuestSeed && serverTransferPolicy == 'edge_only')
 						{
-							OnlineModSync.addTransferLog('[NetPolicy] Enrutando envio solo por edge -> ${OnlineCloudDrop.dynamicRelayUrl}');
-							startHostCloudDropFallback(tid, modF, manifestSnap, filesSnap, streamOpt, streamExt, isSilent, null, 0, 'server_edge', null);
+							OnlineModSync.addTransferLog('[NetPolicy] Enrutando envio solo por edge (${OnlineCloudDrop.dynamicDropMode}) -> ${OnlineCloudDrop.dynamicRelayUrl}');
+							startHostCloudDropFallback(tid, modF, manifestSnap, filesSnap, streamOpt, streamExt, isSilent, null, 0, 'server_edge', null, forceStore);
 						}
 						else if (!isGuestSeed && serverTransferPolicy == 'edge_first' && OnlineCloudDrop.dynamicRelayUrl.length > 0 && !OnlineCloudDrop.isHostCooledDown('server_edge'))
 						{
-							OnlineModSync.addTransferLog('[NetPolicy] Intentando edge primero -> ${OnlineCloudDrop.dynamicRelayUrl} (fallback P2P)');
+							OnlineModSync.addTransferLog('[NetPolicy] Intentando edge primero (${OnlineCloudDrop.dynamicDropMode}) -> ${OnlineCloudDrop.dynamicRelayUrl} (fallback P2P)');
 							startHostCloudDropFallback(tid, modF, manifestSnap, filesSnap, streamOpt, streamExt, isSilent, null, 0, 'server_edge', function()
 							{
 								runHostP2P();
-							});
+							}, forceStore);
 						}
 						else
 						{
@@ -6288,7 +6313,7 @@ class OnlineManager
 				var modF = Std.string(msg.modFolder);
 				var dlIsGuestSeed = (msg.isGuestSeed == true);
 				_activeDownloadIsGuestSeed = dlIsGuestSeed;
-				var isTemp = _lastRequestedIsTemp || ((msg.isBaseSong != true) && (msg.syncMode == 'song'));
+				var isTemp = _lastRequestedIsTemp || (msg.isBaseSong == true);
 				var streamOpt = msg.streamOptimized == true;
 				var streamExt:Bool = streamOpt && ((msg.streamOptExtreme != null) ? (msg.streamOptExtreme == true) : (room != null && room.streamOptExtreme == true));
 				OnlineModSync.beginGuestDownload(tid, modF, currentManifest, _lastRequestedIndices, _lastRequestedBytes, isTemp, streamOpt, streamExt);
@@ -6426,6 +6451,7 @@ class OnlineManager
 				var dropUrl:String = msg.url != null ? Std.string(msg.url).trim() : '';
 				var pIdx:Int = msg.partIdx != null ? Std.int(msg.partIdx) : 0;
 				var totParts:Int = msg.totalParts != null ? Std.int(msg.totalParts) : 0;
+				var isLiveStream:Bool = (msg.stream == true);
 				if (tid.length > 0 && _activePeerSkinRecvs.exists(tid))
 				{
 					_deferredPeerSkinP2PTids.remove(tid);
@@ -6438,11 +6464,11 @@ class OnlineManager
 				else if (tid.length > 0 && OnlineCloudDrop.isAllowedDropUrl(dropUrl))
 				{
 					if (_guestDeferredP2PTid == tid) _guestDeferredP2PTid = '';
-					_cloudDropWatchdogGraceUntil = (localMonotonicMs() / 1000.0) + 120.0;
+					_cloudDropWatchdogGraceUntil = (localMonotonicMs() / 1000.0) + Math.max(60.0, OnlineCloudDrop.dynamicTimeoutSec);
 					OnlineP2PTransfer.cancelSession(tid);
-					OnlineModSync.setTransferTransport(tid, 'DROP');
+					OnlineModSync.setTransferTransport(tid, isLiveStream ? 'LIVE' : 'DROP');
 					if (onRoomUpdated != null) onRoomUpdated();
-					enqueueCloudDropDownload(tid, dropUrl, pIdx, totParts);
+					enqueueCloudDropDownload(tid, dropUrl, pIdx, totParts, isLiveStream);
 				}
 				else if (tid.length > 0 && dropUrl.length > 0)
 				{
@@ -7274,7 +7300,7 @@ class OnlineManager
 
 	#if sys
 	static var _dropDlMutex:sys.thread.Mutex = new sys.thread.Mutex();
-	static var _dropDlQueue:Array<{tid:String, url:String, partIdx:Int, totalParts:Int}> = [];
+	static var _dropDlQueue:Array<{tid:String, url:String, partIdx:Int, totalParts:Int, stream:Bool}> = [];
 	static var _dropCancelledTids:Map<String, Bool> = new Map();
 	static var _dropDlWorkerRunning:Bool = false;
 	static var _cloudDropWatchdogGraceUntil:Float = 0.0;
@@ -7441,7 +7467,7 @@ class OnlineManager
 		return c;
 	}
 
-	static function enqueueCloudDropDownload(tid:String, dropUrl:String, partIdx:Int = 0, totalParts:Int = 0)
+	static function enqueueCloudDropDownload(tid:String, dropUrl:String, partIdx:Int = 0, totalParts:Int = 0, isStream:Bool = false)
 	{
 		_dropDlMutex.acquire();
 		_dropCancelledTids.remove(tid);
@@ -7455,7 +7481,7 @@ class OnlineManager
 		{
 			st.expected = totalParts;
 		}
-		_dropDlQueue.push({tid: tid, url: dropUrl, partIdx: partIdx, totalParts: totalParts});
+		_dropDlQueue.push({tid: tid, url: dropUrl, partIdx: partIdx, totalParts: totalParts, stream: isStream});
 		_dropDlQueue.sort(function(a, b) return a.partIdx - b.partIdx);
 		if (_dropDlWorkerRunning)
 		{
@@ -7502,8 +7528,8 @@ class OnlineManager
 						_cloudDropWatchdogGraceUntil = (localMonotonicMs() / 1000.0) + 90.0;
 						var dt = Math.max(0.05, Sys.time() - pStart);
 						var bps = readBytes / dt;
-						var pctPart = totalBytes > 0 ? Std.int(Math.round((readBytes / totalBytes) * 100)) : 0;
-						var lbl = 'Cloud: $pLabel' + (totalBytes > 0 ? ' ($pctPart%)' : '');
+						var pctPart = totalBytes > 0 ? Std.int(Math.min(99, Math.round((readBytes / totalBytes) * 100))) : 0;
+						var lbl = (job.stream ? 'Tablet Live' : 'Cloud: $pLabel') + (totalBytes > 0 ? ' ($pctPart%)' : '');
 						OnlineModSync.updateGuestDownloadHttpProgress(job.tid, lbl, bps);
 					}, outErr, fedFramesRef);
 					if (okDl || isCloudDropCancelled(job.tid)) break;
@@ -7651,9 +7677,19 @@ class OnlineManager
 		?excludeHosts:Array<String> = null,
 		retryNum:Int = 0,
 		?onlyKey:String = null,
-		?onEdgeOnlyFail:Void->Void = null
+		?onEdgeOnlyFail:Void->Void = null,
+		forceStore:Bool = false
 	)
 	{
+		var wantProgressive:Bool = !forceStore
+			&& onlyKey == 'server_edge'
+			&& (OnlineCloudDrop.dynamicDropMode == 'progressive' || OnlineCloudDrop.dynamicDropMode == 'auto')
+			&& OnlineCloudDrop.getRelayOrigin().length > 0;
+		if (wantProgressive)
+		{
+			startHostProgressiveRelay(tid, modF, manifestSnap, filesSnap, streamOpt, streamExt, silent, excludeHosts, retryNum, onlyKey, onEdgeOnlyFail);
+			return;
+		}
 		var exList:Array<String> = (excludeHosts != null) ? excludeHosts.copy() : [];
 		_hostDropMeta.set(tid, {
 			modF: modF,
@@ -7722,7 +7758,8 @@ class OnlineManager
 		{
 			if (silent) return;
 			var nowT = Sys.time();
-			if (!force && (nowT - lastUiUpdate) < 0.12) return;
+			var progIntervalSec:Float = Math.max(0.05, OnlineCloudDrop.dynamicProgressMs / 1000.0);
+			if (!force && (nowT - lastUiUpdate) < progIntervalSec) return;
 			lastUiUpdate = nowT;
 			var doneSum = 0.0;
 			for (b in partDoneBytes) doneSum += b;
@@ -7740,7 +7777,8 @@ class OnlineManager
 
 		function ensureUploadWorkers()
 		{
-			while (uploadWorkersRunning < 3 && uploadQueue.length > 0 && !uploadFailed)
+			var maxWorkers:Int = OnlineCloudDrop.dynamicUploadConcurrency;
+			while (uploadWorkersRunning < maxWorkers && uploadQueue.length > 0 && !uploadFailed)
 			{
 				uploadWorkersRunning++;
 				sys.thread.Thread.create(function()
@@ -7863,7 +7901,7 @@ class OnlineManager
 			if (pkt == null) return true;
 			// bypass TCP/WS sliding-window wait while packing chunks locally into.upak bundle
 			OnlineModSync.onHostAck(tid, 999999999);
-			if (curBytes > 0 && curBytes + 4 + pkt.length > OnlineCloudDrop.MAX_PART_BYTES)
+			if (curBytes > 0 && curBytes + 4 + pkt.length > OnlineCloudDrop.dynamicPartBytes)
 			{
 				if (!openNextPart()) return false;
 			}
@@ -7909,7 +7947,8 @@ class OnlineManager
 				var lastProgressAt = Sys.time();
 				var lastSeenParts = -1;
 				var lastSeenBytes = -1.0;
-				while ((Sys.time() - lastProgressAt) < 120.0)
+				var idleDeadlineSec:Float = Math.max(30.0, OnlineCloudDrop.dynamicTimeoutSec);
+				while ((Sys.time() - lastProgressAt) < idleDeadlineSec)
 				{
 					uploadLock.acquire();
 					var doneAll = (partsUploaded >= partPaths.length) || uploadFailed || !connected || room == null;
@@ -8004,9 +8043,177 @@ class OnlineManager
 					});
 				}
 			});
-		}, streamExt, true, false, silent);
+		}, streamExt, true, false, silent, false, false, OnlineCloudDrop.dynamicCompress);
 		if (!silent) OnlineModSync.setTransferTransport(tid, 'DROP');
 		OnlineModSync.onHostAck(tid, 999999999);
+	}
+
+	static function startHostProgressiveRelay(
+		tid:String,
+		modF:String,
+		manifestSnap:Array<OnlineModSync.ModManifestEntry>,
+		filesSnap:Array<Int>,
+		streamOpt:Bool,
+		streamExt:Bool,
+		silent:Bool,
+		excludeHosts:Array<String>,
+		retryNum:Int,
+		onlyKey:String,
+		onEdgeOnlyFail:Void->Void
+	)
+	{
+		var expectedBytes = 0;
+		for (fi in filesSnap)
+		{
+			if (fi >= 0 && fi < manifestSnap.length && manifestSnap[fi] != null && manifestSnap[fi].s > 0)
+				expectedBytes += manifestSnap[fi].s;
+		}
+		var startT = Sys.time();
+		var openErr = {err: ''};
+		sys.thread.Thread.create(function()
+		{
+			var opened = OnlineCloudDrop.openProgressiveStream(expectedBytes, openErr);
+			if (opened == null || opened.id.length == 0)
+			{
+				var reason = openErr.err.length > 0 ? openErr.err : 'stream open failed';
+				if (!silent) OnlineModSync.addTransferLog('[Tablet Live] Open fallo ($reason)', true);
+				runOnMain(function()
+				{
+					if (!connected || room == null)
+					{
+						if (silent) _silentHostTids.remove(tid);
+						return;
+					}
+					if (OnlineCloudDrop.dynamicFallbackToStore)
+					{
+						if (!silent) OnlineModSync.addTransferLog('[Tablet Live] Fallback a envio por partes (store)...');
+						startHostCloudDropFallback(tid, modF, manifestSnap, filesSnap, streamOpt, streamExt, silent, excludeHosts, retryNum, onlyKey, onEdgeOnlyFail, true);
+					}
+					else if (onEdgeOnlyFail != null)
+					{
+						onEdgeOnlyFail();
+					}
+					else
+					{
+						sendJson({t: 'modCancel', transferId: tid, reason: 'drop_upload_failed'});
+					}
+				});
+				return;
+			}
+			var writer:OnlineCloudDrop.ProgressiveStreamWriter = null;
+			try
+			{
+				writer = new OnlineCloudDrop.ProgressiveStreamWriter(
+					opened.putUrl,
+					opened.writeKey,
+					OnlineCloudDrop.dynamicStreamChunkBytes,
+					OnlineCloudDrop.dynamicTimeoutSec,
+					OnlineCloudDrop.dynamicDropToken
+				);
+			}
+			catch (e:Dynamic)
+			{
+				var wErr = Std.string(e);
+				if (!silent) OnlineModSync.addTransferLog('[Tablet Live] Connect fallo ($wErr)', true);
+				runOnMain(function()
+				{
+					if (!connected || room == null)
+					{
+						if (silent) _silentHostTids.remove(tid);
+						return;
+					}
+					if (OnlineCloudDrop.dynamicFallbackToStore)
+						startHostCloudDropFallback(tid, modF, manifestSnap, filesSnap, streamOpt, streamExt, silent, excludeHosts, retryNum, onlyKey, onEdgeOnlyFail, true);
+					else if (onEdgeOnlyFail != null)
+						onEdgeOnlyFail();
+					else
+						sendJson({t: 'modCancel', transferId: tid, reason: 'drop_upload_failed'});
+				});
+				return;
+			}
+			var emitted = false;
+			var lastUi = 0.0;
+			var progSec = Math.max(0.05, OnlineCloudDrop.dynamicProgressMs / 1000.0);
+			var maxPct = 0;
+			runOnMain(function()
+			{
+				if (!connected || room == null)
+				{
+					writer.abort();
+					if (silent) _silentHostTids.remove(tid);
+					return;
+				}
+				emitted = true;
+				sendJson({
+					t: 'p2pDropUrl',
+					transferId: tid,
+					url: opened.url,
+					partIdx: 0,
+					totalParts: 1,
+					stream: true,
+					expectedBytes: expectedBytes
+				});
+				if (!silent)
+				{
+					OnlineModSync.addTransferLog('[Tablet Live] Stream abierto -> ${opened.url} (${OnlineModSync.formatBytes(expectedBytes)})');
+					OnlineModSync.setTransferTransport(tid, 'LIVE');
+				}
+				OnlineModSync.startHostUpload(tid, modF, manifestSnap, filesSnap, streamOpt, function(pkt:Bytes)
+				{
+					if (pkt == null) return true;
+					if (!connected || room == null) { writer.abort(); return false; }
+					OnlineModSync.onHostAck(tid, 999999999);
+					var ok = writer.writeFrame(pkt);
+					if (ok && !silent)
+					{
+						var nowT = Sys.time();
+						if (nowT - lastUi >= progSec)
+						{
+							lastUi = nowT;
+							var sent = writer.bytesSent;
+							var tot = expectedBytes > 0 ? expectedBytes : Math.max(1, sent);
+							var rawP = Std.int(Math.min(99, Math.round((sent / tot) * 100)));
+							if (rawP > maxPct) maxPct = rawP;
+							var bps = sent / Math.max(0.05, nowT - startT);
+							OnlineModSync.setExternalUploadProgress(tid, modF, sent, expectedBytes, bps, 'Tablet Live', maxPct, 'LIVE');
+						}
+					}
+					return ok;
+				}, function(doneTid:String, success:Bool)
+				{
+					var finOk = success && writer.finish();
+					if (!finOk) writer.abort();
+					var sentBytes = writer.bytesSent;
+					var totSec = Math.max(0.05, Sys.time() - startT);
+					var totBps = sentBytes / totSec;
+					if (!silent) OnlineModSync.clearProgressIf(doneTid);
+					runOnMain(function()
+					{
+						if (silent) _silentHostTids.remove(doneTid);
+						if (!finOk)
+						{
+							var eMsg = writer.lastError.length > 0 ? writer.lastError : 'stream write failed';
+							if (!silent) OnlineModSync.addTransferLog('[Tablet Live] Stream fallo: $eMsg', true);
+							if (!emitted && onEdgeOnlyFail != null && connected && room != null)
+								onEdgeOnlyFail();
+							else if (connected)
+								sendJson({t: 'modCancel', transferId: doneTid, reason: 'drop_upload_failed'});
+							if (!silent) pushLocalSystemChat('[Net] Tablet Live fallo: $eMsg');
+						}
+						else
+						{
+							_usedCloudDropThisSession = true;
+							var summary = '[Net] Tablet Live OK (${OnlineModSync.formatBytes(sentBytes)} en ${Math.round(totSec * 10) / 10}s @ ${OnlineModSync.formatBytes(totBps)}/s)';
+							if (!silent) OnlineModSync.addTransferLog(summary);
+							if (connected) sendJson({t: 'modComplete', transferId: doneTid});
+							if (!silent) pushLocalSystemChat(summary);
+						}
+						if (!silent && onRoomUpdated != null) onRoomUpdated();
+					});
+				}, streamExt, true, true, silent, false, false, OnlineCloudDrop.dynamicCompress);
+				OnlineModSync.onHostAck(tid, 999999999);
+			});
+		});
 	}
 	#end
 

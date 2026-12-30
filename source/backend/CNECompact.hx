@@ -17518,6 +17518,7 @@ class CneSession {
 			for (i in 0...touchJustPressedStates.length) touchJustPressedStates[i] = false;
 			for (i in 0...touchJustReleasedStates.length) touchJustReleasedStates[i] = false;
 			if (!startingSong && !paused && !endingSong) {
+				if (host != null) host.updateReplaySpeedInput();
 				var repClock:Float = (inst != null && inst.playing) ? (inst.time + CneOptions.songOffset) : CneConductor.songPosition;
 				var repGhost:Bool = @:privateAccess host._replayGhostTap;
 				var repDataObj:Dynamic = online.competitive.CompetitiveReplay.activeReplayData;

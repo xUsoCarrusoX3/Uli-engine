@@ -19,7 +19,7 @@ pub const MAX_GLOBAL_TRANSFERS: usize = 120;
 pub const MAX_HOST_CONCURRENT_TRANSFERS: usize = 6;
 pub const HOST_DIRECT_SLOTS_BEFORE_SEED: usize = 2;
 pub const END_GRACE_MS: u64 = 6000;
-pub const READY_TIMEOUT_MS: u64 = 75000;
+pub const READY_TIMEOUT_MS: u64 = 45000;
 pub const HELLO_TIMEOUT_MS: u64 = 6500;
 pub const TRANSFER_TIMEOUT_MS: u64 = 10 * 60 * 1000;
 
@@ -800,7 +800,7 @@ impl AppState {
     }
 
     pub fn latest_manifest_info(&self) -> (String, String) {
-        let m = self.manifest.read().clone();
+        let m = self.manifest.read();
         let ver = m["displayVersion"]
             .as_str()
             .or_else(|| m["version"].as_str())
@@ -812,13 +812,16 @@ impl AppState {
     }
 
     pub fn update_manifest(&self, data: Value) {
-        let prev = self.manifest.read().clone();
-        let prev_commit = prev["commit"].as_str().unwrap_or("").to_string();
-        let prev_ver = prev["displayVersion"]
-            .as_str()
-            .or_else(|| prev["version"].as_str())
-            .unwrap_or("")
-            .to_string();
+        let (prev_commit, prev_ver) = {
+            let prev = self.manifest.read();
+            let pc = prev["commit"].as_str().unwrap_or("").to_string();
+            let pv = prev["displayVersion"]
+                .as_str()
+                .or_else(|| prev["version"].as_str())
+                .unwrap_or("")
+                .to_string();
+            (pc, pv)
+        };
         let next_commit = data["commit"].as_str().unwrap_or("").to_string();
         let next_ver = data["displayVersion"]
             .as_str()
@@ -1591,6 +1594,7 @@ impl AppState {
                 m.mod_state = "downloading".into();
                 m.mod_percent = 0;
             }
+            let guest_stream_cap = guest.drop_stream_cap.load(Ordering::Relaxed);
             guest.send_json(&json!({
                 "t": "modTransferStarted",
                 "transferId": tr.transfer_id,
@@ -1601,6 +1605,7 @@ impl AppState {
                 "streamOptExtreme": room.stream_opt_extreme,
                 "isBaseSong": room.is_base_song,
                 "isGuestSeed": tr.is_guest_seed,
+                "forceStore": !guest_stream_cap,
                 "silent": false,
             }));
             provider.send_json(&json!({
@@ -1614,6 +1619,7 @@ impl AppState {
                 "syncMode": room.sync_mode,
                 "streamOptimized": room.stream_optimized,
                 "streamOptExtreme": room.stream_opt_extreme,
+                "forceStore": !guest_stream_cap,
                 "files": tr.indices,
             }));
             let state = self.serialize_room_state(&mut room);
@@ -1693,7 +1699,7 @@ impl AppState {
         hub.transfers.remove(tid)
     }
 
-    pub fn cancel_transfers_for_room(&self, room_id: &str, reason: &str) {
+    pub fn cancel_transfers_for_room_no_drain(&self, room_id: &str, reason: &str) {
         let removed: Vec<Transfer> = {
             let mut hub = self.transfers.lock();
             let tids: Vec<String> = hub
@@ -1733,7 +1739,68 @@ impl AppState {
                 }
             }
         }
+    }
+
+    pub fn cancel_transfers_for_room(&self, room_id: &str, reason: &str) {
+        self.cancel_transfers_for_room_no_drain(room_id, reason);
         self.drain_transfer_queue();
+    }
+
+    pub fn cancel_transfers_for_client_locked(&self, room: &mut Room, client_id: &str, reason: &str) {
+        if reason != "replaced" {
+            room.verified_seeders.remove(client_id);
+        }
+        room.seed_waiters.remove(client_id);
+        let removed: Vec<(Transfer, bool)> = {
+            let mut hub = self.transfers.lock();
+            let tids: Vec<String> = hub
+                .transfers
+                .iter()
+                .filter(|(_, t)| t.host_id == client_id || t.guest_id == client_id)
+                .map(|(id, _)| id.clone())
+                .collect();
+            let mut out = Vec::new();
+            for tid in tids {
+                Self::remove_from_queue_locked(&mut hub, &tid);
+                if let Some(tr) = hub.transfers.remove(&tid) {
+                    let is_guest_seed_host = tr.is_guest_seed && tr.host_id == client_id;
+                    out.push((tr, is_guest_seed_host));
+                }
+            }
+            out
+        };
+        for (tr, is_seed_host) in removed {
+            if is_seed_host {
+                if let Some(guest) = self.clients.get(&tr.guest_id).map(|c| c.clone()) {
+                    guest.send_json(&json!({
+                        "t": "modCancel",
+                        "transferId": tr.transfer_id,
+                        "reason": "p2p_retry",
+                        "seedFallback": true,
+                        "silent": false,
+                    }));
+                    if tr.room_id == room.id {
+                        room.direct_host_only_guests.insert(tr.guest_id.clone());
+                        room.verified_seeders.remove(&tr.host_id);
+                    }
+                }
+            } else {
+                let other_id = if tr.host_id == client_id {
+                    &tr.guest_id
+                } else {
+                    &tr.host_id
+                };
+                if let Some(other) = self.clients.get(other_id).map(|c| c.clone()) {
+                    let to_host_silent = tr.is_guest_seed && other_id == &tr.host_id;
+                    other.send_json(&json!({
+                        "t": "modCancel",
+                        "transferId": tr.transfer_id,
+                        "reason": if to_host_silent { "silent_stop" } else { reason },
+                        "silent": to_host_silent,
+                    }));
+                }
+            }
+        }
     }
 
     pub fn cancel_transfers_for_client(&self, client_id: &str, reason: &str) {

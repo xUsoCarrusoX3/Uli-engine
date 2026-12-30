@@ -7782,6 +7782,7 @@ class OnlineModSync
 			var effectiveTemp = isTemporaryCache || requireStrictCache;
 			var targetRoot = getGuestTargetRoot(safeMod, effectiveTemp);
 			var optCrcs = streamOptimized ? loadOptCrcIndex(targetRoot) : new Map<String, String>();
+			var cacheOptCrcs = (streamOptimized && !effectiveTemp && FileSystem.exists(cacheRoot)) ? loadOptCrcIndex(cacheRoot) : null;
 			var relToIdx:Map<String, Int> = new Map();
 			for (i in 0...manifest.length)
 			{
@@ -7790,21 +7791,29 @@ class OnlineModSync
 					relToIdx.set(me.p.toLowerCase(), i);
 			}
 			var optCrcsLower:Map<String, String> = new Map();
+			var cacheOptCrcsLower:Map<String, String> = new Map();
 			if (streamOptimized)
 			{
 				for (k => v in optCrcs)
 					optCrcsLower.set(k.toLowerCase(), v);
+				if (cacheOptCrcs != null)
+					for (k => v in cacheOptCrcs)
+						cacheOptCrcsLower.set(k.toLowerCase(), v);
 			}
 			var modePrefix = streamOptExtreme ? 'E:' : 'L:';
-			function isOptEntryValid(idx:Int, fileSize:Int):Bool
+			function isOptEntryValidIn(mapLower:Map<String, String>, idx:Int, fileSize:Int):Bool
 			{
-				if (!streamOptimized) return false;
+				if (!streamOptimized || mapLower == null) return false;
 				var me = manifest[idx];
 				if (me == null) return false;
-				var savedTag = optCrcsLower.get(me.p.toLowerCase());
+				var savedTag = mapLower.get(me.p.toLowerCase());
 				if (savedTag == null) return false;
 				if (savedTag == (modePrefix + me.c + ':' + fileSize)) return true;
 				return !streamOptExtreme && (savedTag == (me.c + ':' + fileSize) || savedTag == me.c);
+			}
+			function isOptEntryValid(idx:Int, fileSize:Int):Bool
+			{
+				return isOptEntryValidIn(optCrcsLower, idx, fileSize);
 			}
 			function isOptPairIntact(idx:Int, fileSize:Int):Bool
 			{
@@ -7862,6 +7871,7 @@ class OnlineModSync
 				}
 			}
 
+			var migratedOptDirty = false;
 			for (i in 0...manifest.length)
 			{
 				var entry = manifest[i];
@@ -7893,6 +7903,37 @@ class OnlineModSync
 				{
 					matches = true;
 				}
+				// if a previous release cached matching files in modsCache/<mod>/, migrate cleanly into mods/<mod>/ at 0B network cost
+				if (!matches && !effectiveTemp && FileSystem.exists(cacheRoot))
+				{
+					var cAbs = resolveRelFileInRootCI(cacheRoot, entry.p);
+					if (cAbs != null)
+					{
+						try
+						{
+							var cst = FileSystem.stat(cAbs);
+							var cOk = (entry.s == 0 || cst.size > 0);
+							var cOptOk = cOk && streamOptimized && cacheOptCrcsLower != null && isOptEntryValidIn(cacheOptCrcsLower, i, cst.size);
+							var cRawOk = cOk && cst.size == entry.s && (entry.c == null || entry.c.length == 0 || computeFileCrc(cAbs) == entry.c);
+							if (!cRawOk && cOk && entry.c != null && entry.c.length > 0 && isTextLikeFile(entry.p))
+								cRawOk = matchesTextNormalizedCrc(cAbs, entry.s, entry.c);
+							if (cOptOk || cRawOk)
+							{
+								var dstAbs = targetRoot + '/' + entry.p;
+								ensureParentDir(dstAbs);
+								File.copy(cAbs, dstAbs);
+								matches = true;
+								if (cOptOk && entry.c != null && entry.c.length > 0)
+								{
+									optCrcs.set(entry.p, cacheOptCrcsLower.get(entry.p.toLowerCase()));
+									optCrcsLower.set(entry.p.toLowerCase(), cacheOptCrcsLower.get(entry.p.toLowerCase()));
+									migratedOptDirty = true;
+								}
+							}
+						}
+						catch (_:Dynamic) {}
+					}
+				}
 				// if manifest included engine base-game fallback files that match locally at 0B, reuse directly
 				if (!matches && matchesEngineBaseAsset(entry.p, entry.s, entry.c))
 				{
@@ -7905,6 +7946,8 @@ class OnlineModSync
 					missingBytes += entry.s;
 				}
 			}
+			if (migratedOptDirty)
+				saveOptCrcIndex(targetRoot, optCrcs);
 
 			// always download Sparrow .png and .xml companions together in optimized mode so repacked UVs never desync
 			if (streamOptimized && missing.length > 0)
@@ -9381,7 +9424,7 @@ class OnlineModSync
 			}
 		}
 
-		if (_downloadOptDirtyCount >= 6 || (Sys.time() - _downloadLastOptSaveAt) >= 1.2)
+		if (_downloadIsOptimized && _downloadOptDirtyCount > 0 && (_downloadOptDirtyCount >= 6 || (Sys.time() - _downloadLastOptSaveAt) >= 1.2))
 		{
 			_downloadOptDirtyCount = 0;
 			_downloadLastOptSaveAt = Sys.time();
@@ -9684,7 +9727,7 @@ class OnlineModSync
 		var wasOpt = _downloadIsOptimized;
 		var root = _downloadDestRoot;
 
-		if (wasOpt && root.length > 0)
+		if (wasOpt && root.length > 0 && _downloadOptCrcs.keys().hasNext())
 			saveOptCrcIndex(root, _downloadOptCrcs);
 
 		if (_downloadOpenFile != null)

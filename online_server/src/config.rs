@@ -35,6 +35,15 @@ pub struct NetPolicy {
     pub transfer_policy: String,
     pub drop_relay_url: String,
     pub allowed_drop_hosts: Vec<String>,
+    pub drop_mode: String,
+    pub drop_part_mb: u32,
+    pub drop_upload_concurrency: u32,
+    pub drop_stream_chunk_kb: u32,
+    pub drop_timeout_sec: u32,
+    pub drop_progress_ms: u32,
+    pub drop_fallback_to_store: bool,
+    pub drop_compress: bool,
+    pub ready_timeout_ms: u64,
 }
 
 impl Default for NetPolicy {
@@ -44,6 +53,15 @@ impl Default for NetPolicy {
             transfer_policy: "p2p_first".to_string(),
             drop_relay_url: String::new(),
             allowed_drop_hosts: Vec::new(),
+            drop_mode: "store".to_string(),
+            drop_part_mb: 10,
+            drop_upload_concurrency: 3,
+            drop_stream_chunk_kb: 128,
+            drop_timeout_sec: 120,
+            drop_progress_ms: 120,
+            drop_fallback_to_store: true,
+            drop_compress: true,
+            ready_timeout_ms: 35_000,
         }
     }
 }
@@ -55,6 +73,15 @@ impl NetPolicy {
             "transferPolicy": self.transfer_policy,
             "dropRelayUrl": self.drop_relay_url,
             "allowedDropHosts": self.allowed_drop_hosts,
+            "dropMode": self.drop_mode,
+            "dropPartMb": self.drop_part_mb,
+            "dropUploadConcurrency": self.drop_upload_concurrency,
+            "dropStreamChunkKb": self.drop_stream_chunk_kb,
+            "dropTimeoutSec": self.drop_timeout_sec,
+            "dropProgressMs": self.drop_progress_ms,
+            "dropFallbackToStore": self.drop_fallback_to_store,
+            "dropCompress": self.drop_compress,
+            "readyTimeoutMs": self.ready_timeout_ms,
         })
     }
 }
@@ -183,6 +210,33 @@ impl ServerConfig {
         }
         if let Some(v) = env_non_empty("ALLOWED_DROP_HOSTS_JSON") {
             cfg.net_policy.allowed_drop_hosts = parse_allowed_hosts_list(&v);
+        }
+        if let Some(v) = env_non_empty("DROP_MODE").and_then(|s| parse_drop_mode(&s)) {
+            cfg.net_policy.drop_mode = v.to_string();
+        }
+        if let Some(v) = env_non_empty("DROP_PART_MB").and_then(|s| s.parse::<u32>().ok()) {
+            cfg.net_policy.drop_part_mb = v.clamp(1, 16);
+        }
+        if let Some(v) = env_non_empty("DROP_UPLOAD_CONCURRENCY").and_then(|s| s.parse::<u32>().ok()) {
+            cfg.net_policy.drop_upload_concurrency = v.clamp(1, 4);
+        }
+        if let Some(v) = env_non_empty("DROP_STREAM_CHUNK_KB").and_then(|s| s.parse::<u32>().ok()) {
+            cfg.net_policy.drop_stream_chunk_kb = v.clamp(16, 512);
+        }
+        if let Some(v) = env_non_empty("DROP_TIMEOUT_SEC").and_then(|s| s.parse::<u32>().ok()) {
+            cfg.net_policy.drop_timeout_sec = v.clamp(15, 300);
+        }
+        if let Some(v) = env_non_empty("DROP_PROGRESS_MS").and_then(|s| s.parse::<u32>().ok()) {
+            cfg.net_policy.drop_progress_ms = v.clamp(50, 1000);
+        }
+        if let Some(v) = env_bool("DROP_FALLBACK_TO_STORE") {
+            cfg.net_policy.drop_fallback_to_store = v;
+        }
+        if let Some(v) = env_bool("DROP_COMPRESS") {
+            cfg.net_policy.drop_compress = v;
+        }
+        if let Some(v) = env_non_empty("READY_TIMEOUT_MS").and_then(|s| s.parse::<u64>().ok()) {
+            cfg.net_policy.ready_timeout_ms = v.clamp(10_000, 120_000);
         }
 
         if cfg.wt_enabled && cfg.wt_bind.as_deref().unwrap_or("").trim().is_empty() {
@@ -341,6 +395,42 @@ fn apply_file_map(cfg: &mut ServerConfig, map: &HashMap<String, String>) {
     }
     if let Some(v) = opt_non_empty(map, "net_policy.allowed_drop_hosts") {
         cfg.net_policy.allowed_drop_hosts = parse_allowed_hosts_list(&v);
+    }
+    if let Some(v) = opt_non_empty(map, "net_policy.drop_mode").and_then(|s| parse_drop_mode(&s)) {
+        cfg.net_policy.drop_mode = v.to_string();
+    }
+    if let Some(v) = opt_non_empty(map, "net_policy.drop_part_mb").and_then(|s| s.parse::<u32>().ok()) {
+        cfg.net_policy.drop_part_mb = v.clamp(1, 16);
+    }
+    if let Some(v) = opt_non_empty(map, "net_policy.drop_upload_concurrency").and_then(|s| s.parse::<u32>().ok()) {
+        cfg.net_policy.drop_upload_concurrency = v.clamp(1, 4);
+    }
+    if let Some(v) = opt_non_empty(map, "net_policy.drop_stream_chunk_kb").and_then(|s| s.parse::<u32>().ok()) {
+        cfg.net_policy.drop_stream_chunk_kb = v.clamp(16, 512);
+    }
+    if let Some(v) = opt_non_empty(map, "net_policy.drop_timeout_sec").and_then(|s| s.parse::<u32>().ok()) {
+        cfg.net_policy.drop_timeout_sec = v.clamp(15, 300);
+    }
+    if let Some(v) = opt_non_empty(map, "net_policy.drop_progress_ms").and_then(|s| s.parse::<u32>().ok()) {
+        cfg.net_policy.drop_progress_ms = v.clamp(50, 1000);
+    }
+    if let Some(v) = map.get("net_policy.drop_fallback_to_store").and_then(|s| parse_bool(s)) {
+        cfg.net_policy.drop_fallback_to_store = v;
+    }
+    if let Some(v) = map.get("net_policy.drop_compress").and_then(|s| parse_bool(s)) {
+        cfg.net_policy.drop_compress = v;
+    }
+    if let Some(v) = opt_non_empty(map, "net_policy.ready_timeout_ms").and_then(|s| s.parse::<u64>().ok()) {
+        cfg.net_policy.ready_timeout_ms = v.clamp(10_000, 120_000);
+    }
+}
+
+fn parse_drop_mode(raw: &str) -> Option<&'static str> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "store" | "parts" | "upload_then_download" | "batch" => Some("store"),
+        "progressive" | "stream" | "pipe" | "live" => Some("progressive"),
+        "auto" => Some("auto"),
+        _ => None,
     }
 }
 

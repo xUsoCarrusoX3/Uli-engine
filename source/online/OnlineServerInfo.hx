@@ -106,6 +106,15 @@ typedef ServerNetPolicy =
 	var transferPolicy:String;
 	var dropRelayUrl:String;
 	var allowedDropHosts:Array<String>;
+	var dropMode:String;
+	var dropPartMb:Int;
+	var dropUploadConcurrency:Int;
+	var dropStreamChunkKb:Int;
+	var dropTimeoutSec:Int;
+	var dropProgressMs:Int;
+	var dropFallbackToStore:Bool;
+	var dropCompress:Bool;
+	var readyTimeoutMs:Int;
 }
 
 typedef ServerInfoData =
@@ -318,11 +327,39 @@ class OnlineServerInfo
 					hosts.push(h);
 			}
 		}
+		var dmRaw = raw.dropMode != null ? Std.string(raw.dropMode).trim().toLowerCase() : 'store';
+		var dropMode = (dmRaw == 'progressive' || dmRaw == 'stream' || dmRaw == 'pipe' || dmRaw == 'live') ? 'progressive'
+			: ((dmRaw == 'auto') ? 'auto' : 'store');
+		inline function clampInt(v:Dynamic, def:Int, lo:Int, hi:Int):Int
+		{
+			var n:Null<Int> = (v != null) ? Std.parseInt(Std.string(v)) : null;
+			if (n == null) return def;
+			if (n < lo) return lo;
+			if (n > hi) return hi;
+			return n;
+		}
+		var dropPartMb = clampInt(raw.dropPartMb, 10, 1, 16);
+		var dropUploadConcurrency = clampInt(raw.dropUploadConcurrency, 3, 1, 4);
+		var dropStreamChunkKb = clampInt(raw.dropStreamChunkKb, 128, 16, 512);
+		var dropTimeoutSec = clampInt(raw.dropTimeoutSec, 120, 15, 300);
+		var dropProgressMs = clampInt(raw.dropProgressMs, 120, 50, 1000);
+		var dropFallbackToStore = (raw.dropFallbackToStore == null) ? true : (raw.dropFallbackToStore == true);
+		var dropCompress = (raw.dropCompress == null) ? true : (raw.dropCompress == true);
+		var readyTimeoutMs = clampInt(raw.readyTimeoutMs, 35000, 10000, 120000);
 		return {
 			pingSource: pingSource,
 			transferPolicy: transferPolicy,
 			dropRelayUrl: relayUrl,
-			allowedDropHosts: hosts
+			allowedDropHosts: hosts,
+			dropMode: dropMode,
+			dropPartMb: dropPartMb,
+			dropUploadConcurrency: dropUploadConcurrency,
+			dropStreamChunkKb: dropStreamChunkKb,
+			dropTimeoutSec: dropTimeoutSec,
+			dropProgressMs: dropProgressMs,
+			dropFallbackToStore: dropFallbackToStore,
+			dropCompress: dropCompress,
+			readyTimeoutMs: readyTimeoutMs
 		};
 	}
 
