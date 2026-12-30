@@ -166,7 +166,7 @@ class VisualsSettingsSubState extends BaseOptionsMenu
 		option.onChange = onChangePauseMusic;
 
 		var option = new Option('Main Menu Music:',
-			"Choose the music for the Main Menu.\nPut .ogg or .mp3 files in mods/CustomMusicMenu/",
+			"Choose the music for the Main Menu.\nPut .ogg files in mods/CustomMusicMenu/",
 			'mainMenuMusic',
 			STRING,
 			Paths.listMenuMusicOptions());
