@@ -683,11 +683,14 @@ menuItems = menuItemsOG;
 					PlayState.seenCutscene = false;
 
 					PlayState.instance.canResync = false;
+					var hubRetState:flixel.FlxState = null;
 					if (PlayState.instance != null && @:privateAccess PlayState.instance._isWatchingReplay)
 					{
 						online.competitive.CompetitiveReplay.pendingPlayMode = false;
 						online.competitive.CompetitiveReplay.activePlayer = null;
 						online.competitive.CompetitiveReplay.activeReplayData = null;
+						if (!PlayState.isStoryMode)
+							hubRetState = online.states.OnlineHubState.consumeReplayReturnState();
 					}
 					var vsStickers:Array<substates.StickerTransitionSubState.StickerEntry> = (PlayState.instance != null && PlayState.instance.isVSliceSession()) ? backend.VSliceModCompat.getActiveStickerEntries() : null;
 					if (vsStickers != null && vsStickers.length > 0 && PlayState.instance != null)
@@ -706,12 +709,18 @@ menuItems = menuItemsOG;
 						{
 							Mods.loadTopMod();
 							Paths.playMenuMusic();
+							if (hubRetState != null) return hubRetState;
 							return goStory ? cast new StoryMenuState() : cast new FreeplayState();
 						}));
 						return;
 					}
 					Mods.loadTopMod();
-					if(PlayState.isStoryMode)
+					if (hubRetState != null)
+					{
+						Paths.playMenuMusic();
+						MusicBeatState.switchState(hubRetState);
+					}
+					else if(PlayState.isStoryMode)
 					{
 						MusicBeatState.switchState(new StoryMenuState());
 						Paths.playMenuMusic();
