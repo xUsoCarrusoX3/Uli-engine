@@ -1901,7 +1901,7 @@ public class MainActivity extends org.haxe.lime.GameActivity {
 											wc = openHttpsFollow(resolvedUrl, 8, "bytes=" + rangeFrom + "-" + cEnd);
 											int wcode = wc.getResponseCode();
 											if (wcode != 206) {
-												if (wcode == 200 && rangeFrom == cStart) {
+												if (wcode == 200 && rangeFrom == 0L) {
 													have = 0L;
 												} else {
 													throw new RuntimeException("HTTP " + wcode + " on part " + idx);
