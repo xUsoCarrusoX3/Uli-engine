@@ -58,121 +58,55 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v7
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
         with:
-          node-version: 20
-          cache: npm
-          cache-dependency-path: online_server/package-lock.json
+          workspaces: online_server
 
-      - run: npm ci
+      - name: Check Rust server
+        run: cargo check --locked
 
-      - name: Syntax check
+      - name: Run WebTransport shared-room test
+        run: cargo test --locked shared_ws_and_wt_clients_share_room_and_chat -- --nocapture
+
+      - name: HTTP smoke test
         run: |
-          node --check server.js
-          node --check compatRoutes.js
-          node --check accountStore.js
-          node --check competitive.js
-          node --check competitiveStore.js
-
-      - name: HTTP and WebSocket smoke test
-        run: |
-          node - <<'JS'
-          const { spawn } = require('child_process');
-          const http = require('http');
-          const fs = require('fs');
-          const os = require('os');
-          const path = require('path');
-          const WebSocket = require('ws');
-
-          const port = 25679;
-          const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uli-srv-ci-'));
-          const projXml = fs.readFileSync(path.join('..', 'Project.xml'), 'utf8');
-          const xmlMatch = projXml.match(/<app\b[^>]*\bversion="([^"]+)"/);
-          const verInfo = JSON.parse(fs.readFileSync(path.join('..', 'version.json'), 'utf8'));
-          const clientVer = String((xmlMatch && xmlMatch[1]) || verInfo.version || '5.3.0');
-          const proc = spawn(process.execPath, ['server.js'], {
-            env: { ...process.env, PORT: String(port), DATA_DIR: dataDir, DATABASE_URL: '', REQUIRE_BUILD_SIG: '0' },
-            stdio: ['ignore', 'pipe', 'pipe'],
-          });
-
-          let stderr = '';
-          proc.stderr.on('data', (d) => { stderr += d.toString(); });
-
-          function getRooms() {
-            return new Promise((resolve, reject) => {
-              const req = http.get(`http://127.0.0.1:${port}/rooms`, (res) => {
-                let body = '';
-                res.on('data', (c) => { body += c; });
-                res.on('end', () => {
-                  if (res.statusCode !== 200) return reject(new Error(`HTTP ${res.statusCode}`));
-                  try { resolve(JSON.parse(body)); } catch (e) { reject(e); }
-                });
-              });
-              req.on('error', reject);
-              req.setTimeout(1500, () => req.destroy(new Error('timeout')));
-            });
-          }
-
-          function checkWs() {
-            return new Promise((resolve, reject) => {
-              const ws = new WebSocket(`ws://127.0.0.1:${port}`);
-              const timer = setTimeout(() => { ws.terminate(); reject(new Error('ws timeout')); }, 4000);
-              ws.on('open', () => {
-                ws.send(JSON.stringify({
-                  t: 'hello',
-                  protocol: 1,
-                  name: 'ci-smoke',
-                  version: clientVer,
-                  platform: 'Linux',
-                }));
-              });
-              ws.on('message', (raw) => {
-                try {
-                  const msg = JSON.parse(raw.toString());
-                  if (msg.t === 'welcome') {
-                    ws.send(JSON.stringify({ t: 'listRooms' }));
-                  } else if (msg.t === 'roomList' && Array.isArray(msg.rooms)) {
-                    clearTimeout(timer);
-                    ws.close();
-                    resolve();
-                  } else if (msg.t === 'error') {
-                    clearTimeout(timer);
-                    ws.close();
-                    reject(new Error('server error: ' + JSON.stringify(msg)));
-                  }
-                } catch (_) {}
-              });
-              ws.on('error', (err) => { clearTimeout(timer); reject(err); });
-            });
-          }
-
-          (async () => {
-            try {
-              let ready = false;
-              for (let i = 0; i < 25; i++) {
-                await new Promise((r) => setTimeout(r, 200));
-                try {
-                  await getRooms();
-                  ready = true;
-                  break;
-                } catch (_) {}
-              }
-              if (!ready) throw new Error('server did not respond on /rooms\n' + stderr);
-              await checkWs();
-              console.log('online_server HTTP + WS smoke test passed.');
-            } finally {
-              if (proc.exitCode === null && !proc.killed) {
-                const exited = new Promise((r) => proc.once('exit', r));
-                proc.kill('SIGTERM');
-                await Promise.race([exited, new Promise((r) => setTimeout(r, 2000))]);
-              }
-              fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
-            }
-          })().catch((err) => {
-            console.error(err);
-            process.exit(1);
-          });
-          JS
+          cargo build --locked
+          python3 - <<'PY'
+          import json, os, shutil, subprocess, tempfile, time, urllib.request
+          port = 25679
+          tmp = tempfile.mkdtemp(prefix="uli-srv-ci-")
+          env = os.environ.copy()
+          env["PORT"] = str(port)
+          env["DATA_DIR"] = tmp
+          env["REQUIRE_OFFICIAL_HASH"] = "0"
+          proc = subprocess.Popen(["target/debug/uli-online-server"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+          try:
+              for _ in range(40):
+                  try:
+                      with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=1) as r:
+                          health = json.loads(r.read().decode())
+                      assert health.get("ok") is True and health.get("runtime") == "rust", health
+                      with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/server/info", timeout=1) as r:
+                          info = json.loads(r.read().decode())
+                      assert info.get("ok") is True and "netPolicy" in info and "modSources" in info, info
+                      with urllib.request.urlopen(f"http://127.0.0.1:{port}/rooms", timeout=1) as r:
+                          assert r.status == 200
+                      print("online_server Rust HTTP smoke test passed.")
+                      break
+                  except Exception:
+                      time.sleep(0.2)
+              else:
+                  raise RuntimeError("server did not start:\n" + (proc.stdout.read() if proc.stdout else ""))
+          finally:
+              proc.terminate()
+              try:
+                  proc.wait(timeout=3)
+              except Exception:
+                  proc.kill()
+              shutil.rmtree(tmp, ignore_errors=True)
+          PY
 
   typecheck:
     runs-on: ubuntu-latest

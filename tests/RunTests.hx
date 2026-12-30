@@ -109,7 +109,7 @@ class RunTests
 		var cp:String = readText('source/backend/ClientPrefs.hx');
 		var gp:String = readText('source/options/GameplaySettingsSubState.hx');
 		var lan:String = readText('source/online/LanLocalServer.hx');
-		var srv:String = readText('online_server/server.js');
+		var srv:String = readText('online_server/src/handlers.rs') + '\n' + readText('online_server/src/state.rs');
 		var cnPs:String = readText('source/backend/CNECompact.hx');
 		var ch:String = readText('source/objects/Character.hx');
 		var loadNo:String = readText('source/states/LoadingState.hx');
@@ -126,7 +126,7 @@ class RunTests
 			&& flua.indexOf('PlayState.instance.isNotesOnlyMode()') >= 0
 			&& om.indexOf('isNotesOnlyMode()') >= 0 && om.indexOf('matchNotesOnly') >= 0
 			&& oroom.indexOf('notesOnlyBtn') >= 0 && oroom.indexOf('online_chip_notes_only') >= 0
-			&& lan.indexOf('notesOnly:') >= 0 && srv.indexOf('notesOnly:') >= 0,
+			&& lan.indexOf('notesOnly:') >= 0 && srv.indexOf('"notesOnly"') >= 0,
 			'Notes Only mode: Gameplay pref, camera transparency, preload skip, Lua texture stubs, Psych/Codename & Online sync present');
 
 		var ocp:String = readText('source/online/OnlineCharPreviewUtil.hx');
@@ -150,7 +150,7 @@ class RunTests
 			'v4.5 Online mirror offsets: cross-side singing offset mirroring present');
 		assert(oew.indexOf('detectEmotes(') >= 0 && cp.indexOf("'online_emote'") >= 0
 			&& oroom.indexOf('openOrToggleEmoteWheel()') >= 0 && oroom.indexOf('pressLocalLobbyPose(') >= 0
-			&& lan.indexOf("case 'lobbyEmote':") >= 0 && srv.indexOf("case 'lobbyEmote':") >= 0,
+			&& lan.indexOf("case 'lobbyEmote':") >= 0 && srv.indexOf('"lobbyEmote" =>') >= 0,
 			'v4.5 Emotes & hold poses: radial emote wheel, rebindable keybind, sync & sustain hold poses present');
 		assert(mu.indexOf('nextRand(') >= 0 || mu.indexOf('runPatternType') >= 0,
 			'v4.5 Port Keys: deterministic multi-lane pattern generator present');
