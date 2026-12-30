@@ -44,6 +44,15 @@ class OnlineHubState extends MusicBeatState
 	public static inline var VIEW_CHART:Int = 4;
 
 	public static var pendingMismatchModal:{sc:Dynamic, modUrl:String, hadDifferentPort:Bool} = null;
+	public static var returnFromReplay:{view:Int, username:String, chartHash:String, song:String, diff:String} = null;
+
+	public static function consumeReplayReturnState():flixel.FlxState
+	{
+		var ret = returnFromReplay;
+		returnFromReplay = null;
+		if (ret == null) return null;
+		return new OnlineHubState(ret.view, ret.username, ret.chartHash, ret.song, ret.diff);
+	}
 
 	static inline var ONLINE_PER_PAGE:Int = 16;
 
@@ -1527,6 +1536,13 @@ class OnlineHubState extends MusicBeatState
 		FreeplayState.currentModFilter = null;
 		FreeplayState.favoritesOnly = false;
 		FreeplayState.onlineSelectMode = false;
+		returnFromReplay = {
+			view: _curView,
+			username: _profileUser != null ? _profileUser : '',
+			chartHash: _chartHash.length > 0 ? _chartHash : cHash,
+			song: _chartSong.length > 0 ? _chartSong : sName,
+			diff: _chartDiff.length > 0 ? _chartDiff : sDiff
+		};
 		FreeplayState.pendingHubReplay = {
 			song: sName,
 			difficulty: sDiff,
