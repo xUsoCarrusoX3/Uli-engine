@@ -30,7 +30,9 @@ class ReflectionFunctions
 			case 'StageData': return backend.StageData;
 			case 'Mods': return backend.Mods;
 			case 'Controls': return backend.Controls;
+			#if DISCORD_ALLOWED
 			case 'DiscordClient': return backend.DiscordClient;
+			#end
 			case 'MusicBeatState': return backend.MusicBeatState;
 			case 'MusicBeatSubstate': return backend.MusicBeatSubstate;
 			case 'PlayState': return states.PlayState;
