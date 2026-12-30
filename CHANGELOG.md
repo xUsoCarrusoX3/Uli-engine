@@ -1,6 +1,34 @@
-# Uli Engine v5.6.1 (Pre-release)
+# Uli Engine v5.6.1
 
-- Fixing memory leaks and lag spikes
+## Online
+- [NEW] Added native in-game **Uli Hub** (explore charts, leaderboards, profiles, and replays)
+- [NEW] Added build-hash and equipped-skin tracking for competitive replays
+- [NEW] Added declarative server `uiLayout` customization for online menus
+- [UPD] Replaced preset score-report buttons with free-text reporting
+- [UPD] Clearer ranked status messages
+- [FIX] Fixed replay playback accuracy, sustain handling, and skin sync when watching replays
+- [FIX] Removed stray online status dots and cleaned up profile and hub UI
+- [FIX] Fixed long in-match chat messages truncating instead of wrapping inside bubbles
+
+## Mod Downloader & Transfers
+- [NEW] Added recursive Google Drive folder downloads (no ZIP needed, up to 2,500 files / 2 GB)
+- [NEW] Added isolated browser import (Beta) for MediaFire and external archive mirrors
+- [NEW] Enabled Google Drive folder auto-mirror and manual MediaFire/Drive folder mirror button in rooms
+- [PERF] Faster LZ4 compression and decompression for direct multiplayer transfers (8-byte match copy, adaptive skip, zero-alloc upload scratch buffer)
+
+## Menu, Gameplay & Compatibility
+- [NEW] Added Main Menu Music selector (`mods/CustomMusicMenu/`)
+- [NEW] Added **Swaps: ON/OFF** toggle in Character Studio to lock or allow mid-song swaps on your custom skin
+- [FIX] Fixed locked custom skins disappearing or shifting during mid-song V-Slice and CNE swaps
+- [FIX] Fixed Keep Pitch initialization in CNE mods
+- [FIX] Fixed Story Menu fallback crash on `FlxImageFrame`
+- [FIX] Fixed Linux clipboard paste returning only the first copied link (Wayland / XWayland)
+
+## Performance & Fixes
+- [PERF] Precomputed core shader math for faster frame rendering
+- [PERF] Improved Automatic Shader Quality (spike-resistant EMA, bad-frame ratio check, ping-pong backoff, and skips no-op tiers)
+- [PERF] Fixed memory leaks, lag spikes, and pruned server rate-limit maps
+- [PERF] Stripped packaged Linux ELF binaries
 
 # Uli Engine v5.6
 
