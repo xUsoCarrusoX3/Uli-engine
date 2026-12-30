@@ -90,6 +90,24 @@ impl WtConfig {
         let sig_b64 = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
         Some(format!("{}.{}", payload_b64, sig_b64))
     }
+
+    pub fn mint_drop_token(&self, player_id: &str) -> Option<String> {
+        if self.net_policy.drop_relay_url.is_empty() {
+            return None;
+        }
+        let secret = self.secret.as_deref()?;
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
+        let payload = serde_json::to_vec(&json!({
+            "p": player_id,
+            "exp": now + 12 * 3600,
+        }))
+        .ok()?;
+        let payload_b64 = URL_SAFE_NO_PAD.encode(payload);
+        let mut mac = HmacSha256::new_from_slice(secret.as_bytes()).ok()?;
+        mac.update(payload_b64.as_bytes());
+        let sig_b64 = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
+        Some(format!("{}.{}", payload_b64, sig_b64))
+    }
 }
 
 fn get_query_param(path: &str, name: &str) -> Option<String> {

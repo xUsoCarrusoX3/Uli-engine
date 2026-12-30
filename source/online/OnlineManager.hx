@@ -335,7 +335,7 @@ class OnlineManager
 	public static var wtCertSha256(default, null):String = '';
 	static var _guestDeferredP2PTid:String = '';
 	static var _deferredPeerSkinP2PTids:Map<String, Bool> = new Map();
-	static var _skinFallbackToP2P:Map<String, Void->Void> = new Map();
+	static var _skinFallbackToP2P:Map<String, {fn:Void->Void, at:Float}> = new Map();
 
 	public static inline function getEffectivePingMs():Int
 	{
@@ -360,6 +360,7 @@ class OnlineManager
 	static function applyServerNetPolicy(msg:Dynamic):Void
 	{
 		if (msg == null) return;
+		var dropTok:String = (msg.dropUploadToken != null) ? Std.string(msg.dropUploadToken).trim() : '';
 		if (msg.netPolicy != null)
 		{
 			var np = OnlineServerInfo.parseNetPolicy(msg.netPolicy);
@@ -367,8 +368,12 @@ class OnlineManager
 			{
 				serverPingSource = np.pingSource;
 				serverTransferPolicy = np.transferPolicy;
-				OnlineCloudDrop.applyServerPolicy(np.dropRelayUrl, np.allowedDropHosts, np.transferPolicy == 'edge_only');
+				OnlineCloudDrop.applyServerPolicy(np.dropRelayUrl, np.allowedDropHosts, np.transferPolicy == 'edge_only', dropTok.length > 0 ? dropTok : OnlineCloudDrop.dynamicDropToken);
 			}
+		}
+		else if (dropTok.length > 0)
+		{
+			OnlineCloudDrop.dynamicDropToken = dropTok;
 		}
 		if (msg.wtEndpoint != null) wtEndpoint = Std.string(msg.wtEndpoint).trim();
 		if (msg.wtTicket != null) wtTicket = Std.string(msg.wtTicket).trim();
@@ -6385,7 +6390,7 @@ class OnlineManager
 					if (skinFb != null)
 					{
 						_skinFallbackToP2P.remove(tid);
-						skinFb();
+						skinFb.fn();
 					}
 					else
 					{
@@ -8311,6 +8316,8 @@ class OnlineManager
 			OnlineP2PTransfer.cancelSession(tid);
 		#end
 		_activePeerSkinRecvs.clear();
+		_deferredPeerSkinP2PTids.clear();
+		_skinFallbackToP2P.clear();
 		_requestedPeerSkinKeys.clear();
 		_peerSkinUrls.clear();
 		_failedSkinUrls.clear();
@@ -8847,7 +8854,12 @@ class OnlineManager
 				_skinFallbackToP2P.remove(tid);
 				runSkinP2P();
 			};
-			_skinFallbackToP2P.set(tid, triggerSkinP2P);
+			var nowFb = Sys.time();
+			var staleFb:Array<String> = [];
+			for (k => v in _skinFallbackToP2P)
+				if (v == null || (nowFb - v.at) > 120.0) staleFb.push(k);
+			for (k in staleFb) _skinFallbackToP2P.remove(k);
+			_skinFallbackToP2P.set(tid, {fn: triggerSkinP2P, at: nowFb});
 			uploadPeerSkinViaDrop(tid, filesCopy, 'server_edge', triggerSkinP2P);
 		}
 		else

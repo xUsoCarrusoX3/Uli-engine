@@ -2310,6 +2310,10 @@ impl AppState {
         (Some(ep), ticket, cfg.cert_sha256)
     }
 
+    pub fn drop_upload_token(&self, player_id: &str) -> Option<String> {
+        self.wt_cfg.read().mint_drop_token(player_id)
+    }
+
     pub fn build_ui_view_payload(&self, raw_tab: &str, raw_query: &str, notice: &str) -> Value {
         let is_sugg_resp = raw_tab.starts_with("sugg_resp:");
         let tab = if is_sugg_resp || matches!(raw_tab, "avatars" | "b_rep" | "rooms" | "users" | "sugg" | "bcast") {

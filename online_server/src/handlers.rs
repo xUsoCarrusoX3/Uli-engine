@@ -288,6 +288,9 @@ async fn handle_hello(state: Arc<AppState>, client: Arc<Client>, msg: Value) {
     if let Some(ch) = wt_cert {
         welcome["wtCertSha256"] = json!(ch);
     }
+    if let Some(dt) = state.drop_upload_token(&client.id) {
+        welcome["dropUploadToken"] = json!(dt);
+    }
     client.send_json(&welcome);
     if !auth_ban_msg.is_empty() {
         client.send_json(&json!({
@@ -1893,6 +1896,7 @@ fn handle_create_room(state: &Arc<AppState>, client: &Arc<Client>, msg: &Value) 
     if let Some(ep) = wt_ep { joined["wtEndpoint"] = json!(ep); }
     if let Some(tk) = wt_ticket { joined["wtTicket"] = json!(tk); }
     if let Some(ch) = wt_cert { joined["wtCertSha256"] = json!(ch); }
+    if let Some(dt) = state.drop_upload_token(&client.id) { joined["dropUploadToken"] = json!(dt); }
     client.send_json(&joined);
     if let Some(room_arc) = state.rooms.get(&room_id).map(|r| r.clone()) {
         state.broadcast_room_state(&room_arc);
@@ -2032,6 +2036,7 @@ fn handle_join_room(state: &Arc<AppState>, client: &Arc<Client>, msg: &Value) {
     if let Some(ep) = wt_ep { joined["wtEndpoint"] = json!(ep); }
     if let Some(tk) = wt_ticket { joined["wtTicket"] = json!(tk); }
     if let Some(ch) = wt_cert { joined["wtCertSha256"] = json!(ch); }
+    if let Some(dt) = state.drop_upload_token(&client.id) { joined["dropUploadToken"] = json!(dt); }
     client.send_json(&joined);
     for old in &room.chat {
         client.send_json(old);

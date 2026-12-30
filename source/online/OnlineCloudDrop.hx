@@ -17,18 +17,21 @@ class OnlineCloudDrop
 	public static var dynamicAllowedHosts:Array<String> = [];
 	public static var dynamicRelayUrl:String = '';
 	public static var dynamicEdgeOnly:Bool = false;
+	public static var dynamicDropToken:String = '';
 
 	public static function clearServerPolicy():Void
 	{
 		dynamicAllowedHosts = [];
 		dynamicRelayUrl = '';
 		dynamicEdgeOnly = false;
+		dynamicDropToken = '';
 	}
 
-	public static function applyServerPolicy(relayUrl:String, allowedHosts:Array<String>, edgeOnly:Bool):Void
+	public static function applyServerPolicy(relayUrl:String, allowedHosts:Array<String>, edgeOnly:Bool, ?dropToken:String = ''):Void
 	{
 		dynamicRelayUrl = (relayUrl != null && StringTools.startsWith(relayUrl.trim().toLowerCase(), 'https://')) ? relayUrl.trim() : '';
 		dynamicEdgeOnly = edgeOnly;
+		dynamicDropToken = (dropToken != null) ? dropToken.trim() : '';
 		var cleanHosts:Array<String> = [];
 		if (allowedHosts != null)
 		{
@@ -178,7 +181,8 @@ class OnlineCloudDrop
 				if (pass == 0 && cooled) continue;
 				if (pass == 1 && !cooled) continue;
 				var pErr = {err: ''};
-				var url = uploadMultipartHttps(prov.host, prov.path, prov.field, filePath, monoProg, pErr, prov.extra, prov.port);
+				var edgeTok:String = (prov.key == 'server_edge' && dynamicDropToken.length > 0) ? dynamicDropToken : '';
+				var url = uploadMultipartHttps(prov.host, prov.path, prov.field, filePath, monoProg, pErr, prov.extra, prov.port, edgeTok);
 				if (url != null && isAllowedDropUrl(url))
 				{
 					markHostHealthy(prov.key);
@@ -489,7 +493,7 @@ class OnlineCloudDrop
 		return false;
 	}
 
-	static function uploadMultipartHttps(host:String, path:String, fieldName:String, filePath:String, ?onProgress:Float->Void, ?outErr:{err:String}, ?extraFields:Map<String, String>, ?port:Int = 443):String
+	static function uploadMultipartHttps(host:String, path:String, fieldName:String, filePath:String, ?onProgress:Float->Void, ?outErr:{err:String}, ?extraFields:Map<String, String>, ?port:Int = 443, ?dropToken:String = ''):String
 	{
 		var sock:SslSocket = null;
 		var inp:sys.io.FileInput = null;
@@ -534,10 +538,12 @@ class OnlineCloudDrop
 			sock.setTimeout(30.0);
 
 			var hostHdr = (port != null && port > 0 && port != 443) ? '$host:$port' : host;
+			var tokenHdr = (dropToken != null && dropToken.length > 0) ? ('X-Uli-Drop-Token: ' + dropToken + '\r\n') : '';
 			var headers = 'POST $path HTTP/1.1\r\n'
 				+ 'Host: $hostHdr\r\n'
 				+ 'User-Agent: curl/8.7.1 (UliEngine)\r\n'
 				+ 'Accept: */*\r\n'
+				+ tokenHdr
 				+ 'Content-Type: multipart/form-data; boundary=$boundary\r\n'
 				+ 'Content-Length: $contentLen\r\n'
 				+ 'Connection: close\r\n\r\n';
