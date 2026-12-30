@@ -31,9 +31,9 @@
 	
 	<!-- ______________________ PSYCH ENGINE CUSTOMIZATION ______________________ -->
 
-	<define name="MODS_ALLOWED" if="desktop || android" />
+	<define name="MODS_ALLOWED" if="desktop || android || ios" />
 	<define name="HSCRIPT_ALLOWED" if="desktop || android || ios" />
-	<define name="LUA_ALLOWED" if="desktop || android" />
+	<define name="LUA_ALLOWED" if="desktop || android || ios" />
 	<define name="ACHIEVEMENTS_ALLOWED" />
 	<define name="DISCORD_ALLOWED" if="desktop || android" />
 	<define name="TRANSLATIONS_ALLOWED" />
@@ -140,8 +140,8 @@
 	<define name="CHECK_FOR_UPDATES" if="desktop || android"/>
 
 	<section if="MODS_ALLOWED">
-		<assets path='example_mods' rename='mods' embed='false' type='template' unless="mac || android"/>
-		<assets path='example_mods' rename='mods' embed='false' if="mac || android"/>
+		<assets path='example_mods' rename='mods' embed='false' type='template' unless="mac || android || ios"/>
+		<assets path='example_mods' rename='mods' embed='false' if="mac || android || ios"/>
 		<assets path='list.txt' rename='modsList.txt' />
 	</section>
 	<!-- Unified edition: always bundle full base game assets unless explicitly building LITE_ASSETS -->

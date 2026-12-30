@@ -1270,6 +1270,14 @@ class ModsMenuState extends MusicBeatState
 				openSubState(modal);
 			}
 		);
+		#elseif ios
+		var modal = new substates.ImportModConfirmSubState(
+			substates.ImportModConfirmSubState.ImportModalMode.ERROR('Use the URL/GameBanana Downloader or place .zip mods in Documents/.UliEngine/mods/.'),
+			null,
+			onModImported
+		);
+		persistentUpdate = false;
+		openSubState(modal);
 		#end
 	}
 

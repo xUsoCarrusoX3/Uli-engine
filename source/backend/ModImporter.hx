@@ -400,7 +400,98 @@ class ModImporter
 		// desktop reads directly from the user-selected file; never delete it
 	}
 	#else
-	public static function cleanupCachedArchive(archivePath:String) {}
+	public static function startPicker(onPicked:String->Void, onCancelled:Void->Void, onError:String->Void)
+	{
+		if (onError != null)
+			onError('Use the URL/GameBanana Downloader or place .zip mods in Documents/.UliEngine/mods/ on iOS.');
+	}
+
+	public static function cleanupCachedArchive(archivePath:String)
+	{
+		#if ios
+		if (archivePath == null || archivePath.length == 0) return;
+		var norm = archivePath.replace('\\', '/').toLowerCase();
+		if (norm.indexOf('/.gb_tmp/') >= 0 || norm.indexOf('/.preview_tmp/') >= 0 || norm.indexOf('/modscache/') >= 0)
+		{
+			try
+			{
+				if (FileSystem.exists(archivePath) && !FileSystem.isDirectory(archivePath))
+					FileSystem.deleteFile(archivePath);
+			}
+			catch (_:Dynamic) {}
+		}
+		#end
+	}
+
+	static function isSafeZipRelPath(rel:String):Bool
+	{
+		if (rel == null || rel.length == 0) return false;
+		if (rel.startsWith('/') || rel.indexOf(':') >= 0) return false;
+		for (seg in rel.split('/'))
+			if (seg == '..') return false;
+		return true;
+	}
+
+	static function extractZipPureHaxe(archivePath:String, stripPrefix:String, destDir:String, ?wantedRel:Array<String> = null):String
+	{
+		if (!archivePath.toLowerCase().endsWith('.zip'))
+			return 'Only .zip archives are supported on iOS right now.';
+		try
+		{
+			var normStrip:String = (stripPrefix != null) ? normalizePath(stripPrefix) : '';
+			if (normStrip.length > 0 && !normStrip.endsWith('/')) normStrip += '/';
+			var wantedSet:Map<String, Bool> = null;
+			if (wantedRel != null && wantedRel.length > 0)
+			{
+				wantedSet = new Map();
+				for (w in wantedRel)
+				{
+					var nw = normalizePath(w).toLowerCase();
+					if (nw.length > 0) wantedSet.set(nw, true);
+				}
+			}
+			var inp = sys.io.File.read(archivePath, true);
+			var zEntries = haxe.zip.Reader.readZip(inp);
+			inp.close();
+			var extracted:Int = 0;
+			for (entry in zEntries)
+			{
+				var raw:String = entry.fileName != null ? entry.fileName.replace('\\', '/') : '';
+				if (raw.length == 0) continue;
+				var isDir:Bool = raw.endsWith('/');
+				var norm:String = normalizePath(raw);
+				if (norm.length == 0 || isIgnoredPath(norm)) continue;
+				var rel:String = norm;
+				if (normStrip.length > 0)
+				{
+					if (!rel.startsWith(normStrip)) continue;
+					rel = rel.substr(normStrip.length);
+				}
+				if (rel.length == 0 || !isSafeZipRelPath(rel)) continue;
+				if (wantedSet != null && (isDir || !wantedSet.exists(rel.toLowerCase()))) continue;
+				var destPath:String = Path.addTrailingSlash(destDir) + rel;
+				if (isDir)
+				{
+					ensureDirRecursive(destPath);
+				}
+				else
+				{
+					var slashIdx:Int = destPath.lastIndexOf('/');
+					if (slashIdx > 0) ensureDirRecursive(destPath.substr(0, slashIdx));
+					haxe.zip.Tools.uncompress(entry);
+					sys.io.File.saveBytes(destPath, entry.data);
+					extracted++;
+				}
+			}
+			if (wantedSet == null && extracted == 0)
+				return 'Archive contained no extractable mod files.';
+			return 'OK';
+		}
+		catch (e:Dynamic)
+		{
+			return 'ZIP extraction failed: $e';
+		}
+	}
 	#end
 
 	public static function cleanupPreview(info:ModImportInfo)
@@ -655,6 +746,36 @@ class ModImporter
 		catch (e:Dynamic)
 		{
 			listErr = 'Failed to inspect archive: $e';
+		}
+		#elseif ios
+		try
+		{
+			if (!archivePath.toLowerCase().endsWith('.zip'))
+				listErr = 'Only .zip archives are supported on iOS right now.';
+			else
+			{
+				var inp = sys.io.File.read(archivePath, true);
+				var zEntries = haxe.zip.Reader.readZip(inp);
+				inp.close();
+				for (ze in zEntries)
+				{
+					var raw:String = (ze.fileName != null) ? ze.fileName : '';
+					if (raw.length == 0) continue;
+					var isDir:Bool = raw.endsWith('/') || raw.endsWith('\\');
+					var norm:String = normalizePath(raw);
+					if (norm.length == 0 || isIgnoredPath(norm)) continue;
+					entries.push({
+						rawPath: raw,
+						normPath: norm,
+						size: ze.fileSize,
+						isDir: isDir
+					});
+				}
+			}
+		}
+		catch (e:Dynamic)
+		{
+			listErr = 'Could not inspect ZIP archive: $e';
 		}
 		#elseif desktop
 		try
@@ -1114,6 +1235,8 @@ class ModImporter
 				extFn(archivePath, stripPrefix, previewDir, Json.stringify(wantedRel));
 			}
 			catch (_:Dynamic) {}
+			#elseif ios
+			extractZipPureHaxe(archivePath, stripPrefix, previewDir, wantedRel);
 			#elseif desktop
 			var unrarPath:String = getUnrarPath();
 			var lowArc = archivePath.toLowerCase();
@@ -1324,7 +1447,7 @@ class ModImporter
 	static function performExtract(info:ModImportInfo):String
 	{
 		if (info == null || !info.valid) return 'Invalid mod package.';
-		#if android
+		#if (android || ios)
 		mobile.StorageUtil.ensureDirectories();
 		#end
 		var modsRoot:String = Paths.mods();
@@ -1346,6 +1469,13 @@ class ModImporter
 		{
 			deleteDirRecursive(stageDir);
 			return (result != null && result.length > 0) ? result : 'Extraction failed.';
+		}
+		#elseif ios
+		var iosResult:String = extractZipPureHaxe(info.archivePath, info.stripPrefix, stageDir, null);
+		if (iosResult != 'OK')
+		{
+			deleteDirRecursive(stageDir);
+			return iosResult;
 		}
 		#elseif desktop
 		var extractedOk = false;
@@ -1609,7 +1739,7 @@ class ModImporter
 
 	static function getTempPreviewRoot():String
 	{
-		#if android
+		#if (android || ios)
 		return mobile.StorageUtil.getModsDirectory() + '.preview_tmp';
 		#else
 		var tmp:String = Sys.getEnv('TMPDIR');

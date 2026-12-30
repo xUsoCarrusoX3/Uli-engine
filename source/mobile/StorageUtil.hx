@@ -27,10 +27,57 @@ class StorageUtil
 	{
 		#if android
 		return _activeRoot;
+		#elseif ios
+		return getIosStorageRoot();
 		#else
 		return '';
 		#end
 	}
+
+	#if ios
+	private static var _iosRootCache:String = null;
+
+	public static function getIosStorageRoot():String
+	{
+		if (_iosRootCache != null) return _iosRootCache;
+		try
+		{
+			var docs:String = lime.system.System.documentsDirectory;
+			if (docs != null && docs.length > 0)
+			{
+				_iosRootCache = haxe.io.Path.addTrailingSlash(docs.replace('\\', '/')) + '.UliEngine/';
+				return _iosRootCache;
+			}
+		}
+		catch (_:Dynamic) {}
+		return '';
+	}
+
+	public static function ensureDirectories()
+	{
+		var root:String = getIosStorageRoot();
+		if (root.length == 0) return;
+		var rootNoSlash:String = root.endsWith('/') ? root.substr(0, root.length - 1) : root;
+		var dirs:Array<String> = [
+			rootNoSlash,
+			rootNoSlash + '/mods',
+			rootNoSlash + '/modsBackup',
+			rootNoSlash + '/modsCache'
+		];
+		for (dir in dirs)
+		{
+			try
+			{
+				if (!FileSystem.exists(dir))
+					FileSystem.createDirectory(dir);
+			}
+			catch (e:Dynamic)
+			{
+				trace('[StorageUtil] iOS could not create $dir: $e');
+			}
+		}
+	}
+	#end
 
 	public static inline function getAssetsDirectory():String
 	{
@@ -131,6 +178,8 @@ class StorageUtil
 			}
 			catch (_:Dynamic) {}
 		}
+		#elseif ios
+		ensureDirectories();
 		#end
 	}
 
