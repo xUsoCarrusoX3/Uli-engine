@@ -55,6 +55,7 @@ class OnlineWtClient
 	public static var activeEndpoint(default, null):String = '';
 	public static var rttMs(default, null):Int = 0;
 	public static var onStateChanged:Bool->Void = null;
+	public static var onJsonDatagram:Dynamic->Void = null;
 
 	#if (ULI_WT && cpp && (linux || android || windows))
 	static var _handle:cpp.RawPointer<cpp.Void> = null;
@@ -131,6 +132,34 @@ class OnlineWtClient
 		#end
 	}
 
+	public static function sendJsonDatagram(obj:Dynamic):Bool
+	{
+		#if (ULI_WT && cpp && (linux || android || windows))
+		if (!connected || _handle == null || obj == null) return false;
+		var jsonStr:String = '';
+		try
+		{
+			jsonStr = haxe.Json.stringify(obj);
+		}
+		catch (_:Dynamic)
+		{
+			return false;
+		}
+		if (jsonStr == null || jsonStr.length == 0) return false;
+		var raw = haxe.io.Bytes.ofString(jsonStr);
+		if (raw.length == 0 || raw.length > 1176) return false;
+		var pkt = haxe.io.Bytes.alloc(4 + raw.length);
+		pkt.set(0, 'U'.code);
+		pkt.set(1, 'L'.code);
+		pkt.set(2, 'I'.code);
+		pkt.set(3, 'J'.code);
+		pkt.blit(4, raw, 0, raw.length);
+		return NativeUliWt.sendDatagram(_handle, cpp.Pointer.arrayElem(pkt.getData(), 0).raw, pkt.length) == 0;
+		#else
+		return false;
+		#end
+	}
+
 	public static function update(elapsed:Float):Void
 	{
 		#if (ULI_WT && cpp && (linux || android || windows))
@@ -153,7 +182,7 @@ class OnlineWtClient
 					if (was && onStateChanged != null) onStateChanged(false);
 				case 3: // DATAGRAM
 					var len = NativeUliWt.eventLen(_handle);
-					if (len >= 8 && len <= 64)
+					if (len >= 5 && len <= 1400)
 					{
 						var buf = haxe.io.Bytes.alloc(len);
 						var n = NativeUliWt.eventRead(_handle, cpp.Pointer.arrayElem(buf.getData(), 0).raw, len);
@@ -171,6 +200,19 @@ class OnlineWtClient
 									_lastPongAt = haxe.Timer.stamp();
 								}
 							}
+						}
+						else if (n > 4 && onJsonDatagram != null && buf.get(0) == 'U'.code && buf.get(1) == 'L'.code && buf.get(2) == 'I'.code && buf.get(3) == 'J'.code)
+						{
+							var parsed:Dynamic = null;
+							try
+							{
+								parsed = haxe.Json.parse(buf.getString(4, n - 4));
+							}
+							catch (_:Dynamic)
+							{
+								parsed = null;
+							}
+							if (parsed != null) onJsonDatagram(parsed);
 						}
 					}
 				default:

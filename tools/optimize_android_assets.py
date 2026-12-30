@@ -1,6 +1,6 @@
-"""Shrinks staged Android APK assets (OGG songs/music + MP4 cutscenes) while preserving
-original source assets on PC, keeping universal armv7+arm64 UliEngine.apk well under
-32-bit Android's ~256 MiB PackageInstaller/libziparchive mmap ceiling.
+"""Shrinks staged Android APK assets (OGG songs/music + MP4 cutscenes + PNG sprites)
+while preserving original source assets on PC, keeping universal armv7+arm64 UliEngine.apk
+safely below 249.99 MB (and 32-bit Android's ~256 MiB PackageInstaller/libziparchive ceiling).
 """
 
 from __future__ import annotations
@@ -44,17 +44,24 @@ def file_sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def should_process(rel: str, size: int) -> str | None:
+def find_pngquant() -> str | None:
+    return shutil.which("pngquant")
+
+
+def should_process(rel: str, size: int, has_pngquant: bool) -> str | None:
     norm = rel.replace("\\", "/").lower()
     if norm.endswith(".ogg") and size > 65536:
         if "/songs/" in norm or norm.startswith("songs/") or "/music/" in norm or norm.startswith("music/"):
             return "ogg"
     if norm.endswith(".mp4") and size > 524288:
         return "mp4"
+    if has_pngquant and norm.endswith(".png") and size > 65536:
+        if "pixel" not in norm:
+            return "png"
     return None
 
 
-def transcode_asset(ffmpeg_exe: str, kind: str, src: Path, dst: Path) -> bool:
+def transcode_asset(ffmpeg_exe: str, pngquant_exe: str | None, kind: str, src: Path, dst: Path) -> bool:
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.parent / f".tmp_{dst.name}"
     if tmp.exists():
@@ -63,7 +70,12 @@ def transcode_asset(ffmpeg_exe: str, kind: str, src: Path, dst: Path) -> bool:
         cmd = [
             ffmpeg_exe, "-y", "-v", "error", "-i", str(src),
             "-vn", "-sn", "-dn", "-map_metadata", "-1",
-            "-c:a", "libvorbis", "-q:a", "0.5", str(tmp),
+            "-c:a", "libvorbis", "-q:a", "0.3", str(tmp),
+        ]
+    elif kind == "png" and pngquant_exe:
+        cmd = [
+            pngquant_exe, "--quality=68-90", "--speed=3", "--strip",
+            "--force", "--skip-if-larger", "--output", str(tmp), "--", str(src),
         ]
     else:
         cmd = [
@@ -73,6 +85,10 @@ def transcode_asset(ffmpeg_exe: str, kind: str, src: Path, dst: Path) -> bool:
             "-movflags", "+faststart", "-c:a", "aac", "-b:a", "96k", str(tmp),
         ]
     res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if kind == "png" and res.returncode in (98, 99):
+        if tmp.exists():
+            tmp.unlink()
+        return False
     if res.returncode != 0 or not tmp.is_file() or tmp.stat().st_size == 0:
         err = res.stdout.decode("utf-8", errors="ignore").strip()
         if err:
@@ -95,6 +111,7 @@ def optimize_android_assets(assets_dir: Path, cache_dir: Path, workers: int) -> 
         return 0, 0, 0
 
     ffmpeg_exe = find_ffmpeg()
+    pngquant_exe = find_pngquant()
     cache_dir.mkdir(parents=True, exist_ok=True)
     files_dir = cache_dir / "files"
     files_dir.mkdir(parents=True, exist_ok=True)
@@ -106,15 +123,16 @@ def optimize_android_assets(assets_dir: Path, cache_dir: Path, workers: int) -> 
         except Exception:
             cache_index = {}
 
-    # Bust stale cache entries when transcoding profile changes (e.g. q=0 -> q=0.5)
-    profile_tag = "vorbis_q0.5_mp4_crf27"
+    # Bust stale cache entries when transcoding profile changes
+    profile_tag = "vorbis_q0.3_mp4_crf27_pngquant68-90" if pngquant_exe else "vorbis_q0.3_mp4_crf27"
     profile_path = cache_dir / "profile.txt"
     prev_tag = profile_path.read_text(encoding="utf-8").strip() if profile_path.is_file() else ""
     if prev_tag != profile_tag:
-        # Keep mp4 cache valid if desired, or cleanly re-encode oggs under new profile
+        # Keep mp4 cache valid if desired, cleanly re-encode changed formats under new profile
+        keep_exts = (".mp4",)
         cache_index = {
             k: v for k, v in cache_index.items()
-            if isinstance(v, dict) and str(v.get("rel", "")).lower().endswith(".mp4")
+            if isinstance(v, dict) and str(v.get("rel", "")).lower().endswith(keep_exts)
         }
         profile_path.write_text(profile_tag, encoding="utf-8")
 
@@ -130,7 +148,7 @@ def optimize_android_assets(assets_dir: Path, cache_dir: Path, workers: int) -> 
             continue
         rel = p.relative_to(assets_dir).as_posix()
         orig_sz = p.stat().st_size
-        kind = should_process(rel, orig_sz)
+        kind = should_process(rel, orig_sz, pngquant_exe is not None)
         if kind is None:
             continue
         total_before += orig_sz
@@ -154,7 +172,7 @@ def optimize_android_assets(assets_dir: Path, cache_dir: Path, workers: int) -> 
             with ThreadPoolExecutor(max_workers=workers) as ex:
                 for idx, (kind, rel, p, cur_sha, orig_sz) in enumerate(to_encode):
                     tmp_out = td_path / f"{idx}{p.suffix}"
-                    fut = ex.submit(transcode_asset, ffmpeg_exe, kind, p, tmp_out)
+                    fut = ex.submit(transcode_asset, ffmpeg_exe, pngquant_exe, kind, p, tmp_out)
                     futures[fut] = (kind, rel, p, cur_sha, orig_sz, tmp_out)
 
                 for fut in as_completed(futures):

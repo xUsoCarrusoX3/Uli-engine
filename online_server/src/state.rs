@@ -2192,9 +2192,10 @@ impl AppState {
     }
 
     pub fn hub_overview_snapshot(&self) -> (Vec<Value>, usize, Vec<Value>) {
+        // Snapshot verified account keys before calling live_status_for_user so no DashMap shard
+        // read guard is held across a second clients.get() (prevents writer-preferring deadlock).
         let mut seen = HashSet::new();
-        let mut online_players = Vec::new();
-        let mut in_game_count = 0usize;
+        let mut lowers: Vec<String> = Vec::new();
         for entry in self.clients.iter() {
             let c = entry.value();
             if !c.verified.load(Ordering::Relaxed) || c.is_closed() {
@@ -2203,9 +2204,13 @@ impl AppState {
             let Some(lower) = c.account_lower() else {
                 continue;
             };
-            if !seen.insert(lower.clone()) {
-                continue;
+            if seen.insert(lower.clone()) {
+                lowers.push(lower);
             }
+        }
+        let mut online_players = Vec::new();
+        let mut in_game_count = 0usize;
+        for lower in lowers {
             let Some(acc) = self.accounts.get_account(&lower) else {
                 continue;
             };

@@ -381,10 +381,45 @@ pub fn is_safe_manifest_path(rel: &str) -> bool {
 }
 
 pub fn valid_p2p_drop_url(url: &str) -> bool {
+    valid_p2p_drop_url_with_hosts(url, &[])
+}
+
+pub fn valid_p2p_drop_url_with_hosts(url: &str, allowed_hosts: &[String]) -> bool {
     static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r#"^https://(([a-z0-9-]+\.)?(uguu\.se|x0\.at|0x0\.st|catbox\.moe|tmpfiles\.org))/[^\s<>"']{1,180}$"#).unwrap()
     });
-    RE.is_match(url)
+    if RE.is_match(url) {
+        return true;
+    }
+    if allowed_hosts.is_empty() || !url.starts_with("https://") || url.len() > 240 {
+        return false;
+    }
+    if url.contains("..")
+        || url.chars().any(|c| c.is_whitespace() || c == '<' || c == '>' || c == '"' || c == '\'' || c == '@')
+    {
+        return false;
+    }
+    let rest = &url["https://".len()..];
+    let Some((authority, path)) = rest.split_once('/') else {
+        return false;
+    };
+    if path.is_empty() {
+        return false;
+    }
+    let host = match authority.split_once(':') {
+        Some((h, port_s)) => {
+            if port_s.is_empty() || !port_s.chars().all(|c| c.is_ascii_digit()) {
+                return false;
+            }
+            match port_s.parse::<u16>() {
+                Ok(p) if p >= 1 => h,
+                _ => return false,
+            }
+        }
+        None => authority,
+    };
+    let host_low = host.to_ascii_lowercase();
+    allowed_hosts.iter().any(|ah| ah.eq_ignore_ascii_case(&host_low))
 }
 
 pub fn token_hash(token: &str) -> String {

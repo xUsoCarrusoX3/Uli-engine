@@ -629,7 +629,7 @@ class OnlineResultsState extends MusicBeatState
 		var curAnim:String = ch.getAnimationName() != null ? ch.getAnimationName() : '';
 		var animChanged:Bool = forceReground || (curAnim != act.lastAnim);
 
-		if (g != null && !ch.isVSliceChar && !ch.isAnimateAtlas)
+		if (g != null && !ch.isVSliceChar)
 		{
 			var sx = Math.abs(ch.scale.x);
 			var sy = Math.abs(ch.scale.y);
@@ -638,10 +638,18 @@ class OnlineResultsState extends MusicBeatState
 				var da = curAnim.length > 0 ? ch.animOffsets.get(curAnim) : null;
 				var ax:Float = da != null ? da[0] : g.idleRawX;
 				var ay:Float = da != null ? da[1] : g.idleRawY;
-				ch.offset.set(
-					g.baseOffX + (ax - g.idleRawX) * sx,
-					g.baseOffY + (ay - g.idleRawY) * sy
-				);
+				if (ch.isAnimateAtlas)
+				{
+					// Character.playAnim resets offset to unscaled animOffsets; keep atlas offset scaled around origin (0, 0).
+					ch.offset.set(ax * sx, ay * sy);
+				}
+				else
+				{
+					ch.offset.set(
+						g.baseOffX + (ax - g.idleRawX) * sx,
+						g.baseOffY + (ay - g.idleRawY) * sy
+					);
+				}
 			}
 		}
 		else if (animChanged && ch.isVSliceChar && ch.isAnimateAtlas)

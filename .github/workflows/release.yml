@@ -197,10 +197,10 @@ jobs:
       - uses: krdlab/setup-haxe@v2
         with:
           haxe-version: ${{ env.HAXE_VERSION }}
-      - name: Install ffmpeg
+      - name: Install ffmpeg & pngquant
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends ffmpeg
+          sudo apt-get install -y --no-install-recommends ffmpeg pngquant
       - name: Install Android SDK 33 & NDK r21e
         shell: bash
         run: |
@@ -333,6 +333,7 @@ jobs:
           cp -f "$RAW_APK" dist/android/UliEngine.apk
           python3 tools/optimize_apk.py dist/android/UliEngine.apk
           ls -lh dist/android/UliEngine.apk
+          python3 -c 'import os, sys; p = "dist/android/UliEngine.apk"; sz = os.path.getsize(p); print(f"APK size: {sz} bytes ({sz/1e6:.2f} MB / {sz/1048576:.2f} MiB)"); sz <= 249_990_000 or sys.exit(f"ERROR: APK exceeds 249.99 MB limit ({sz} bytes)")'
       - uses: actions/upload-artifact@v7
         with:
           name: release-android

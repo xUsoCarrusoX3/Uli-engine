@@ -334,6 +334,8 @@ class OnlineManager
 	public static var wtTicket(default, null):String = '';
 	public static var wtCertSha256(default, null):String = '';
 	static var _guestDeferredP2PTid:String = '';
+	static var _deferredPeerSkinP2PTids:Map<String, Bool> = new Map();
+	static var _skinFallbackToP2P:Map<String, Void->Void> = new Map();
 
 	public static inline function getEffectivePingMs():Int
 	{
@@ -349,6 +351,8 @@ class OnlineManager
 		wtCertSha256 = '';
 		edgePingMs = 0;
 		_guestDeferredP2PTid = '';
+		_deferredPeerSkinP2PTids.clear();
+		_skinFallbackToP2P.clear();
 		OnlineCloudDrop.clearServerPolicy();
 		OnlineWtClient.disconnect();
 	}
@@ -374,8 +378,62 @@ class OnlineManager
 			if (!isReady) edgePingMs = 0;
 			if (connected) sendJson({t: 'wtReady', ready: isReady});
 		};
+		OnlineWtClient.onJsonDatagram = handleWtGameplayDatagram;
 		if (wtEndpoint.length > 0 && OnlineWtClient.isSupported())
 			OnlineWtClient.connect(wtEndpoint, wtTicket, wtCertSha256);
+	}
+
+	static var _wtRecentEvents:Array<{k:String, at:Float}> = [];
+
+	static function isDuplicateGameplayEvent(msg:Dynamic):Bool
+	{
+		if (msg == null || msg.t == null || msg.from == null) return false;
+		var key = Std.string(msg.t) + '|' + Std.string(msg.from) + '|' + Std.string(msg.time) + '|' + Std.string(msg.data) + '|' + (msg.sus == true ? '1' : '0');
+		var now = haxe.Timer.stamp();
+		while (_wtRecentEvents.length > 0 && (now - _wtRecentEvents[0].at) > 2.0)
+			_wtRecentEvents.shift();
+		for (ev in _wtRecentEvents)
+			if (ev.k == key) return true;
+		_wtRecentEvents.push({k: key, at: now});
+		if (_wtRecentEvents.length > 32) _wtRecentEvents.shift();
+		return false;
+	}
+
+	static function sendGameplayDatagram(payload:Dynamic):Void
+	{
+		if (isLanMode || !OnlineWtClient.connected || wtEndpoint.length == 0 || myId.length == 0 || payload == null)
+			return;
+		payload.from = myId;
+		OnlineWtClient.sendJsonDatagram(payload);
+	}
+
+	static function handleWtGameplayDatagram(msg:Dynamic):Void
+	{
+		if (!connected || isLanMode || room == null || room.members == null || msg == null || msg.t == null || msg.from == null)
+			return;
+		var t = Std.string(msg.t);
+		if (t != 'noteHit' && t != 'noteMiss' && t != 'strumPlay' && t != 'charPlay')
+			return;
+		var fromId = Std.string(msg.from).trim();
+		if (fromId.length == 0 || fromId == myId)
+			return;
+		var member:OnlinePlayer = null;
+		for (m in room.members)
+		{
+			if (m != null && m.id == fromId)
+			{
+				member = m;
+				break;
+			}
+		}
+		if (member == null || member.isSpectator)
+			return;
+		if (t == 'charPlay' && msg.anim != null && Std.string(msg.anim).startsWith('__mech_'))
+			return;
+		msg.from = fromId;
+		msg.bfSide = member.bfSide;
+		msg.slotIndex = member.slotIndex;
+		handleDecodedMessage(msg);
 	}
 	public static var serverOnlineCount(default, null):Int = 0;
 	public static var serverRoomCount(default, null):Int = 0;
@@ -4299,13 +4357,14 @@ class OnlineManager
 			if (special) payload.special = true;
 		}
 		sendJson(payload);
+		sendGameplayDatagram(payload);
 	}
 
 	public static function sendNoteMiss(strumTime:Float, noteData:Int, isSustain:Bool, score:Int, misses:Int, acc:Float)
 	{
 		if (!isInMatch() || isPassiveSpectator()) return;
 		updateLocalLiveScore(score, misses, acc);
-		sendJson({
+		var payload:Dynamic = {
 			t: 'noteMiss',
 			time: strumTime,
 			data: noteData,
@@ -4314,19 +4373,25 @@ class OnlineManager
 			misses: misses,
 			acc: acc,
 			fps: _lastSentFps
-		});
+		};
+		sendJson(payload);
+		sendGameplayDatagram(payload);
 	}
 
 	public static function sendStrumPlay(anim:String, data:Int, reset:Float = 0)
 	{
 		if (!isInMatch() || isPassiveSpectator()) return;
-		sendJson({t: 'strumPlay', anim: anim, data: data, reset: reset});
+		var payload:Dynamic = {t: 'strumPlay', anim: anim, data: data, reset: reset};
+		sendJson(payload);
+		sendGameplayDatagram(payload);
 	}
 
 	public static function sendCharPlay(anim:String, isGF:Bool = false, special:Bool = false)
 	{
 		if (!isInMatch() || isPassiveSpectator()) return;
-		sendJson({t: 'charPlay', anim: anim, gf: isGF, special: special});
+		var payload:Dynamic = {t: 'charPlay', anim: anim, gf: isGF, special: special};
+		sendJson(payload);
+		sendGameplayDatagram(payload);
 	}
 
 	public static function sendClockSync(canonicalSongPos:Float)
@@ -5211,6 +5276,11 @@ class OnlineManager
 	{
 		var msg:Dynamic = null;
 		try { msg = Json.parse(raw); } catch (_:Dynamic) { return; }
+		handleDecodedMessage(msg);
+	}
+
+	static function handleDecodedMessage(msg:Dynamic)
+	{
 		if (msg == null || msg.t == null) return;
 
 		var t = Std.string(msg.t);
@@ -6265,7 +6335,13 @@ class OnlineManager
 				}
 				if (tid.length > 0 && eps.length > 0)
 				{
-					if (_guestDeferredP2PTid == tid)
+					if (_deferredPeerSkinP2PTids.exists(tid))
+					{
+						_deferredPeerSkinP2PTids.remove(tid);
+						OnlineModSync.addTransferLog('[NetPolicy] Skin host paso a P2P directo ($tid) -> abriendo sesion recv');
+						startPeerSkinP2PRecv(tid, eps);
+					}
+					else if (_guestDeferredP2PTid == tid)
 					{
 						_guestDeferredP2PTid = '';
 						OnlineModSync.addTransferLog('[NetPolicy] Host paso a P2P directo ($tid) -> abriendo sesion guest');
@@ -6303,7 +6379,19 @@ class OnlineManager
 			case 'p2pFallback':
 				#if sys
 				var tid:String = msg.transferId != null ? Std.string(msg.transferId) : '';
-				if (tid.length > 0) OnlineP2PTransfer.onPeerFallback(tid);
+				if (tid.length > 0)
+				{
+					var skinFb = _skinFallbackToP2P.get(tid);
+					if (skinFb != null)
+					{
+						_skinFallbackToP2P.remove(tid);
+						skinFb();
+					}
+					else
+					{
+						OnlineP2PTransfer.onPeerFallback(tid);
+					}
+				}
 				#end
 
 			case 'voiceSpeak':
@@ -6335,6 +6423,7 @@ class OnlineManager
 				var totParts:Int = msg.totalParts != null ? Std.int(msg.totalParts) : 0;
 				if (tid.length > 0 && _activePeerSkinRecvs.exists(tid))
 				{
+					_deferredPeerSkinP2PTids.remove(tid);
 					if (OnlineCloudDrop.isAllowedDropUrl(dropUrl))
 					{
 						OnlineP2PTransfer.cancelSession(tid);
@@ -6435,10 +6524,12 @@ class OnlineManager
 				#if sys
 				var tid = msg.transferId != null ? Std.string(msg.transferId) : '';
 				var cancelReason = msg.reason != null ? Std.string(msg.reason) : '';
+				if (tid.length > 0) _skinFallbackToP2P.remove(tid);
 				if (tid.length > 0 && _activePeerSkinRecvs.exists(tid))
 				{
 					var skinRec = _activePeerSkinRecvs.get(tid);
 					_activePeerSkinRecvs.remove(tid);
+					_deferredPeerSkinP2PTids.remove(tid);
 					OnlineP2PTransfer.cancelSession(tid);
 					if (skinRec != null && skinRec.ownerId != null && skinRec.ownerId.length > 0 && skinRec.skinKey != null && skinRec.skinKey.length > 0)
 					{
@@ -6630,10 +6721,12 @@ class OnlineManager
 				if (onRemoteFpsUpdate != null) onRemoteFpsUpdate();
 
 			case 'noteHit':
+				if (isDuplicateGameplayEvent(msg)) return;
 				updateRemoteLiveScore(msg);
 				if (onRemoteNoteHit != null) onRemoteNoteHit(msg);
 
 			case 'noteMiss':
+				if (isDuplicateGameplayEvent(msg)) return;
 				updateRemoteLiveScore(msg);
 				if (onRemoteNoteMiss != null) onRemoteNoteMiss(msg);
 
@@ -8626,6 +8719,59 @@ class OnlineManager
 		return frames;
 	}
 
+	static function uploadPeerSkinViaDrop(tid:String, filesCopy:Array<{rel:String, abs:String, s:Int, c:String}>, ?onlyKey:String = null, ?onFailed:Void->Void = null)
+	{
+		sys.thread.Thread.create(function()
+		{
+			var tmpPath = mobile.StorageUtil.getModsCacheDirectory() + '_peer_skin_tmp_' + tid + '.bin';
+			var url:String = null;
+			try
+			{
+				var frames = buildPeerSkinFrames(filesCopy);
+				var out = sys.io.File.write(tmpPath, true);
+				for (fr in frames)
+				{
+					var hdr = Bytes.alloc(4);
+					hdr.set(0, (fr.length >> 24) & 0xFF);
+					hdr.set(1, (fr.length >> 16) & 0xFF);
+					hdr.set(2, (fr.length >> 8) & 0xFF);
+					hdr.set(3, fr.length & 0xFF);
+					out.writeFullBytes(hdr, 0, 4);
+					out.writeFullBytes(fr, 0, fr.length);
+				}
+				out.close();
+				url = OnlineCloudDrop.uploadBundleFile(tmpPath, null, null, null, onlyKey);
+				try { if (sys.FileSystem.exists(tmpPath)) sys.FileSystem.deleteFile(tmpPath); } catch (_:Dynamic) {}
+			}
+			catch (_:Dynamic)
+			{
+				try { if (sys.FileSystem.exists(tmpPath)) sys.FileSystem.deleteFile(tmpPath); } catch (_:Dynamic) {}
+			}
+			if (url != null && url.length > 0)
+			{
+				runOnMain(function()
+				{
+					if (connected) sendJson({t: 'p2pDropUrl', transferId: tid, url: url, partIdx: 0, totalParts: 1});
+				});
+			}
+			else if (onFailed != null)
+			{
+				runOnMain(function()
+				{
+					_skinFallbackToP2P.remove(tid);
+					if (connected) onFailed();
+				});
+			}
+			else
+			{
+				runOnMain(function()
+				{
+					_skinFallbackToP2P.remove(tid);
+				});
+			}
+		});
+	}
+
 	static function handlePeerSkinSend(msg:Dynamic)
 	{
 		var tid:String = msg.transferId != null ? Std.string(msg.transferId).trim() : '';
@@ -8633,86 +8779,81 @@ class OnlineManager
 		if (tid.length == 0 || skinKey.length == 0 || skinKey != _localPeerSkinKey || _localPeerSkinFiles.length == 0) return;
 
 		var filesCopy = _localPeerSkinFiles.copy();
-		var localIps:Array<String> = [];
-		try
+		var runSkinP2P = function()
 		{
-			for (iface in LanDiscovery.getLocalInterfaces())
-				if (iface != null && iface.ip != null && iface.ip.length > 0) localIps.push(iface.ip);
-		}
-		catch (_:Dynamic) {}
+			var localIps:Array<String> = [];
+			try
+			{
+				for (iface in LanDiscovery.getLocalInterfaces())
+					if (iface != null && iface.ip != null && iface.ip.length > 0) localIps.push(iface.ip);
+			}
+			catch (_:Dynamic) {}
 
-		OnlineP2PTransfer.startSession(tid, true, localIps,
-			function(eps)
-			{
-				runOnMain(function()
+			OnlineP2PTransfer.startSession(tid, true, localIps,
+				function(eps)
 				{
-					if (connected) sendJson({t: 'p2pOffer', transferId: tid, endpoints: eps});
-				});
-			},
-			function(ok, sess)
-			{
-				if (ok && sess != null)
-				{
-					sys.thread.Thread.create(function()
+					runOnMain(function()
 					{
-						try
-						{
-							var frames = buildPeerSkinFrames(filesCopy);
-							for (fr in frames)
-							{
-								if (sess.closed) break;
-								sess.sendFrame(fr);
-							}
-							Sys.sleep(0.45);
-						}
-						catch (_:Dynamic) {}
-						runOnMain(function()
-						{
-							if (connected) sendJson({t: 'modComplete', transferId: tid});
-						});
+						if (connected) sendJson({t: 'p2pOffer', transferId: tid, endpoints: eps});
 					});
-				}
-				else
+				},
+				function(ok, sess)
 				{
-					// P2P failed -> fall back to cloud drop upload (same allowed drop hosts)
-					sys.thread.Thread.create(function()
+					if (ok && sess != null)
 					{
-						var tmpPath = mobile.StorageUtil.getModsCacheDirectory() + '_peer_skin_tmp_' + tid + '.bin';
-						try
+						sys.thread.Thread.create(function()
 						{
-							var frames = buildPeerSkinFrames(filesCopy);
-							var out = sys.io.File.write(tmpPath, true);
-							for (fr in frames)
+							try
 							{
-								var hdr = Bytes.alloc(4);
-								hdr.set(0, (fr.length >> 24) & 0xFF);
-								hdr.set(1, (fr.length >> 16) & 0xFF);
-								hdr.set(2, (fr.length >> 8) & 0xFF);
-								hdr.set(3, fr.length & 0xFF);
-								out.writeFullBytes(hdr, 0, 4);
-								out.writeFullBytes(fr, 0, fr.length);
-							}
-							out.close();
-							var url = OnlineCloudDrop.uploadBundleFile(tmpPath);
-							try { sys.FileSystem.deleteFile(tmpPath); } catch (_:Dynamic) {}
-							if (url != null && url.length > 0)
-							{
-								runOnMain(function()
+								var frames = buildPeerSkinFrames(filesCopy);
+								for (fr in frames)
 								{
-									if (connected) sendJson({t: 'p2pDropUrl', transferId: tid, url: url, partIdx: 0, totalParts: 1});
-								});
+									if (sess.closed) break;
+									sess.sendFrame(fr);
+								}
+								Sys.sleep(0.45);
 							}
-						}
-						catch (_:Dynamic)
-						{
-							try { if (sys.FileSystem.exists(tmpPath)) sys.FileSystem.deleteFile(tmpPath); } catch (_:Dynamic) {}
-						}
-					});
-				}
-			},
-			null,
-			true
-		);
+							catch (_:Dynamic) {}
+							runOnMain(function()
+							{
+								if (connected) sendJson({t: 'modComplete', transferId: tid});
+							});
+						});
+					}
+					else
+					{
+						// P2P failed -> fall back to cloud drop upload (same allowed drop hosts)
+						uploadPeerSkinViaDrop(tid, filesCopy, null, null);
+					}
+				},
+				null,
+				true
+			);
+		};
+
+		if (serverTransferPolicy == 'edge_only')
+		{
+			OnlineModSync.addTransferLog('[NetPolicy] Skin solo por edge -> ${OnlineCloudDrop.dynamicRelayUrl}');
+			uploadPeerSkinViaDrop(tid, filesCopy, 'server_edge', null);
+		}
+		else if (serverTransferPolicy == 'edge_first' && OnlineCloudDrop.dynamicRelayUrl.length > 0 && !OnlineCloudDrop.isHostCooledDown('server_edge'))
+		{
+			OnlineModSync.addTransferLog('[NetPolicy] Skin edge primero -> ${OnlineCloudDrop.dynamicRelayUrl} (fallback P2P)');
+			var p2pStarted = false;
+			var triggerSkinP2P = function()
+			{
+				if (p2pStarted) return;
+				p2pStarted = true;
+				_skinFallbackToP2P.remove(tid);
+				runSkinP2P();
+			};
+			_skinFallbackToP2P.set(tid, triggerSkinP2P);
+			uploadPeerSkinViaDrop(tid, filesCopy, 'server_edge', triggerSkinP2P);
+		}
+		else
+		{
+			runSkinP2P();
+		}
 	}
 
 	static function ensureParentDirForFile(absPath:String)
@@ -8793,6 +8934,7 @@ class OnlineManager
 			runOnMain(function()
 			{
 				_activePeerSkinRecvs.remove(tid);
+				_deferredPeerSkinP2PTids.remove(tid);
 				OnlineP2PTransfer.cancelSession(tid);
 				OnlineCharPreviewUtil.invalidateSkinSourceCache();
 				if (rec.ownerId != null && rec.ownerId.length > 0)
@@ -8806,25 +8948,8 @@ class OnlineManager
 		}
 	}
 
-	static function handlePeerSkinRecv(msg:Dynamic)
+	static function startPeerSkinP2PRecv(tid:String, ?initialEps:Array<OnlineP2PTransfer.P2PEndpoint>)
 	{
-		var tid:String = msg.transferId != null ? Std.string(msg.transferId).trim() : '';
-		var hostId:String = msg.hostId != null ? Std.string(msg.hostId).trim() : '';
-		var skinKey:String = msg.skinKey != null ? Std.string(msg.skinKey).trim() : '';
-		var skin:String = msg.skin != null ? Std.string(msg.skin).trim() : '';
-		if (tid.length == 0 || skinKey.length == 0) return;
-
-		_activePeerSkinRecvs.set(tid, {
-			ownerId: hostId,
-			skinKey: skinKey,
-			skin: skin,
-			filesBuf: new Map(),
-			filesExpectedSize: new Map(),
-			done: false
-		});
-		sendClientPresenceFlags(true);
-		backend.DebugTrace.code('ONL:SKIN_RX_START', 'tid=' + tid + ' owner=' + hostId + ' skin=' + skin);
-
 		var localIps:Array<String> = [];
 		try
 		{
@@ -8858,20 +8983,84 @@ class OnlineManager
 			},
 			true
 		);
+		if (initialEps != null && initialEps.length > 0)
+			OnlineP2PTransfer.onPeerEndpoints(tid, initialEps);
+	}
+
+	static function handlePeerSkinRecv(msg:Dynamic)
+	{
+		var tid:String = msg.transferId != null ? Std.string(msg.transferId).trim() : '';
+		var hostId:String = msg.hostId != null ? Std.string(msg.hostId).trim() : '';
+		var skinKey:String = msg.skinKey != null ? Std.string(msg.skinKey).trim() : '';
+		var skin:String = msg.skin != null ? Std.string(msg.skin).trim() : '';
+		if (tid.length == 0 || skinKey.length == 0) return;
+
+		_activePeerSkinRecvs.set(tid, {
+			ownerId: hostId,
+			skinKey: skinKey,
+			skin: skin,
+			filesBuf: new Map(),
+			filesExpectedSize: new Map(),
+			done: false
+		});
+		sendClientPresenceFlags(true);
+		backend.DebugTrace.code('ONL:SKIN_RX_START', 'tid=' + tid + ' owner=' + hostId + ' skin=' + skin);
+
+		if (serverTransferPolicy == 'edge_only')
+		{
+			OnlineModSync.addTransferLog('[NetPolicy] Esperando skin por edge ($tid)...');
+			return;
+		}
+		if (serverTransferPolicy == 'edge_first' && OnlineCloudDrop.dynamicRelayUrl.length > 0)
+		{
+			_deferredPeerSkinP2PTids.set(tid, true);
+			OnlineModSync.addTransferLog('[NetPolicy] Esperando skin por edge primero ($tid; P2P listo si falla)...');
+			return;
+		}
+		startPeerSkinP2PRecv(tid);
 	}
 
 	static function downloadPeerSkinDropUrl(tid:String, url:String)
 	{
 		sys.thread.Thread.create(function()
 		{
+			var ok = false;
 			try
 			{
-				OnlineCloudDrop.downloadAndFeed(url, function(frame:Bytes)
+				ok = OnlineCloudDrop.downloadAndFeed(url, function(frame:Bytes)
 				{
 					feedPeerSkinFrame(tid, frame);
 				}, function() return !_activePeerSkinRecvs.exists(tid));
 			}
-			catch (_:Dynamic) {}
+			catch (_:Dynamic)
+			{
+				ok = false;
+			}
+			if (!ok)
+			{
+				runOnMain(function()
+				{
+					var rec = _activePeerSkinRecvs.get(tid);
+					if (rec != null && !rec.done)
+					{
+						OnlineCloudDrop.markProviderBlocked(url);
+						if (serverTransferPolicy == 'edge_only')
+						{
+							_activePeerSkinRecvs.remove(tid);
+							_deferredPeerSkinP2PTids.remove(tid);
+							sendClientPresenceFlags(true);
+						}
+						else
+						{
+							// Reset partial buffers and ask sender to fall back to direct P2P.
+							rec.filesBuf.clear();
+							rec.filesExpectedSize.clear();
+							_deferredPeerSkinP2PTids.set(tid, true);
+							if (connected) sendJson({t: 'p2pFallback', transferId: tid});
+						}
+					}
+				});
+			}
 		});
 	}
 	#end

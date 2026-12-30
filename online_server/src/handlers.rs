@@ -3633,7 +3633,8 @@ fn handle_p2p_drop_url(state: &Arc<AppState>, client: &Arc<Client>, msg: &Value)
         return;
     };
     let url = msg.get("url").and_then(Value::as_str).unwrap_or("").trim();
-    if !util::valid_p2p_drop_url(url) {
+    let allowed_drop_hosts = state.wt_cfg.read().net_policy.allowed_drop_hosts.clone();
+    if !util::valid_p2p_drop_url_with_hosts(url, &allowed_drop_hosts) {
         return;
     }
     let part_idx = msg.get("partIdx").and_then(Value::as_i64).unwrap_or(0);
