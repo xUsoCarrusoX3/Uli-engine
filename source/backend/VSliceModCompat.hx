@@ -4926,6 +4926,11 @@ class VSliceModCompat
 		}
 		return null;
 	}
+	#else
+	public static function loadDiskAnimateAtlas(relDir:String, ?extraModRoot:String = null):{graphic:flixel.graphics.FlxGraphic, spritemap:String, animJson:String}
+	{
+		return null;
+	}
 	#end
 
 	static function parseVec2(v:Dynamic, defX:Float, defY:Float):Array<Float>

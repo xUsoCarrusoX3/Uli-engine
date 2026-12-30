@@ -114,7 +114,11 @@ class LuaUtils
 		try {
 			Reflect.setProperty(instance, variable, coerced);
 		} catch (e:Dynamic) {
+			#if LUA_ALLOWED
 			FunkinLua.luaTrace('setProperty($variable): failed ($e)', false, false, FlxColor.RED);
+			#else
+			trace('setProperty($variable): failed ($e)');
+			#end
 		}
 		return coerced;
 	}

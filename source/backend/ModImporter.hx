@@ -399,6 +399,8 @@ class ModImporter
 	{
 		// desktop reads directly from the user-selected file; never delete it
 	}
+	#else
+	public static function cleanupCachedArchive(archivePath:String) {}
 	#end
 
 	public static function cleanupPreview(info:ModImportInfo)

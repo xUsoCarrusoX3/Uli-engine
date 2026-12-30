@@ -66,6 +66,7 @@ class HScript extends Iris
 			#end
 		}
 	}
+	#end
 
 	static final _ONLINE_BLOCKED_PREFIXES:Array<String> = [
 		'sys.', 'cpp.', 'haxe.net.', 'openfl.net.', 'openfl.desktop.', 'openfl.filesystem.',
@@ -154,6 +155,7 @@ class HScript extends Iris
 		return changed ? lines.join('\n') : code;
 	}
 
+	#if LUA_ALLOWED
 	public static function initHaxeModuleCode(parent:FunkinLua, code:String, ?varsToBring:Any = null)
 	{
 		code = sanitizeHaxeShaderSyntax(code);

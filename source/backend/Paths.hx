@@ -2668,6 +2668,18 @@ class Paths
 		var resolved:String = resolveModRelativePath(key);
 		return resolved != null ? resolved : mods(key);
 	}
+	#else
+	inline static public function mods(key:String = ''):String
+		return '';
+
+	static public function modFolders(key:String):String
+		return '';
+
+	public static function resolveCaseInsensitiveInRoot(rootDir:String, relKey:String):String
+		return null;
+
+	public static function resolveModRelativePathForFolder(modDir:String, key:String, useOnlineState:Bool = true):String
+		return null;
 	#end
 
 	#if flxanimate

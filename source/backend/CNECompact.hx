@@ -6603,8 +6603,10 @@ class CneHScriptClassAlias {
 			'funkin.backend.MusicBeatTransition' => CneMusicBeatTransition,
 			'TransitionType' => CneTransitionType,
 			'flixel.addons.transition.TransitionType' => CneTransitionType,
+			#if VIDEOS_ALLOWED
 			'FlxVideoSprite' => FlxVideoSprite,
 			'hxvlc.flixel.FlxVideoSprite' => FlxVideoSprite,
+			#end
 			'StrumLine' => CneStrumLine,
 			'funkin.game.StrumLine' => CneStrumLine,
 			'codename.game.StrumLine' => CneStrumLine,
@@ -8644,7 +8646,9 @@ class CneHScript {
 		interp.variables.set('NdllUtil', CneNdllUtil);
 		interp.variables.set('MusicBeatTransition', CneMusicBeatTransition);
 		interp.variables.set('TransitionType', CneTransitionType);
+		#if VIDEOS_ALLOWED
 		interp.variables.set('FlxVideoSprite', FlxVideoSprite);
+		#end
 		interp.variables.set('Note', CneNote);
 		interp.variables.set('Strum', CneStrum);
 		interp.variables.set('StrumLine', CneStrumLine);

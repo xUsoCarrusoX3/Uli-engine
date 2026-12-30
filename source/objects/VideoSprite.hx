@@ -381,5 +381,9 @@ class VideoSprite extends FlxSpriteGroup {
 		videoSprite?.resume();
 	}
 	public function pause() videoSprite?.pause();
+	#else
+	public function skipCutsceneNow() {}
+	public function resume() {}
+	public function pause() {}
 	#end
 }
