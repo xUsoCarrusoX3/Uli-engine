@@ -264,7 +264,7 @@ async fn handle_hello(state: Arc<AppState>, client: Arc<Client>, msg: Value) {
     let cur_acc = client
         .account_lower()
         .and_then(|l| state.accounts.get_account(&l));
-    let (wt_ep, _, wt_cert) = state.wt_join_fields("", "");
+    let (wt_ep, wt_ticket, wt_cert) = state.wt_join_fields("__lobby__", &client.id);
     let mut welcome = json!({
         "t": "welcome",
         "id": client.id,
@@ -281,6 +281,9 @@ async fn handle_hello(state: Arc<AppState>, client: Arc<Client>, msg: Value) {
     });
     if let Some(ep) = wt_ep {
         welcome["wtEndpoint"] = json!(ep);
+    }
+    if let Some(tk) = wt_ticket {
+        welcome["wtTicket"] = json!(tk);
     }
     if let Some(ch) = wt_cert {
         welcome["wtCertSha256"] = json!(ch);
