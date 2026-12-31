@@ -813,6 +813,11 @@ class PlayState extends MusicBeatState
 	var _onlineStrumsLocked:Bool = false;
 	var _onlineCanonicalCapturedPost:Bool = false;
 	var _onlineLockAnimT:Float = 0;
+	var _lastDynOppStrum0:StrumNote = null;
+	var _lastDynPlrStrum0:StrumNote = null;
+	var _lastDynOppStrumLen:Int = 0;
+	var _lastDynPlrStrumLen:Int = 0;
+	var _onlineOppMidSwapTimer:Float = 0;
 	var _onlineHudStartX:Float = 0;
 	var _onlineHudStartY:Float = 0;
 	var _onlineHudStartAngle:Float = 0;
@@ -9262,10 +9267,194 @@ class PlayState extends MusicBeatState
 		return (!anyVisOnScreen && cnt >= 2 && (mxX - mnX) < 32.0 && (mxY - mnY) < 32.0);
 	}
 
+	function refreshOnlineCanonicalStrumsFromLive()
+	{
+		if (onlineCanonicalStrums == null || opponentStrums == null || playerStrums == null) return;
+		var localIsBf:Bool = onlinePlaysAsBF();
+		onlineCanonicalStrums.clear();
+		for (st in opponentStrums.members)
+		{
+			if (st == null || !st.exists) continue;
+			onlineCanonicalStrums.set(st, {
+				x: st.x, y: st.y,
+				scaleX: Math.max(0.25, Math.abs(st.scale.x)),
+				scaleY: Math.max(0.25, Math.abs(st.scale.y)),
+				w: Math.max(24.0, st.width), h: Math.max(24.0, st.height),
+				alpha: st.alpha, downScroll: st.downScroll, direction: st.direction,
+				isLocal: !localIsBf
+			});
+		}
+		for (st in playerStrums.members)
+		{
+			if (st == null || !st.exists) continue;
+			onlineCanonicalStrums.set(st, {
+				x: st.x, y: st.y,
+				scaleX: Math.max(0.25, Math.abs(st.scale.x)),
+				scaleY: Math.max(0.25, Math.abs(st.scale.y)),
+				w: Math.max(24.0, st.width), h: Math.max(24.0, st.height),
+				alpha: st.alpha, downScroll: st.downScroll, direction: st.direction,
+				isLocal: localIsBf
+			});
+		}
+	}
+
+	function swapOnlineOppMiddleScrollLayout():Bool
+	{
+		if (opponentStrums == null || playerStrums == null) return false;
+		var n:Int = opponentStrums.length;
+		if (n <= 0 || playerStrums.length != n) return false;
+		var o0 = opponentStrums.members[0];
+		var p0 = playerStrums.members[0];
+		if (o0 == null || p0 == null) return false;
+		if (!(o0.alpha <= 0.45 && p0.alpha >= 0.85)) return false;
+		for (i in 0...n)
+		{
+			var os = opponentStrums.members[i];
+			var ps = playerStrums.members[i];
+			if (os == null || ps == null) continue;
+			FlxTween.cancelTweensOf(os);
+			FlxTween.cancelTweensOf(ps);
+			var tx:Float = os.x; os.x = ps.x; ps.x = tx;
+			var ta:Float = os.alpha; os.alpha = ps.alpha; ps.alpha = ta;
+		}
+		return true;
+	}
+
+	function syncOnlineRebuiltStrums(elapsed:Float)
+	{
+		if (!isOnlineMatch() || opponentStrums == null || playerStrums == null) return;
+		var oLen:Int = opponentStrums.length;
+		var pLen:Int = playerStrums.length;
+		if (oLen <= 0 || pLen <= 0) return;
+		var o0:StrumNote = opponentStrums.members[0];
+		var p0:StrumNote = playerStrums.members[0];
+		var changed:Bool = (o0 != _lastDynOppStrum0 || p0 != _lastDynPlrStrum0 || oLen != _lastDynOppStrumLen || pLen != _lastDynPlrStrumLen);
+		if (changed)
+		{
+			var wasInit:Bool = (_lastDynOppStrum0 != null || _lastDynPlrStrum0 != null);
+			_lastDynOppStrum0 = o0;
+			_lastDynPlrStrum0 = p0;
+			_lastDynOppStrumLen = oLen;
+			_lastDynPlrStrumLen = pLen;
+			if (wasInit && oLen == pLen)
+			{
+				if (!onlinePlaysAsBF() && ClientPrefs.data.middleScroll && onlineForcedSingleSide == 0)
+				{
+					swapOnlineOppMiddleScrollLayout();
+					_onlineOppMidSwapTimer = 0.45;
+				}
+				refreshOnlineCanonicalStrumsFromLive();
+			}
+		}
+		if (_onlineOppMidSwapTimer > 0)
+		{
+			_onlineOppMidSwapTimer = Math.max(0, _onlineOppMidSwapTimer - elapsed);
+			if (!onlinePlaysAsBF() && ClientPrefs.data.middleScroll && onlineForcedSingleSide == 0)
+			{
+				if (swapOnlineOppMiddleScrollLayout())
+					refreshOnlineCanonicalStrumsFromLive();
+				else if (_onlineOppMidSwapTimer <= 0)
+					refreshOnlineCanonicalStrumsFromLive();
+			}
+		}
+	}
+
+	function handleOnlineOppDynamicKeys()
+	{
+		if (!isOnlineMatch() || onlinePlaysAsBF() || _isWatchingReplay || cpuControlled || paused || inCutscene || !startedCountdown || !generatedMusic || endingSong) return;
+		if (opponentStrums == null || opponentStrums.length <= 0 || opponentStrums.length == 4) return;
+		if (strumsBlocked == null || strumsBlocked.length == 0 || strumsBlocked[0] != true) return;
+		var localCh = getLocalChar();
+		if (localCh != null && localCh.stunned) return;
+		var kc:Int = opponentStrums.length;
+		var hasTouch:Bool = (mobile.TouchHitbox.current != null);
+		var fallback10:Array<FlxKey> = [FlxKey.A, FlxKey.S, FlxKey.D, FlxKey.F, FlxKey.G, FlxKey.H, FlxKey.J, FlxKey.K, FlxKey.L, FlxKey.SEMICOLON];
+		for (i in 0...kc)
+		{
+			var jp = false;
+			var pr = false;
+			var jr = false;
+			if (hasTouch)
+			{
+				var act:String = (kc <= 9) ? ((kc - 1) + '_key_' + i) : ('codename_lane_' + i);
+				var alt:String = 'codename_lane_' + i;
+				if (mobile.TouchHitbox.current.isJustPressed(act) || (act != alt && mobile.TouchHitbox.current.isJustPressed(alt))) jp = true;
+				if (mobile.TouchHitbox.current.isPressed(act) || (act != alt && mobile.TouchHitbox.current.isPressed(alt))) pr = true;
+				if (mobile.TouchHitbox.current.isJustReleased(act) || (act != alt && mobile.TouchHitbox.current.isJustReleased(alt))) jr = true;
+			}
+			var binds:Array<FlxKey> = ClientPrefs.keyBinds.get((kc - 1) + '_key_' + i);
+			if (binds != null)
+			{
+				for (fk in binds)
+				{
+					if (fk == NONE || cast(fk, Int) < 0) continue;
+					if (!jp && FlxG.keys.checkStatus(fk, JUST_PRESSED)) jp = true;
+					if (!pr && FlxG.keys.checkStatus(fk, PRESSED)) pr = true;
+					if (!jr && FlxG.keys.checkStatus(fk, JUST_RELEASED)) jr = true;
+				}
+			}
+			else if (kc == 10 && i < fallback10.length)
+			{
+				var fk10:FlxKey = fallback10[i];
+				if (!jp && FlxG.keys.checkStatus(fk10, JUST_PRESSED)) jp = true;
+				if (!pr && FlxG.keys.checkStatus(fk10, PRESSED)) pr = true;
+				if (!jr && FlxG.keys.checkStatus(fk10, JUST_RELEASED)) jr = true;
+			}
+			if (jp)
+			{
+				var lastT:Float = Conductor.songPosition;
+				if (Conductor.songPosition >= 0 && FlxG.sound.music != null) Conductor.songPosition = FlxG.sound.music.time + Conductor.offset;
+				var cands:Array<Note> = [];
+				for (n in notes.members)
+				{
+					if (n != null && n.exists && !n.isSustainNote && n.canBeHit && isLocalNote(n) && !n.tooLate && !n.wasGoodHit && !n.blockHit && n.noteData == i)
+						cands.push(n);
+				}
+				if (cands.length > 0)
+				{
+					cands.sort(function(a:Note, b:Note):Int {
+						if (a.lowPriority != b.lowPriority) return a.lowPriority ? 1 : -1;
+						return (a.strumTime < b.strumTime) ? -1 : ((a.strumTime > b.strumTime) ? 1 : 0);
+					});
+					var fn:Note = cands[0];
+					if (cands.length > 1 && cands[1].noteData == fn.noteData && Math.abs(cands[1].strumTime - fn.strumTime) < 1.0)
+						invalidateNote(cands[1]);
+					goodNoteHit(fn);
+				}
+				Conductor.songPosition = lastT;
+				var spr = opponentStrums.members[i];
+				if (spr != null && (spr.animation.curAnim == null || spr.animation.curAnim.name != 'confirm'))
+				{
+					spr.playAnim('pressed');
+					spr.resetAnim = 0;
+				}
+			}
+			if (pr && notes.length > 0)
+			{
+				for (n in notes.members)
+				{
+					if (n == null || !n.exists || !n.isSustainNote || !n.canBeHit || !isLocalNote(n) || n.tooLate || n.wasGoodHit || n.blockHit || n.noteData != i) continue;
+					if (guitarHeroSustains && (n.parent == null || !n.parent.wasGoodHit)) continue;
+					goodNoteHit(n);
+				}
+			}
+			if (jr)
+			{
+				var sprR = opponentStrums.members[i];
+				if (sprR != null)
+				{
+					sprR.playAnim('static');
+					sprR.resetAnim = 0;
+				}
+			}
+		}
+	}
+
 	function updateOnlineFairPlayGuard(elapsed:Float, syncNotes:Bool = true)
 	{
 		if (!isOnlineMatch() || !startedCountdown || endingSong || inCutscene) return;
 		if (onlineCanonicalStrums == null) return;
+		syncOnlineRebuiltStrums(elapsed);
 		var custom3dActive:Bool = hasActiveCustomHudStripRenderer();
 
 		var hudW:Int = getHudWidth();
@@ -14860,6 +15049,8 @@ public var transitioning = false;
 			for (i in 0...kLen)
 				if((releaseArray[i] && (p1UsesPad || allowPadCtrlMode || (hasTouchHitbox && mobile.TouchHitbox.current.isJustReleased(keysArray[i])))) || strumsBlocked[i] == true)
 					keyReleased(i);
+
+		handleOnlineOppDynamicKeys();
 
 		if (localCoopNow && !_isWatchingReplay)
 			updateLocalCoopP2Input();
