@@ -16,11 +16,21 @@ package online;
 </files>
 <target id="haxe">
 	<lib name="${ULI_WT_DIR}/dist/linux-x64/libuli_wt.a" if="linux" />
+	<lib name="${ULI_WT_DIR}/dist/windows-x64/uli_wt.lib" if="windows" />
+	<lib name="ws2_32.lib" if="windows" />
+	<lib name="bcrypt.lib" if="windows" />
+	<lib name="userenv.lib" if="windows" />
+	<lib name="ntdll.lib" if="windows" />
+	<lib name="advapi32.lib" if="windows" />
+	<lib name="crypt32.lib" if="windows" />
+	<lib name="secur32.lib" if="windows" />
+	<lib name="iphlpapi.lib" if="windows" />
 	<lib name="${ULI_WT_DIR}/dist/android-arm64-v8a/libuli_wt.a" if="android HXCPP_ARM64" />
 	<lib name="${ULI_WT_DIR}/dist/android-armeabi-v7a/libuli_wt.a" if="android HXCPP_ARMV7" />
 	<lib name="-ldl" if="linux || android" />
 	<lib name="-lpthread" if="linux" />
 	<lib name="-lm" if="linux || android" />
+	<lib name="-llog" if="android" />
 </target>
 ')
 @:include('uli_wt.h')

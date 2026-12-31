@@ -1,0 +1,14 @@
+[package]
+name = "uli-wt-client"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "uli_wt"
+crate-type = ["cdylib", "staticlib"]
+
+[dependencies]
+wtransport = { version = "0.7", default-features = false, features = ["ring", "dangerous-configuration"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "io-util"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+sha2 = "0.10"

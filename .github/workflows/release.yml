@@ -136,6 +136,26 @@ jobs:
           haxelib set openfl 9.3.3 --always
           haxelib set hxcpp 4.3.2 --always
           haxelib list
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - name: Cache uli-wt Rust target
+        uses: actions/cache@v6
+        with:
+          path: native/uli-wt/target
+          key: uli-wt-win-${{ hashFiles('native/uli-wt/Cargo.toml', 'native/uli-wt/uli-wt-client/Cargo.toml', 'native/uli-wt/uli-wt-client/src/lib.rs') }}
+          restore-keys: |
+            uli-wt-win-
+      - name: Build uli-wt-client staticlib (Windows x64)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo rustc --manifest-path native/uli-wt/Cargo.toml --release -p uli-wt-client --target x86_64-pc-windows-msvc --lib --crate-type staticlib -- --print native-static-libs
+          if ($LASTEXITCODE -ne 0) { throw "cargo uli-wt-client windows failed ($LASTEXITCODE)" }
+          New-Item -ItemType Directory -Force -Path native/uli-wt/dist/windows-x64 | Out-Null
+          Copy-Item native/uli-wt/target/x86_64-pc-windows-msvc/release/uli_wt.lib native/uli-wt/dist/windows-x64/uli_wt.lib -Force
+          Get-Item native/uli-wt/dist/windows-x64/uli_wt.lib | Format-List Name, Length
       - name: Compile Windows x64 release
         shell: pwsh
         env:
@@ -144,11 +164,13 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $threads = [Math]::Max(2, [Environment]::ProcessorCount)
           $env:HXCPP_COMPILE_THREADS = "$threads"
-          haxelib run lime build windows -release -DFULL_ASSETS -Dno_package "-DHXCPP_COMPILE_THREADS=$threads"
+          $wtDir = ("$env:GITHUB_WORKSPACE/native/uli-wt").Replace('\', '/')
+          $env:ULI_WT_DIR = "$wtDir"
+          haxelib run lime build windows -release -DFULL_ASSETS -Dno_package -DULI_WT "-DULI_WT_DIR=$wtDir" "-DHXCPP_COMPILE_THREADS=$threads"
           if ($LASTEXITCODE -ne 0) {
             Write-Host "lime build windows failed ($LASTEXITCODE); retrying with clean obj..."
             Remove-Item -Recurse -Force export/release/windows/obj -ErrorAction SilentlyContinue
-            haxelib run lime build windows -release -DFULL_ASSETS -Dno_package "-DHXCPP_COMPILE_THREADS=$threads"
+            haxelib run lime build windows -release -DFULL_ASSETS -Dno_package -DULI_WT "-DULI_WT_DIR=$wtDir" "-DHXCPP_COMPILE_THREADS=$threads"
             if ($LASTEXITCODE -ne 0) { throw "lime build windows failed ($LASTEXITCODE)" }
           }
           if (-not (Test-Path export/release/windows/bin/UliEngine.exe)) {
@@ -243,9 +265,10 @@ jobs:
           path: |
             export/release/android/obj
             export/release/android/.opt_assets_cache
-          key: hxcpp-android-${{ hashFiles('Project.xml') }}-${{ github.sha }}
+          key: hxcpp-android-thinlto-${{ hashFiles('Project.xml') }}-${{ github.sha }}
           restore-keys: |
-            hxcpp-android-${{ hashFiles('Project.xml') }}-
+            hxcpp-android-thinlto-${{ hashFiles('Project.xml') }}-
+            hxcpp-android-thinlto-
             hxcpp-android-
       - name: Cache Gradle dependencies
         uses: actions/cache@v6
@@ -312,6 +335,35 @@ jobs:
           haxelib set openfl 9.3.3 --always
           haxelib set hxcpp 4.3.2 --always
           haxelib list
+      - name: Setup Rust toolchain (Android targets)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android, armv7-linux-androideabi
+      - name: Cache uli-wt Rust target (Android)
+        uses: actions/cache@v6
+        with:
+          path: native/uli-wt/target
+          key: uli-wt-android-${{ hashFiles('native/uli-wt/Cargo.toml', 'native/uli-wt/uli-wt-client/Cargo.toml', 'native/uli-wt/uli-wt-client/src/lib.rs') }}
+          restore-keys: |
+            uli-wt-android-
+      - name: Build uli-wt-client staticlib (Android arm64 + armv7 with NDK r21e)
+        shell: bash
+        run: |
+          set -euo pipefail
+          NDK_BIN="${ANDROID_NDK_ROOT}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export PATH="${NDK_BIN}:${PATH}"
+          TARGET_CC="${NDK_BIN}/aarch64-linux-android21-clang" \
+          TARGET_AR="${NDK_BIN}/aarch64-linux-android-ar" \
+          CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="${NDK_BIN}/aarch64-linux-android21-clang" \
+            cargo rustc --manifest-path native/uli-wt/Cargo.toml --release -p uli-wt-client --target aarch64-linux-android --lib --crate-type staticlib
+          TARGET_CC="${NDK_BIN}/armv7a-linux-androideabi21-clang" \
+          TARGET_AR="${NDK_BIN}/arm-linux-androideabi-ar" \
+          CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER="${NDK_BIN}/armv7a-linux-androideabi21-clang" \
+            cargo rustc --manifest-path native/uli-wt/Cargo.toml --release -p uli-wt-client --target armv7-linux-androideabi --lib --crate-type staticlib
+          mkdir -p native/uli-wt/dist/android-arm64-v8a native/uli-wt/dist/android-armeabi-v7a
+          cp -f native/uli-wt/target/aarch64-linux-android/release/libuli_wt.a native/uli-wt/dist/android-arm64-v8a/libuli_wt.a
+          cp -f native/uli-wt/target/armv7-linux-androideabi/release/libuli_wt.a native/uli-wt/dist/android-armeabi-v7a/libuli_wt.a
+          ls -lh native/uli-wt/dist/android-arm64-v8a/libuli_wt.a native/uli-wt/dist/android-armeabi-v7a/libuli_wt.a
       - name: Compile & optimize Android universal APK
         shell: bash
         env:
@@ -319,7 +371,19 @@ jobs:
         run: |
           THREADS="$(nproc)"
           export HXCPP_COMPILE_THREADS="$THREADS"
-          haxelib run lime build android -release -DFULL_ASSETS "-DHXCPP_COMPILE_THREADS=${THREADS}"
+          export ULI_WT_DIR="${GITHUB_WORKSPACE}/native/uli-wt"
+          # Switch hxcpp Android LTO from single-threaded full -flto (~55m) to parallel -flto=thin (~4m)
+          HX_TC="$HOME/.haxelib_repo/hxcpp/4,3,2/toolchain/android-toolchain-clang.xml"
+          if [ -f "$HX_TC" ]; then
+            sed -i 's/value="-flto"/value="-flto=thin"/g' "$HX_TC"
+          fi
+          # Only wipe cached obj once when migrating from full -flto bitcode to -flto=thin
+          if [ ! -f export/release/android/obj/.thinlto_marker ]; then
+            rm -rf export/release/android/obj
+            mkdir -p export/release/android/obj
+            touch export/release/android/obj/.thinlto_marker
+          fi
+          haxelib run lime build android -release -DFULL_ASSETS -DULI_WT "-DULI_WT_DIR=${ULI_WT_DIR}" "-DHXCPP_COMPILE_THREADS=${THREADS}"
           OPT_OUT="$(python3 tools/optimize_android_assets.py)"
           echo "$OPT_OUT"
           if echo "$OPT_OUT" | grep -qE 'updated=[1-9][0-9]*'; then
@@ -404,12 +468,30 @@ jobs:
           haxelib set openfl 9.3.3 --always
           haxelib set hxcpp 4.3.2 --always
           haxelib list
+      - name: Setup Rust toolchain (Linux x64)
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache uli-wt Rust target (Linux)
+        uses: actions/cache@v6
+        with:
+          path: native/uli-wt/target
+          key: uli-wt-linux-${{ hashFiles('native/uli-wt/Cargo.toml', 'native/uli-wt/uli-wt-client/Cargo.toml', 'native/uli-wt/uli-wt-client/src/lib.rs') }}
+          restore-keys: |
+            uli-wt-linux-
+      - name: Build uli-wt-client staticlib (Linux x64)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo rustc --manifest-path native/uli-wt/Cargo.toml --release -p uli-wt-client --lib --crate-type staticlib
+          mkdir -p native/uli-wt/dist/linux-x64
+          cp -f native/uli-wt/target/release/libuli_wt.a native/uli-wt/dist/linux-x64/libuli_wt.a
+          ls -lh native/uli-wt/dist/linux-x64/libuli_wt.a
       - name: Compile & package Linux x64 (Ubuntu)
         shell: bash
         run: |
           THREADS="$(nproc)"
           export HXCPP_COMPILE_THREADS="$THREADS"
-          haxelib run lime build linux -release -DFULL_ASSETS "-DHXCPP_COMPILE_THREADS=${THREADS}"
+          export ULI_WT_DIR="${GITHUB_WORKSPACE}/native/uli-wt"
+          haxelib run lime build linux -release -DFULL_ASSETS -DULI_WT "-DULI_WT_DIR=${ULI_WT_DIR}" "-DHXCPP_COMPILE_THREADS=${THREADS}"
           python3 tools/package_build.py --platform linux --full
           python3 tools/package_build.py --platform linux --patch
           mkdir -p dist/linux
