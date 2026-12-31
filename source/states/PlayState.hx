@@ -840,6 +840,10 @@ class PlayState extends MusicBeatState
 	var _lastDynOppStrumLen:Int = 0;
 	var _lastDynPlrStrumLen:Int = 0;
 	var _onlineOppMidSwapTimer:Float = 0;
+	var _onlineDynStrumSettleTimer:Float = 0;
+	var _onlineDynStrumQuietTime:Float = 0;
+	var _onlineDynStrumNeedsRefresh:Bool = false;
+	var _onlineDynStrumPrevSnap:Map<StrumNote, {x:Float, y:Float, a:Float, sx:Float}> = new Map();
 	var _onlineHudStartX:Float = 0;
 	var _onlineHudStartY:Float = 0;
 	var _onlineHudStartAngle:Float = 0;
@@ -1153,7 +1157,7 @@ class PlayState extends MusicBeatState
 	public inline function isOnlineModchartLocked():Bool
 	{
 		if (cne != null) return cne.isOnlineModchartLocked();
-		return isOnlineMatch() && (_onlineStrumsLocked || online.OnlineManager.isModchartsDisabled());
+		return isOnlineMatch() && !_onlineDynStrumNeedsRefresh && (_onlineStrumsLocked || online.OnlineManager.isModchartsDisabled());
 	}
 
 	function onlineCharacterExists(charName:String):Bool
@@ -1583,9 +1587,57 @@ class PlayState extends MusicBeatState
 		}
 	}
 
+	static function eventsHaveDynamicKeys(evList:Array<Dynamic>):Bool
+	{
+		if (evList == null || evList.length == 0) return false;
+		for (evGroup in evList)
+		{
+			if (evGroup == null || !Std.isOfType(evGroup, Array)) continue;
+			var arr:Array<Dynamic> = cast evGroup;
+			if (arr.length < 2 || arr[1] == null || !Std.isOfType(arr[1], Array)) continue;
+			var subs:Array<Dynamic> = cast arr[1];
+			for (sub in subs)
+			{
+				if (sub == null || !Std.isOfType(sub, Array)) continue;
+				var subArr:Array<Dynamic> = cast sub;
+				if (subArr.length < 1 || subArr[0] == null) continue;
+				var evName:String = Std.string(subArr[0]).trim().toLowerCase();
+				if (evName == 'change keys' || evName == 'change mania' || evName == 'set key count'
+					|| evName == 'change key count' || evName == 'change keycount' || evName == 'set keys'
+					|| evName == 'set mania')
+					return true;
+			}
+		}
+		return false;
+	}
+
+	static function songHasDynamicKeyEvents(song:SwagSong):Bool
+	{
+		if (song == null) return false;
+		if (eventsHaveDynamicKeys(song.events)) return true;
+		try
+		{
+			var evChart:SwagSong = Song.getChart('events', Paths.formatToSongPath(song.song));
+			if (evChart != null && eventsHaveDynamicKeys(evChart.events)) return true;
+		}
+		catch (_:Dynamic) {}
+		return false;
+	}
+
 	private function enforceVSliceStrumLock(syncNotes:Bool = true)
 	{
 		if (!isVSliceMobile()) return;
+		// If a dynamic multi-key script destroyed and rebuilt strums mid-song, drop stale canonical entries
+		var hasStaleVSlice:Bool = false;
+		for (stCheck in vsliceCanonicalStrums.keys())
+		{
+			if (stCheck == null || !stCheck.exists) { hasStaleVSlice = true; break; }
+		}
+		if (hasStaleVSlice)
+		{
+			vsliceCanonicalStrums.clear();
+			return;
+		}
 		restoreLockedNoteCameras();
 		var strumDirtied = false;
 		for (strum => cfg in vsliceCanonicalStrums)
@@ -2016,7 +2068,8 @@ class PlayState extends MusicBeatState
 		// Automatically force standard Hitbox mode (disabling V-Slice touch arrows) on songs with modcharts
 		// across all game modes so strum/HUD modcharts never conflict with V-Slice controls
 		mobile.TouchHitbox.forceHitboxForSong = (SONG != null)
-			? mobile.TouchHitbox.detectLocalSongModchart(SONG.song, Mods.currentModDirectory, isCnePending, Song.loadedSongName)
+			? (mobile.TouchHitbox.detectLocalSongModchart(SONG.song, Mods.currentModDirectory, isCnePending, Song.loadedSongName)
+				|| songHasDynamicKeyEvents(SONG))
 			: false;
 
 		touchHitbox = null;
@@ -9341,27 +9394,39 @@ class PlayState extends MusicBeatState
 		if (onlineCanonicalStrums == null || opponentStrums == null || playerStrums == null) return;
 		var localIsBf:Bool = onlinePlaysAsBF();
 		onlineCanonicalStrums.clear();
+		var oppMaxA:Float = 0.0;
+		for (st in opponentStrums.members)
+			if (st != null && st.exists && st.alpha > oppMaxA) oppMaxA = st.alpha;
+		var plrMaxA:Float = 0.0;
+		for (st in playerStrums.members)
+			if (st != null && st.exists && st.alpha > plrMaxA) plrMaxA = st.alpha;
 		for (st in opponentStrums.members)
 		{
 			if (st == null || !st.exists) continue;
+			var effA:Float = st.alpha;
+			if (effA < 0.25 && (!localIsBf || oppMaxA >= 0.30))
+				effA = (oppMaxA >= 0.30) ? oppMaxA : 1.0;
 			onlineCanonicalStrums.set(st, {
 				x: st.x, y: st.y,
 				scaleX: Math.max(0.25, Math.abs(st.scale.x)),
 				scaleY: Math.max(0.25, Math.abs(st.scale.y)),
 				w: Math.max(24.0, st.width), h: Math.max(24.0, st.height),
-				alpha: st.alpha, downScroll: st.downScroll, direction: st.direction,
+				alpha: effA, downScroll: st.downScroll, direction: st.direction,
 				isLocal: !localIsBf
 			});
 		}
 		for (st in playerStrums.members)
 		{
 			if (st == null || !st.exists) continue;
+			var effA:Float = st.alpha;
+			if (effA < 0.25 && (localIsBf || plrMaxA >= 0.30))
+				effA = (plrMaxA >= 0.30) ? plrMaxA : 1.0;
 			onlineCanonicalStrums.set(st, {
 				x: st.x, y: st.y,
 				scaleX: Math.max(0.25, Math.abs(st.scale.x)),
 				scaleY: Math.max(0.25, Math.abs(st.scale.y)),
 				w: Math.max(24.0, st.width), h: Math.max(24.0, st.height),
-				alpha: st.alpha, downScroll: st.downScroll, direction: st.direction,
+				alpha: effA, downScroll: st.downScroll, direction: st.direction,
 				isLocal: localIsBf
 			});
 		}
@@ -9385,6 +9450,8 @@ class PlayState extends MusicBeatState
 			FlxTween.cancelTweensOf(ps);
 			var tx:Float = os.x; os.x = ps.x; ps.x = tx;
 			var ta:Float = os.alpha; os.alpha = ps.alpha; ps.alpha = ta;
+			os.visible = (os.alpha > 0.01);
+			ps.visible = (ps.alpha > 0.01);
 		}
 		return true;
 	}
@@ -9407,23 +9474,78 @@ class PlayState extends MusicBeatState
 			_lastDynPlrStrumLen = pLen;
 			if (wasInit && oLen == pLen)
 			{
-				if (!onlinePlaysAsBF() && ClientPrefs.data.middleScroll && onlineForcedSingleSide == 0)
+				// Allow dynamic multi-key rebuild animations (fade-in/slide-in/rescale) to settle
+				// before snapshotting canonical strums, so neither Fair Play Lock nor Modchart: Off
+				// freezes new lanes at frame-0 (alpha=0, old 4K positions/scale).
+				_onlineDynStrumSettleTimer = 1.35;
+				_onlineDynStrumQuietTime = 0;
+				_onlineDynStrumNeedsRefresh = true;
+				_onlineOppMidSwapTimer = 0;
+				_onlineModchartBadTimer = 0;
+				_onlineDynStrumPrevSnap.clear();
+				onlineCanonicalStrums.clear();
+				if (_onlineStrumsLocked)
 				{
-					swapOnlineOppMiddleScrollLayout();
-					_onlineOppMidSwapTimer = 0.45;
+					var lockedCam:FlxCamera = getLockedNoteCamera();
+					if (lockedCam != null)
+					{
+						for (st in opponentStrums.members) if (st != null) st.cameras = [lockedCam];
+						for (st in playerStrums.members) if (st != null) st.cameras = [lockedCam];
+					}
 				}
-				refreshOnlineCanonicalStrumsFromLive();
 			}
 		}
-		if (_onlineOppMidSwapTimer > 0)
+		if (_onlineDynStrumNeedsRefresh && elapsed > 0)
 		{
-			_onlineOppMidSwapTimer = Math.max(0, _onlineOppMidSwapTimer - elapsed);
-			if (!onlinePlaysAsBF() && ClientPrefs.data.middleScroll && onlineForcedSingleSide == 0)
+			_onlineDynStrumSettleTimer = Math.max(0, _onlineDynStrumSettleTimer - elapsed);
+			var hasPrev:Bool = false;
+			var maxDx:Float = 0;
+			var maxDy:Float = 0;
+			var maxDa:Float = 0;
+			var maxDsc:Float = 0;
+			var allPlrVis:Bool = true;
+			var allOppVis:Bool = true;
+			var minOppA:Float = ClientPrefs.data.middleScroll ? 0.25 : 0.85;
+			inline function trackGroup(grp:FlxTypedGroup<StrumNote>, isPlr:Bool)
 			{
-				if (swapOnlineOppMiddleScrollLayout())
-					refreshOnlineCanonicalStrumsFromLive();
-				else if (_onlineOppMidSwapTimer <= 0)
-					refreshOnlineCanonicalStrumsFromLive();
+				for (st in grp.members)
+				{
+					if (st == null || !st.exists) continue;
+					if (isPlr && st.alpha < 0.85) allPlrVis = false;
+					if (!isPlr && ClientPrefs.data.opponentStrums && st.alpha < minOppA) allOppVis = false;
+					var prev = _onlineDynStrumPrevSnap.get(st);
+					if (prev != null)
+					{
+						hasPrev = true;
+						var dx = Math.abs(st.x - prev.x); if (dx > maxDx) maxDx = dx;
+						var dy = Math.abs(st.y - prev.y); if (dy > maxDy) maxDy = dy;
+						var da = Math.abs(st.alpha - prev.a); if (da > maxDa) maxDa = da;
+						var dsc = Math.abs(st.scale.x - prev.sx); if (dsc > maxDsc) maxDsc = dsc;
+						prev.x = st.x; prev.y = st.y; prev.a = st.alpha; prev.sx = st.scale.x;
+					}
+					else
+					{
+						_onlineDynStrumPrevSnap.set(st, {x: st.x, y: st.y, a: st.alpha, sx: st.scale.x});
+					}
+				}
+			}
+			trackGroup(opponentStrums, false);
+			trackGroup(playerStrums, true);
+			if (hasPrev && allPlrVis && allOppVis && maxDx < 0.35 && maxDy < 0.35 && maxDa < 0.005 && maxDsc < 0.002)
+				_onlineDynStrumQuietTime += elapsed;
+			else
+				_onlineDynStrumQuietTime = 0;
+
+			if (_onlineDynStrumQuietTime >= 0.08 || _onlineDynStrumSettleTimer <= 0)
+			{
+				_onlineDynStrumNeedsRefresh = false;
+				_onlineDynStrumSettleTimer = 0;
+				_onlineDynStrumQuietTime = 0;
+				_onlineDynStrumPrevSnap.clear();
+				if (!onlinePlaysAsBF() && ClientPrefs.data.middleScroll && onlineForcedSingleSide == 0)
+					swapOnlineOppMiddleScrollLayout();
+				refreshOnlineCanonicalStrumsFromLive();
+				if (_onlineStrumsLocked) _onlineLockAnimT = 1.0;
 			}
 		}
 	}
@@ -9497,6 +9619,7 @@ class PlayState extends MusicBeatState
 					spr.playAnim('pressed');
 					spr.resetAnim = 0;
 				}
+				online.OnlineManager.sendStrumPlay('pressed', i, 0);
 			}
 			if (pr && notes.length > 0)
 			{
@@ -9515,6 +9638,7 @@ class PlayState extends MusicBeatState
 					sprR.playAnim('static');
 					sprR.resetAnim = 0;
 				}
+				online.OnlineManager.sendStrumPlay('static', i, 0);
 			}
 		}
 	}
@@ -9524,6 +9648,7 @@ class PlayState extends MusicBeatState
 		if (!isOnlineMatch() || !startedCountdown || endingSong || inCutscene) return;
 		if (onlineCanonicalStrums == null) return;
 		syncOnlineRebuiltStrums(elapsed);
+		if (_onlineDynStrumNeedsRefresh) return;
 		var custom3dActive:Bool = hasActiveCustomHudStripRenderer();
 
 		var hudW:Int = getHudWidth();
@@ -9791,7 +9916,8 @@ class PlayState extends MusicBeatState
 					var activeCam:FlxCamera = (strum.cameras != null && strum.cameras.length > 0 && strum.cameras[0] != null) ? strum.cameras[0] : camHUD;
 					var camTargetX:Float = (activeCam == camHUD) ? hudTargetX : 0.0;
 					var camZoomedOffHud:Bool = (activeCam != null && activeCam != camHUD && activeCam != camFairNotes && Math.abs(activeCam.zoom - 1.0) > 0.35);
-					var camUnplayable:Bool = (activeCam != null) && (!activeCam.visible || activeCam.alpha < 0.05
+					var camHiddenNow:Bool = (activeCam != null) && (!activeCam.visible || activeCam.alpha < 0.05);
+					var camUnplayable:Bool = (activeCam != null) && ((camHiddenNow && sideHasLiveNote)
 						|| Math.abs(activeCam.x - camTargetX) > hudW * 0.90
 						|| Math.abs(activeCam.y) > FlxG.height * 0.90
 						|| camZoomedOffHud);
@@ -15734,6 +15860,7 @@ public var transitioning = false;
 	public function goodNoteHit(note:Note)
 	{
 		if(note.wasGoodHit) return;
+		if (isOnlineMatch() && !isLocalNote(note)) return;
 		if(cpuControlled && online.competitive.CompetitiveReplay.activeRecorder != null)
 			online.competitive.CompetitiveReplay.activeRecorder.botplayUsed = true;
 		if(cpuControlled && (note.ignoreNote || !note.vsliceScoreable)) return;
@@ -16267,6 +16394,10 @@ public var transitioning = false;
 		onlineCanonicalStrums.clear();
 		backend.WidescreenUtil.clearScreenCenterTracking();
 		_onlineLockStarts.clear();
+		_onlineDynStrumPrevSnap.clear();
+		_onlineDynStrumSettleTimer = 0;
+		_onlineDynStrumQuietTime = 0;
+		_onlineDynStrumNeedsRefresh = false;
 		backend.Mods.onlineModCacheRoot = '';
 		backend.Mods.onlineStrictCacheOnly = false;
 		backend.Mods.onlineManifestAllowed = null;

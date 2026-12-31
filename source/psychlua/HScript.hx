@@ -4944,7 +4944,13 @@ class CustomInterp extends crowplexus.hscript.Interp
 						|| o == psLock.notes || o == psLock.vsliceSustainTrails || o == psLock.grpNoteSplashes
 						|| Std.isOfType(o, objects.StrumNote) || Std.isOfType(o, objects.Note)
 						|| Std.isOfType(o, objects.VSliceSustainTrail))
-						return v;
+					{
+						var targetsHud:Bool = (f == 'camera' && (v == psLock.camHUD || (psLock.camFairNotes != null && v == psLock.camFairNotes)))
+							|| (f == 'cameras' && Std.isOfType(v, Array) && (cast(v, Array<Dynamic>).length == 1)
+								&& (cast(v, Array<Dynamic>)[0] == psLock.camHUD || (psLock.camFairNotes != null && cast(v, Array<Dynamic>)[0] == psLock.camFairNotes)));
+						if (!targetsHud)
+							return v;
+					}
 				}
 				if (f == 'camera' || (f == 'cameras' && Std.isOfType(v, Array)))
 				{

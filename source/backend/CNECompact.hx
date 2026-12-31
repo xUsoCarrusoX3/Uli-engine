@@ -1353,9 +1353,10 @@ class CneMusicBeatTransition {
 	public static var skipNextTransOut:Bool = false;
 }
 
+@:keep
 class CneTransitionType {
-	public static inline var TILES:Int = 0;
-	public static inline var FADE:Int = 1;
+	public static var TILES:Int = 0;
+	public static var FADE:Int = 1;
 }
 
 class CneCoolUtil {
@@ -6311,26 +6312,26 @@ class CneXmlAccessHelper {
 
 @:keep
 class CneControlHelper {
-	public static inline var UP:String = "UP";
-	public static inline var LEFT:String = "LEFT";
-	public static inline var RIGHT:String = "RIGHT";
-	public static inline var DOWN:String = "DOWN";
-	public static inline var NOTE_UP:String = "NOTE_UP";
-	public static inline var NOTE_LEFT:String = "NOTE_LEFT";
-	public static inline var NOTE_RIGHT:String = "NOTE_RIGHT";
-	public static inline var NOTE_DOWN:String = "NOTE_DOWN";
-	public static inline var RESET:String = "RESET";
-	public static inline var ACCEPT:String = "ACCEPT";
-	public static inline var BACK:String = "BACK";
-	public static inline var PAUSE:String = "PAUSE";
-	public static inline var CHANGE_MODE:String = "CHANGE_MODE";
-	public static inline var SWITCHMOD:String = "SWITCHMOD";
-	public static inline var FPS_COUNTER:String = "FPS_COUNTER";
-	public static inline var FULLSCREEN:String = "FULLSCREEN";
-	public static inline var DEV_ACCESS:String = "DEV_ACCESS";
-	public static inline var DEV_CONSOLE:String = "DEV_CONSOLE";
-	public static inline var DEV_RELOAD:String = "DEV_RELOAD";
-	public static inline var DEV_INSPECTOR:String = "DEV_INSPECTOR";
+	public static var UP:String = "UP";
+	public static var LEFT:String = "LEFT";
+	public static var RIGHT:String = "RIGHT";
+	public static var DOWN:String = "DOWN";
+	public static var NOTE_UP:String = "NOTE_UP";
+	public static var NOTE_LEFT:String = "NOTE_LEFT";
+	public static var NOTE_RIGHT:String = "NOTE_RIGHT";
+	public static var NOTE_DOWN:String = "NOTE_DOWN";
+	public static var RESET:String = "RESET";
+	public static var ACCEPT:String = "ACCEPT";
+	public static var BACK:String = "BACK";
+	public static var PAUSE:String = "PAUSE";
+	public static var CHANGE_MODE:String = "CHANGE_MODE";
+	public static var SWITCHMOD:String = "SWITCHMOD";
+	public static var FPS_COUNTER:String = "FPS_COUNTER";
+	public static var FULLSCREEN:String = "FULLSCREEN";
+	public static var DEV_ACCESS:String = "DEV_ACCESS";
+	public static var DEV_CONSOLE:String = "DEV_CONSOLE";
+	public static var DEV_RELOAD:String = "DEV_RELOAD";
+	public static var DEV_INSPECTOR:String = "DEV_INSPECTOR";
 }
 
 @:keep
@@ -7459,22 +7460,23 @@ class CneModchartManager extends flixel.FlxBasic {
 }
 
 // hScript-friendly enum / abstract wrappers
+@:keep
 class CneFlxColorHelper {
-	public static inline var BLACK:Int = 0xFF000000;
-	public static inline var WHITE:Int = 0xFFFFFFFF;
+	public static var BLACK:Int = 0xFF000000;
+	public static var WHITE:Int = 0xFFFFFFFF;
 	public static var TRANSPARENT(get, never):Int;
 	static inline function get_TRANSPARENT():Int return 0x00000000;
-	public static inline var RED:Int = 0xFFFF0000;
-	public static inline var GREEN:Int = 0xFF008000;
-	public static inline var BLUE:Int = 0xFF0000FF;
-	public static inline var YELLOW:Int = 0xFFFFFF00;
-	public static inline var CYAN:Int = 0xFF00FFFF;
-	public static inline var MAGENTA:Int = 0xFFFF00FF;
-	public static inline var PURPLE:Int = 0xFF800080;
-	public static inline var ORANGE:Int = 0xFFFFA500;
-	public static inline var PINK:Int = 0xFFFFC0CB;
-	public static inline var LIME:Int = 0xFF00FF00;
-	public static inline var GRAY:Int = 0xFF808080;
+	public static var RED:Int = 0xFFFF0000;
+	public static var GREEN:Int = 0xFF008000;
+	public static var BLUE:Int = 0xFF0000FF;
+	public static var YELLOW:Int = 0xFFFFFF00;
+	public static var CYAN:Int = 0xFF00FFFF;
+	public static var MAGENTA:Int = 0xFFFF00FF;
+	public static var PURPLE:Int = 0xFF800080;
+	public static var ORANGE:Int = 0xFFFFA500;
+	public static var PINK:Int = 0xFFFFC0CB;
+	public static var LIME:Int = 0xFF00FF00;
+	public static var GRAY:Int = 0xFF808080;
 	public static function fromRGB(r:Int, g:Int, b:Int, a:Int = 255):Int return FlxColor.fromRGB(r, g, b, a);
 	public static function fromRGBFloat(r:Float, g:Float, b:Float, a:Float = 1.0):Int return FlxColor.fromRGBFloat(r, g, b, a);
 	public static function fromHSB(h:Float, s:Float, b:Float, a:Float = 1.0):Int return FlxColor.fromHSB(h, s, b, a);
@@ -7545,12 +7547,13 @@ class CneBlendModeHelper {
 	public static var SUBTRACT:BlendMode = BlendMode.SUBTRACT;
 }
 
+@:keep
 class CneFlxTweenTypeHelper {
-	public static inline var PERSIST:Int = 1;
-	public static inline var LOOPING:Int = 2;
-	public static inline var PINGPONG:Int = 4;
-	public static inline var ONESHOT:Int = 8;
-	public static inline var BACKWARD:Int = 16;
+	public static var PERSIST:Int = 1;
+	public static var LOOPING:Int = 2;
+	public static var PINGPONG:Int = 4;
+	public static var ONESHOT:Int = 8;
+	public static var BACKWARD:Int = 16;
 }
 
 class CneFlxBarDirHelper {
@@ -7594,47 +7597,47 @@ class CneFlxGamepadInputIDHelper {
 	public static inline function fromString(s:String):Int return (s != null) ? FlxGamepadInputID.fromString(s) : FlxGamepadInputID.NONE;
 	public static inline function toString(id:Int):String return FlxGamepadInputID.toStringMap.get(id);
 
-	public static inline var ANY:Int = FlxGamepadInputID.ANY;
+	public static var ANY:Int = FlxGamepadInputID.ANY;
 	public static var NONE(get, never):Int;
 	static inline function get_NONE():Int return FlxGamepadInputID.NONE;
-	public static inline var A:Int = FlxGamepadInputID.A;
-	public static inline var B:Int = FlxGamepadInputID.B;
-	public static inline var X:Int = FlxGamepadInputID.X;
-	public static inline var Y:Int = FlxGamepadInputID.Y;
-	public static inline var LEFT_SHOULDER:Int = FlxGamepadInputID.LEFT_SHOULDER;
-	public static inline var RIGHT_SHOULDER:Int = FlxGamepadInputID.RIGHT_SHOULDER;
-	public static inline var BACK:Int = FlxGamepadInputID.BACK;
-	public static inline var START:Int = FlxGamepadInputID.START;
-	public static inline var LEFT_STICK_CLICK:Int = FlxGamepadInputID.LEFT_STICK_CLICK;
-	public static inline var RIGHT_STICK_CLICK:Int = FlxGamepadInputID.RIGHT_STICK_CLICK;
-	public static inline var GUIDE:Int = FlxGamepadInputID.GUIDE;
-	public static inline var DPAD_UP:Int = FlxGamepadInputID.DPAD_UP;
-	public static inline var DPAD_DOWN:Int = FlxGamepadInputID.DPAD_DOWN;
-	public static inline var DPAD_LEFT:Int = FlxGamepadInputID.DPAD_LEFT;
-	public static inline var DPAD_RIGHT:Int = FlxGamepadInputID.DPAD_RIGHT;
-	public static inline var LEFT_TRIGGER_BUTTON:Int = FlxGamepadInputID.LEFT_TRIGGER_BUTTON;
-	public static inline var RIGHT_TRIGGER_BUTTON:Int = FlxGamepadInputID.RIGHT_TRIGGER_BUTTON;
-	public static inline var LEFT_TRIGGER:Int = FlxGamepadInputID.LEFT_TRIGGER;
-	public static inline var RIGHT_TRIGGER:Int = FlxGamepadInputID.RIGHT_TRIGGER;
-	public static inline var LEFT_ANALOG_STICK:Int = FlxGamepadInputID.LEFT_ANALOG_STICK;
-	public static inline var RIGHT_ANALOG_STICK:Int = FlxGamepadInputID.RIGHT_ANALOG_STICK;
-	public static inline var DPAD:Int = FlxGamepadInputID.DPAD;
-	public static inline var TILT_PITCH:Int = FlxGamepadInputID.TILT_PITCH;
-	public static inline var TILT_ROLL:Int = FlxGamepadInputID.TILT_ROLL;
-	public static inline var POINTER_X:Int = FlxGamepadInputID.POINTER_X;
-	public static inline var POINTER_Y:Int = FlxGamepadInputID.POINTER_Y;
-	public static inline var EXTRA_0:Int = FlxGamepadInputID.EXTRA_0;
-	public static inline var EXTRA_1:Int = FlxGamepadInputID.EXTRA_1;
-	public static inline var EXTRA_2:Int = FlxGamepadInputID.EXTRA_2;
-	public static inline var EXTRA_3:Int = FlxGamepadInputID.EXTRA_3;
-	public static inline var LEFT_STICK_DIGITAL_UP:Int = FlxGamepadInputID.LEFT_STICK_DIGITAL_UP;
-	public static inline var LEFT_STICK_DIGITAL_RIGHT:Int = FlxGamepadInputID.LEFT_STICK_DIGITAL_RIGHT;
-	public static inline var LEFT_STICK_DIGITAL_DOWN:Int = FlxGamepadInputID.LEFT_STICK_DIGITAL_DOWN;
-	public static inline var LEFT_STICK_DIGITAL_LEFT:Int = FlxGamepadInputID.LEFT_STICK_DIGITAL_LEFT;
-	public static inline var RIGHT_STICK_DIGITAL_UP:Int = FlxGamepadInputID.RIGHT_STICK_DIGITAL_UP;
-	public static inline var RIGHT_STICK_DIGITAL_RIGHT:Int = FlxGamepadInputID.RIGHT_STICK_DIGITAL_RIGHT;
-	public static inline var RIGHT_STICK_DIGITAL_DOWN:Int = FlxGamepadInputID.RIGHT_STICK_DIGITAL_DOWN;
-	public static inline var RIGHT_STICK_DIGITAL_LEFT:Int = FlxGamepadInputID.RIGHT_STICK_DIGITAL_LEFT;
+	public static var A:Int = FlxGamepadInputID.A;
+	public static var B:Int = FlxGamepadInputID.B;
+	public static var X:Int = FlxGamepadInputID.X;
+	public static var Y:Int = FlxGamepadInputID.Y;
+	public static var LEFT_SHOULDER:Int = FlxGamepadInputID.LEFT_SHOULDER;
+	public static var RIGHT_SHOULDER:Int = FlxGamepadInputID.RIGHT_SHOULDER;
+	public static var BACK:Int = FlxGamepadInputID.BACK;
+	public static var START:Int = FlxGamepadInputID.START;
+	public static var LEFT_STICK_CLICK:Int = FlxGamepadInputID.LEFT_STICK_CLICK;
+	public static var RIGHT_STICK_CLICK:Int = FlxGamepadInputID.RIGHT_STICK_CLICK;
+	public static var GUIDE:Int = FlxGamepadInputID.GUIDE;
+	public static var DPAD_UP:Int = FlxGamepadInputID.DPAD_UP;
+	public static var DPAD_DOWN:Int = FlxGamepadInputID.DPAD_DOWN;
+	public static var DPAD_LEFT:Int = FlxGamepadInputID.DPAD_LEFT;
+	public static var DPAD_RIGHT:Int = FlxGamepadInputID.DPAD_RIGHT;
+	public static var LEFT_TRIGGER_BUTTON:Int = FlxGamepadInputID.LEFT_TRIGGER_BUTTON;
+	public static var RIGHT_TRIGGER_BUTTON:Int = FlxGamepadInputID.RIGHT_TRIGGER_BUTTON;
+	public static var LEFT_TRIGGER:Int = FlxGamepadInputID.LEFT_TRIGGER;
+	public static var RIGHT_TRIGGER:Int = FlxGamepadInputID.RIGHT_TRIGGER;
+	public static var LEFT_ANALOG_STICK:Int = FlxGamepadInputID.LEFT_ANALOG_STICK;
+	public static var RIGHT_ANALOG_STICK:Int = FlxGamepadInputID.RIGHT_ANALOG_STICK;
+	public static var DPAD:Int = FlxGamepadInputID.DPAD;
+	public static var TILT_PITCH:Int = FlxGamepadInputID.TILT_PITCH;
+	public static var TILT_ROLL:Int = FlxGamepadInputID.TILT_ROLL;
+	public static var POINTER_X:Int = FlxGamepadInputID.POINTER_X;
+	public static var POINTER_Y:Int = FlxGamepadInputID.POINTER_Y;
+	public static var EXTRA_0:Int = FlxGamepadInputID.EXTRA_0;
+	public static var EXTRA_1:Int = FlxGamepadInputID.EXTRA_1;
+	public static var EXTRA_2:Int = FlxGamepadInputID.EXTRA_2;
+	public static var EXTRA_3:Int = FlxGamepadInputID.EXTRA_3;
+	public static var LEFT_STICK_DIGITAL_UP:Int = FlxGamepadInputID.LEFT_STICK_DIGITAL_UP;
+	public static var LEFT_STICK_DIGITAL_RIGHT:Int = FlxGamepadInputID.LEFT_STICK_DIGITAL_RIGHT;
+	public static var LEFT_STICK_DIGITAL_DOWN:Int = FlxGamepadInputID.LEFT_STICK_DIGITAL_DOWN;
+	public static var LEFT_STICK_DIGITAL_LEFT:Int = FlxGamepadInputID.LEFT_STICK_DIGITAL_LEFT;
+	public static var RIGHT_STICK_DIGITAL_UP:Int = FlxGamepadInputID.RIGHT_STICK_DIGITAL_UP;
+	public static var RIGHT_STICK_DIGITAL_RIGHT:Int = FlxGamepadInputID.RIGHT_STICK_DIGITAL_RIGHT;
+	public static var RIGHT_STICK_DIGITAL_DOWN:Int = FlxGamepadInputID.RIGHT_STICK_DIGITAL_DOWN;
+	public static var RIGHT_STICK_DIGITAL_LEFT:Int = FlxGamepadInputID.RIGHT_STICK_DIGITAL_LEFT;
 }
 
 class CneJsonHelper {
@@ -7661,16 +7664,18 @@ class CneFlxSignalHelper {
 	public static inline function create():FlxSignal return new FlxSignal();
 }
 
+@:keep
 class CneCutsceneTypeHelper {
-	public static inline var CUTSCENE:Int = 0;
-	public static inline var END_CUTSCENE:Int = 1;
-	public static inline var DIALOGUE:Int = 2;
+	public static var CUTSCENE:Int = 0;
+	public static var END_CUTSCENE:Int = 1;
+	public static var DIALOGUE:Int = 2;
 }
 
+@:keep
 class CneStrumLineTypeHelper {
-	public static inline var OPPONENT:Int = 0;
-	public static inline var PLAYER:Int = 1;
-	public static inline var ADDITIONAL:Int = 2;
+	public static var OPPONENT:Int = 0;
+	public static var PLAYER:Int = 1;
+	public static var ADDITIONAL:Int = 2;
 }
 
 class CneGameOverProxy {
@@ -14840,9 +14845,36 @@ class CneSession {
 		}
 	}
 
+	var _rateScaledManagers:Bool = false;
+
+	inline function restoreGlobalManagers() {
+		if (_rateScaledManagers) {
+			if (FlxTween.globalManager != null) FlxTween.globalManager.active = true;
+			if (FlxTimer.globalManager != null) FlxTimer.globalManager.active = true;
+			_rateScaledManagers = false;
+		}
+	}
+
+	function onPreUpdateRateScale() {
+		if (isDestroyed || host == null || FlxG.state != host || paused || startingSong || endingSong || host.subState != null) {
+			restoreGlobalManagers();
+			return;
+		}
+		var rate:Float = getActivePlaybackRate();
+		if (Math.abs(rate - 1.0) > 0.001) {
+			if (FlxTween.globalManager != null) FlxTween.globalManager.active = false;
+			if (FlxTimer.globalManager != null) FlxTimer.globalManager.active = false;
+			_rateScaledManagers = true;
+		} else {
+			restoreGlobalManagers();
+		}
+	}
+
 	public function new(host:states.PlayState) {
 		this.host = host;
 		instance = this;
+		FlxG.signals.preUpdate.add(onPreUpdateRateScale);
+		FlxG.signals.preStateSwitch.add(restoreGlobalManagers);
 	}
 
 	public function syncKeyCount(newKeys:Int) {
@@ -17501,6 +17533,16 @@ class CneSession {
 
 	public function update(elapsed:Float, superUpdate:Void->Void) {
 		if (isDestroyed) return;
+		if (_rateScaledManagers) {
+			if (!paused && !startingSong && !endingSong && host != null && host.subState == null) {
+				var scaledDt:Float = elapsed * getActivePlaybackRate();
+				if (FlxTween.globalManager != null) FlxTween.globalManager.update(scaledDt);
+				if (FlxTimer.globalManager != null) FlxTimer.globalManager.update(scaledDt);
+				if (isDestroyed) return;
+			} else {
+				restoreGlobalManagers();
+			}
+		}
 		var traceNow = !_tracedFirstUpdate || (!startingSong && _tracedPostStartCount < 2);
 		if (traceNow) CneScriptPack.traceCallsOnce = true;
 		if (_onlineLockedBfChar != null || _onlineLockedDadChar != null)
@@ -19364,6 +19406,7 @@ class CneSession {
 		if (ev.__continue) CneGlobalScript.event('onPause', ev);
 		if (ev.cancelled) return false;
 		paused = true;
+		restoreGlobalManagers();
 		if (inst != null) inst.pause();
 		if (vocals != null) vocals.pause();
 		for (sl in strumLines.members) if (sl != null && sl.vocals != null) sl.vocals.pause();
@@ -19434,6 +19477,7 @@ class CneSession {
 		backend.DebugTrace.code('CNE:GO', 'health=' + health + ' min=' + minHealth + ' cancel=' + ev.cancelled + ' paused=' + paused);
 		if (ev.cancelled) return;
 		paused = true;
+		restoreGlobalManagers();
 		_lastRawInstTime = -1.0;
 		if (inst != null) inst.stop();
 		if (vocals != null) vocals.stop();
@@ -19693,6 +19737,9 @@ class CneSession {
 	public function destroy(superDestroy:Void->Void) {
 		if (isDestroyed) return;
 		isDestroyed = true;
+		FlxG.signals.preUpdate.remove(onPreUpdateRateScale);
+		FlxG.signals.preStateSwitch.remove(restoreGlobalManagers);
+		restoreGlobalManagers();
 		if (_savedWorldBounds != null) {
 			if (FlxG.worldBounds != null)
 				FlxG.worldBounds.set(_savedWorldBounds.x, _savedWorldBounds.y, _savedWorldBounds.width, _savedWorldBounds.height);
