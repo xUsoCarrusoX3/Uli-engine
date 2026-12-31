@@ -219,10 +219,10 @@ jobs:
       - uses: krdlab/setup-haxe@v2
         with:
           haxe-version: ${{ env.HAXE_VERSION }}
-      - name: Install ffmpeg & pngquant
+      - name: Install ffmpeg, pngquant & p7zip
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends ffmpeg pngquant
+          sudo apt-get install -y --no-install-recommends ffmpeg pngquant p7zip-full
       - name: Install Android SDK 33 & NDK r21e
         shell: bash
         run: |

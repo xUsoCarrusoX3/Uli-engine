@@ -53,9 +53,11 @@ def should_process(rel: str, size: int, has_pngquant: bool) -> str | None:
     if norm.endswith(".ogg") and size > 65536:
         if "/songs/" in norm or norm.startswith("songs/") or "/music/" in norm or norm.startswith("music/"):
             return "ogg"
+        if "/sounds/" in norm or norm.startswith("sounds/"):
+            return "sfx"
     if norm.endswith(".mp4") and size > 524288:
         return "mp4"
-    if has_pngquant and norm.endswith(".png") and size > 65536:
+    if has_pngquant and norm.endswith(".png") and size > 20480:
         if "pixel" not in norm:
             return "png"
     return None
@@ -71,6 +73,12 @@ def transcode_asset(ffmpeg_exe: str, pngquant_exe: str | None, kind: str, src: P
             ffmpeg_exe, "-y", "-v", "error", "-i", str(src),
             "-vn", "-sn", "-dn", "-map_metadata", "-1",
             "-c:a", "libvorbis", "-q:a", "0.3", str(tmp),
+        ]
+    elif kind == "sfx":
+        cmd = [
+            ffmpeg_exe, "-y", "-v", "error", "-i", str(src),
+            "-vn", "-sn", "-dn", "-map_metadata", "-1",
+            "-c:a", "libvorbis", "-q:a", "1.0", str(tmp),
         ]
     elif kind == "png" and pngquant_exe:
         cmd = [

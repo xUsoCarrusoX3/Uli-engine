@@ -70,27 +70,90 @@ def optimize_apk(
         aligned = td_path / "aligned.apk"
         signed = td_path / "signed.apk"
 
-        with zipfile.ZipFile(apk_path, "r") as zin, zipfile.ZipFile(repacked, "w", compresslevel=9) as zout:
-            for info in zin.infolist():
-                name = info.filename
-                # Strip old JAR signature blocks so apksigner writes clean v1+v2+v3 signatures
-                if name.startswith("META-INF/") and (
-                    name.endswith(".SF")
-                    or name.endswith(".RSA")
-                    or name.endswith(".DSA")
-                    or name.endswith(".EC")
-                    or name == "META-INF/MANIFEST.MF"
-                ):
-                    continue
-                if info.is_dir():
-                    continue
-                new_info = zipfile.ZipInfo(name, date_time=info.date_time)
-                new_info.external_attr = info.external_attr
-                new_info.compress_type = (
-                    zipfile.ZIP_STORED if info.compress_type == zipfile.ZIP_STORED else zipfile.ZIP_DEFLATED
+        seven_zip = shutil.which("7z") or shutil.which("7zz")
+        used_7z = False
+        if seven_zip:
+            def_dir = td_path / "deflated"
+            sto_dir = td_path / "stored"
+            def_dir.mkdir()
+            sto_dir.mkdir()
+            def_files: list[str] = []
+            sto_files: list[str] = []
+            with zipfile.ZipFile(apk_path, "r") as zin:
+                for info in zin.infolist():
+                    name = info.filename
+                    if name.startswith("META-INF/") and (
+                        name.endswith(".SF")
+                        or name.endswith(".RSA")
+                        or name.endswith(".DSA")
+                        or name.endswith(".EC")
+                        or name == "META-INF/MANIFEST.MF"
+                    ):
+                        continue
+                    if info.is_dir():
+                        continue
+                    is_stored = info.compress_type == zipfile.ZIP_STORED
+                    target_root = sto_dir if is_stored else def_dir
+                    dst_file = target_root / name
+                    dst_file.parent.mkdir(parents=True, exist_ok=True)
+                    with zin.open(info, "r") as src, dst_file.open("wb") as dst:
+                        shutil.copyfileobj(src, dst, 1024 * 1024)
+                    if is_stored:
+                        sto_files.append(name)
+                    else:
+                        def_files.append(name)
+
+            if def_files:
+                def_list = td_path / "deflated.lst"
+                def_list.write_text("\n".join(def_files) + "\n", encoding="utf-8")
+                subprocess.run(
+                    [
+                        seven_zip, "a", "-tzip", "-mm=Deflate", "-mx=9",
+                        "-mfb=128", "-mpass=4", "-mmt=on",
+                        str(repacked), f"@{def_list}",
+                    ],
+                    cwd=str(def_dir),
+                    check=True,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
                 )
-                with zin.open(info, "r") as src, zout.open(new_info, "w") as dst:
-                    shutil.copyfileobj(src, dst, 1024 * 1024)
+            if sto_files:
+                sto_list = td_path / "stored.lst"
+                sto_list.write_text("\n".join(sto_files) + "\n", encoding="utf-8")
+                subprocess.run(
+                    [
+                        seven_zip, "a", "-tzip", "-mx=0", "-mmt=on",
+                        str(repacked), f"@{sto_list}",
+                    ],
+                    cwd=str(sto_dir),
+                    check=True,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                )
+            used_7z = repacked.is_file()
+
+        if not used_7z:
+            with zipfile.ZipFile(apk_path, "r") as zin, zipfile.ZipFile(repacked, "w", compresslevel=9) as zout:
+                for info in zin.infolist():
+                    name = info.filename
+                    # Strip old JAR signature blocks so apksigner writes clean v1+v2+v3 signatures
+                    if name.startswith("META-INF/") and (
+                        name.endswith(".SF")
+                        or name.endswith(".RSA")
+                        or name.endswith(".DSA")
+                        or name.endswith(".EC")
+                        or name == "META-INF/MANIFEST.MF"
+                    ):
+                        continue
+                    if info.is_dir():
+                        continue
+                    new_info = zipfile.ZipInfo(name, date_time=info.date_time)
+                    new_info.external_attr = info.external_attr
+                    new_info.compress_type = (
+                        zipfile.ZIP_STORED if info.compress_type == zipfile.ZIP_STORED else zipfile.ZIP_DEFLATED
+                    )
+                    with zin.open(info, "r") as src, zout.open(new_info, "w") as dst:
+                        shutil.copyfileobj(src, dst, 1024 * 1024)
 
         subprocess.run(
             [str(zipalign), "-p", "-f", "4", str(repacked), str(aligned)],
