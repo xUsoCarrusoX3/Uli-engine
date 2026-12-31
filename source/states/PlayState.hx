@@ -394,6 +394,7 @@ class PlayState extends MusicBeatState
 	// online 2.0 multiplayer state
 	public var onlineMaxCombo:Int = 0;
 	public var onlineExtraChars:Map<String, Character> = new Map();
+	var _onlineExtraCharCache:Map<String, Map<String, Character>> = new Map();
 	var _onlineExtraTrack:Map<String, {
 		bfSide:Bool,
 		signedShiftX:Float,
@@ -403,7 +404,9 @@ class PlayState extends MusicBeatState
 		lastRefX:Float,
 		lastRefY:Float,
 		lastGroupX:Float,
-		lastGroupY:Float
+		lastGroupY:Float,
+		lastCharName:String,
+		lastRefColor:Int
 	}> = new Map();
 	var _onlineExtraTrackCount:Int = 0;
 	var _onlineInfoBannerTimer:FlxTimer = null;
@@ -704,20 +707,34 @@ class PlayState extends MusicBeatState
 	{
 		var sy = Math.abs(c.scale.y);
 		var fh:Float = (c.frameHeight > 0) ? c.frameHeight : c.height;
-		return c.y - c.offset.y + c.origin.y * (1.0 - sy) + fh * sy;
+		var vsShift = c.getVSliceScreenShift();
+		return c.y - c.offset.y - vsShift.y + c.origin.y * (1.0 - sy) + fh * sy;
 	}
 
 	function syncOnlineExtraCharsTracking()
 	{
 		if (_onlineExtraTrackCount <= 0) return;
-		for (pid => extraChar in onlineExtraChars)
+		var ids:Array<String> = [for (k in _onlineExtraTrack.keys()) k];
+		for (pid in ids)
 		{
+			var extraChar = onlineExtraChars.get(pid);
 			if (extraChar == null) continue;
 			var tr = _onlineExtraTrack.get(pid);
 			if (tr == null) continue;
 			var mainRef:Character = tr.bfSide ? boyfriend : dad;
 			var grp:FlxSpriteGroup = tr.bfSide ? boyfriendGroup : dadGroup;
 			if (mainRef == null || grp == null) continue;
+
+			var effMainChar:String = (mainRef.onlineSkinLocked && mainRef.onlineVirtualCharacter != null && mainRef.onlineVirtualCharacter.length > 0)
+				? mainRef.onlineVirtualCharacter
+				: mainRef.curCharacter;
+			if (!extraChar.onlineSkinLocked && effMainChar != null && effMainChar.length > 0 && effMainChar != tr.lastCharName)
+			{
+				syncOnlineExtraCharsSwap(tr.bfSide, effMainChar);
+				extraChar = onlineExtraChars.get(pid);
+				if (extraChar == null) continue;
+			}
+
 			if (mainRef != tr.lastRef)
 			{
 				// mod swapped game.boyfriend / game.dad to a separate Character instance
@@ -751,6 +768,11 @@ class PlayState extends MusicBeatState
 				extraChar.visible = mainRef.visible;
 			if (Math.abs(extraChar.alpha - mainRef.alpha) > 0.01)
 				extraChar.alpha = mainRef.alpha;
+			if (mainRef.color != tr.lastRefColor)
+			{
+				extraChar.color = mainRef.color;
+				tr.lastRefColor = mainRef.color;
+			}
 		}
 	}
 
@@ -2568,6 +2590,7 @@ class PlayState extends MusicBeatState
 		if (isOnlineMatch() && !isNotesOnlyMode())
 		{
 			onlineExtraChars.clear();
+			_onlineExtraCharCache.clear();
 			_onlineExtraTrack.clear();
 			_onlineExtraTrackCount = 0;
 			var activeOpsForExtra = online.OnlineManager.getActivePlayers().copy();
@@ -2657,7 +2680,7 @@ class PlayState extends MusicBeatState
 					{
 						extraChar.enableOnlineMirrorOffsets();
 						alignOnlineSkinAfterStart(extraChar, extraOrigName, boyfriendGroup, true, false);
-						extraChar.onlineSkinLocked = true;
+						extraChar.onlineSkinLocked = (op.id == online.OnlineManager.myId) ? !online.OnlineManager.getAllowCharSwap() : true;
 					}
 					else
 						finalizeVSliceCharacterPosition(extraChar, 0);
@@ -2678,7 +2701,7 @@ class PlayState extends MusicBeatState
 					{
 						extraChar.enableOnlineMirrorOffsets();
 						alignOnlineSkinAfterStart(extraChar, extraOrigName, dadGroup, false, extraOrigName.startsWith('gf'));
-						extraChar.onlineSkinLocked = true;
+						extraChar.onlineSkinLocked = (op.id == online.OnlineManager.myId) ? !online.OnlineManager.getAllowCharSwap() : true;
 					}
 					else
 						finalizeVSliceCharacterPosition(extraChar, 1);
@@ -2697,6 +2720,15 @@ class PlayState extends MusicBeatState
 				// only keep isPlayer=true for the local player's own sprite so remote BF teammates auto-idle
 				if (op.id != online.OnlineManager.myId) extraChar.isPlayer = false;
 				onlineExtraChars.set(op.id, extraChar);
+				if (!extraChar.onlineSkinLocked && extraChar.curCharacter != null && extraChar.curCharacter.length > 0)
+				{
+					var pCache = new Map<String, Character>();
+					pCache.set(extraChar.curCharacter, extraChar);
+					_onlineExtraCharCache.set(op.id, pCache);
+				}
+				var initMainCharName:String = (mainRef != null)
+					? ((mainRef.onlineSkinLocked && mainRef.onlineVirtualCharacter != null && mainRef.onlineVirtualCharacter.length > 0) ? mainRef.onlineVirtualCharacter : mainRef.curCharacter)
+					: extraOrigName;
 				var trackGrp:FlxSpriteGroup = op.bfSide ? boyfriendGroup : dadGroup;
 				_onlineExtraTrack.set(op.id, {
 					bfSide: op.bfSide,
@@ -2707,7 +2739,9 @@ class PlayState extends MusicBeatState
 					lastRefX: mainRef != null ? mainRef.x : 0.0,
 					lastRefY: mainRef != null ? mainRef.y : 0.0,
 					lastGroupX: trackGrp != null ? trackGrp.x : 0.0,
-					lastGroupY: trackGrp != null ? trackGrp.y : 0.0
+					lastGroupY: trackGrp != null ? trackGrp.y : 0.0,
+					lastCharName: initMainCharName != null ? initMainCharName : '',
+					lastRefColor: mainRef != null ? mainRef.color : 0xFFFFFFFF
 				});
 				_onlineExtraTrackCount++;
 			}
@@ -3909,7 +3943,7 @@ class PlayState extends MusicBeatState
 		_savedPrefsSnapshot = null;
 	}
 
-	function syncOnlineExtraCharsSwap(bfSide:Bool, newCharName:String)
+	public function syncOnlineExtraCharsSwap(bfSide:Bool, newCharName:String)
 	{
 		if (onlineExtraChars == null || _onlineExtraTrack == null || newCharName == null || newCharName.length == 0) return;
 		var grp:FlxSpriteGroup = bfSide ? boyfriendGroup : dadGroup;
@@ -3923,17 +3957,53 @@ class PlayState extends MusicBeatState
 			if (tr == null || tr.bfSide != bfSide) continue;
 			var oldEx:Character = onlineExtraChars.get(pid);
 			if (oldEx == null || oldEx.onlineSkinLocked) continue;
+			tr.lastCharName = newCharName;
 			if (oldEx.curCharacter == newCharName) continue;
 
-			var nextEx:Character = null;
-			try { nextEx = new Character(0, 0, newCharName, bfSide); } catch (_:Dynamic) { nextEx = null; }
-			if (nextEx == null) continue;
+			var pCache = _onlineExtraCharCache.get(pid);
+			if (pCache == null)
+			{
+				pCache = new Map<String, Character>();
+				_onlineExtraCharCache.set(pid, pCache);
+			}
+			if (oldEx.curCharacter != null && oldEx.curCharacter.length > 0 && !pCache.exists(oldEx.curCharacter))
+				pCache.set(oldEx.curCharacter, oldEx);
 
-			var lastAlpha:Float = oldEx.alpha;
-			var lastVis:Bool = oldEx.visible;
-			startCharacterPos(nextEx, !bfSide && newCharName.startsWith('gf'));
-			grp.add(nextEx);
-			finalizeVSliceCharacterPosition(nextEx, bfSide ? 0 : 1);
+			var nextEx:Character = pCache.get(newCharName);
+			var newlyCreated:Bool = false;
+			if (nextEx == null)
+			{
+				try { nextEx = new Character(0, 0, newCharName, bfSide); } catch (_:Dynamic) { nextEx = null; }
+				if (nextEx == null || nextEx.missingCharacter)
+				{
+					if (nextEx != null) try { nextEx.destroy(); } catch (_:Dynamic) {}
+					continue;
+				}
+				newlyCreated = true;
+				pCache.set(newCharName, nextEx);
+			}
+
+			var lastAlpha:Float = (mainRef != null) ? mainRef.alpha : oldEx.alpha;
+			var lastVis:Bool = (mainRef != null) ? mainRef.visible : oldEx.visible;
+			var lastCol:Int = (mainRef != null) ? mainRef.color : oldEx.color;
+			oldEx.visible = false;
+			oldEx.active = false;
+			if (grp.members != null && grp.members.indexOf(oldEx) >= 0)
+				grp.remove(oldEx, true);
+
+			nextEx.revive();
+			if (newlyCreated)
+			{
+				var roleStr:String = bfSide ? 'bf' : 'dad';
+				startCharacterPos(nextEx, !bfSide && newCharName.startsWith('gf'), isVSliceSession() ? roleStr : null);
+				grp.add(nextEx);
+				finalizeVSliceCharacterPosition(nextEx, bfSide ? 0 : 1);
+			}
+			else
+			{
+				if (grp.members == null || grp.members.indexOf(nextEx) < 0)
+					grp.add(nextEx);
+			}
 			if (mainRef != null)
 			{
 				var refBottomY:Float = getCharVisualBottomY(mainRef);
@@ -3948,12 +4018,10 @@ class PlayState extends MusicBeatState
 			if (nextEx.vslicePositioned) nextEx.originalPosition.set(nextEx.x, nextEx.y);
 			nextEx.alpha = lastAlpha;
 			nextEx.visible = lastVis;
-			nextEx.active = oldEx.active;
+			nextEx.active = true;
+			nextEx.color = lastCol;
 			if (pid != online.OnlineManager.myId) nextEx.isPlayer = false;
-
-			try { oldEx.kill(); } catch (_:Dynamic) {}
-			grp.remove(oldEx, true);
-			try { oldEx.destroy(); } catch (_:Dynamic) {}
+			nextEx.dance(true);
 
 			onlineExtraChars.set(pid, nextEx);
 			tr.lastRef = mainRef;
@@ -3961,6 +4029,7 @@ class PlayState extends MusicBeatState
 			{
 				tr.lastRefX = mainRef.x;
 				tr.lastRefY = mainRef.y;
+				tr.lastRefColor = mainRef.color;
 			}
 			tr.lastGroupX = grp.x;
 			tr.lastGroupY = grp.y;
@@ -16112,6 +16181,17 @@ public var transitioning = false;
 		destroyInactiveCharMap(boyfriendMap, boyfriend, boyfriendGroup);
 		destroyInactiveCharMap(dadMap, dad, dadGroup);
 		destroyInactiveCharMap(gfMap, gf, gfGroup);
+		if (_onlineExtraCharCache != null)
+		{
+			for (pid => pMap in _onlineExtraCharCache)
+			{
+				var activeEx = onlineExtraChars.get(pid);
+				var trEx = _onlineExtraTrack.get(pid);
+				var exGrp = (trEx != null && trEx.bfSide) ? boyfriendGroup : dadGroup;
+				destroyInactiveCharMap(pMap, activeEx, exGrp);
+			}
+			_onlineExtraCharCache.clear();
+		}
 
 		if (unspawnNotes != null)
 		{

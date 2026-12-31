@@ -203,20 +203,50 @@ class OnlineCharPreviewUtil
 		if (sy <= 0.0001) sy = 1.0;
 
 		#if flxanimate
-		if (ch.isAnimateAtlas && ch.atlas != null && (ch.vsliceAtlasBounds == null || ch.vsliceAtlasBounds.width <= 1 || ch.vsliceAtlasBounds.height <= 1))
+		var atlasBounds:flixel.math.FlxRect = null;
+		var tempAtlasBounds:flixel.math.FlxRect = null;
+		if (ch.isAnimateAtlas && ch.atlas != null)
 		{
-			var curF:Int = (ch.atlas.anim != null) ? ch.atlas.anim.curFrame : 0;
-			var computed = ch.atlas.computeAnimateBounds(curF);
-			if (computed != null && computed.width > 1 && computed.height > 1)
-				ch.vsliceAtlasBounds = computed;
+			if (!ch.isVSliceChar)
+			{
+				// Psych Animate Atlases store the all-frames union in vsliceAtlasBounds (used for fixedFlipWidth),
+				// so measure the active pose frame here to prevent extreme sing/miss frames from sinking floors/skins.
+				var curF:Int = (ch.atlas.anim != null) ? ch.atlas.anim.curFrame : 0;
+				var curComputed = ch.atlas.computeAnimateBounds(curF);
+				if (curComputed != null && curComputed.width > 1 && curComputed.height > 1)
+				{
+					tempAtlasBounds = curComputed;
+					atlasBounds = curComputed;
+				}
+				else if (curComputed != null)
+				{
+					curComputed.put();
+				}
+			}
+			if (atlasBounds == null && (ch.vsliceAtlasBounds == null || ch.vsliceAtlasBounds.width <= 1 || ch.vsliceAtlasBounds.height <= 1))
+			{
+				var curF2:Int = (ch.atlas.anim != null) ? ch.atlas.anim.curFrame : 0;
+				var computed = ch.atlas.computeAnimateBounds(curF2);
+				if (computed != null && computed.width > 1 && computed.height > 1)
+					ch.vsliceAtlasBounds = computed;
+				else if (computed != null)
+					computed.put();
+			}
+			if (atlasBounds == null && ch.vsliceAtlasBounds != null && ch.vsliceAtlasBounds.width > 1 && ch.vsliceAtlasBounds.height > 1)
+				atlasBounds = ch.vsliceAtlasBounds;
 		}
-		if (ch.isAnimateAtlas && ch.vsliceAtlasBounds != null && ch.vsliceAtlasBounds.width > 1 && ch.vsliceAtlasBounds.height > 1)
+		if (ch.isAnimateAtlas && atlasBounds != null && atlasBounds.width > 1 && atlasBounds.height > 1)
 		{
-			var b = ch.vsliceAtlasBounds;
+			var b = atlasBounds;
 			var u0:Float = b.x;
 			var u1:Float = b.x + b.width;
 			var v0:Float = b.y;
 			var v1:Float = b.y + b.height;
+			if (tempAtlasBounds != null)
+			{
+				tempAtlasBounds.put();
+				tempAtlasBounds = null;
+			}
 
 			// Character.draw only copies ch.flipX
 			if (ch.atlas != null && (ch.flipX || ch.atlas.flipX))
@@ -627,15 +657,12 @@ class OnlineCharPreviewUtil
 			}
 			else if (!ch.isAnimateAtlas && ch.frameWidth > 0 && ch.frameHeight > 0)
 			{
-				// keep FlxSprite offset centered properly around origin without calling updateHitbox
+				// match Character.playAnim/update scaled offset model (no origin shift that snaps back on frame 2)
 				var sx2 = Math.abs(ch.scale.x);
 				var sy2 = Math.abs(ch.scale.y);
 				ch.width = ch.frameWidth * sx2;
 				ch.height = ch.frameHeight * sy2;
-				ch.offset.set(
-					ch.origin.x * (1.0 - sx2) + idleRawX * sx2,
-					ch.origin.y * (1.0 - sy2) + idleRawY * sy2
-				);
+				ch.offset.set(idleRawX * sx2, idleRawY * sy2);
 			}
 		}
 

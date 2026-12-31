@@ -339,6 +339,7 @@ class OnlineRoomState extends MusicBeatState
 	):OnlineCharPreviewUtil.GroundedCharResult
 	{
 		ch.scale.set(nativeSX * _serverCharScale, nativeSY * _serverCharScale);
+		ch.onlineScaleRatio = _serverCharScale;
 		var lim = computeTargetGroundedLimits(bfSide, isCustomSkin, isPlaceholder);
 		if (Math.abs(lim.stageScale - 1.0) > 0.002)
 		{
@@ -903,6 +904,7 @@ class OnlineRoomState extends MusicBeatState
 	var readyStatusTxt:FlxText;
 	var retrySyncBtn:MiuixButton;
 	var startMatchBtn:MiuixButton;
+	var _lastHostReadyStyle:Int = -1;
 	var bgSyncPillBtn:MiuixButton;
 	var bgSyncPillIcon:FlxSprite;
 
@@ -4061,6 +4063,146 @@ class OnlineRoomState extends MusicBeatState
 						catch (_:Dynamic) {}
 					}
 				}
+				if (m == null && imgField.length > 0)
+				{
+					// Pure-JSON Adobe Animate Atlas idle frame bounds (avoids 406x412 fallback sinking platforms for atlas chars like bf-wiikz)
+					var animJsonPath:String = null;
+					var smJsonPath:String = null;
+					for (sr in searchRoots)
+					{
+						if (animJsonPath == null) animJsonPath = OnlineCharPreviewUtil.resolveDiskFileCaseInsensitive(sr, 'images/$imgField/Animation.json');
+						if (smJsonPath == null) smJsonPath = OnlineCharPreviewUtil.resolveDiskFileCaseInsensitive(sr, 'images/$imgField/spritemap1.json');
+						if (smJsonPath == null) smJsonPath = OnlineCharPreviewUtil.resolveDiskFileCaseInsensitive(sr, 'images/$imgField/spritemap.json');
+						if (animJsonPath != null && smJsonPath != null) break;
+					}
+					if (animJsonPath != null && smJsonPath != null && FileSystem.exists(animJsonPath) && FileSystem.exists(smJsonPath))
+					{
+						try
+						{
+							var smObj:Dynamic = haxe.Json.parse(backend.CoolUtil.stripBom(File.getContent(smJsonPath)));
+							var anObj:Dynamic = haxe.Json.parse(backend.CoolUtil.stripBom(File.getContent(animJsonPath)));
+							var spLut:Map<String, {w:Float, h:Float}> = new Map();
+							if (smObj != null && smObj.ATLAS != null && Std.isOfType(smObj.ATLAS.SPRITES, Array))
+							{
+								for (se in (cast smObj.ATLAS.SPRITES : Array<Dynamic>))
+								{
+									if (se == null || se.SPRITE == null || se.SPRITE.name == null) continue;
+									var spw:Float = (se.SPRITE.w != null) ? Std.parseFloat(Std.string(se.SPRITE.w)) : 0.0;
+									var sph:Float = (se.SPRITE.h != null) ? Std.parseFloat(Std.string(se.SPRITE.h)) : 0.0;
+									if (!Math.isNaN(spw) && !Math.isNaN(sph))
+										spLut.set(Std.string(se.SPRITE.name), {w: spw, h: sph});
+								}
+							}
+							var symLut:Map<String, Dynamic> = new Map();
+							if (anObj != null && anObj.SD != null && Std.isOfType(anObj.SD.S, Array))
+							{
+								for (sd in (cast anObj.SD.S : Array<Dynamic>))
+									if (sd != null && sd.SN != null && sd.TL != null)
+										symLut.set(Std.string(sd.SN), sd.TL);
+							}
+							var rootTl:Dynamic = (anObj != null && anObj.AN != null) ? anObj.AN.TL : null;
+							if (rootTl != null && Std.isOfType(rootTl.L, Array))
+							{
+								var targetF:Int = 0;
+								var foundIdleF:Bool = false;
+								var prefLow:String = (idlePref != null) ? idlePref.toLowerCase() : '';
+								if (prefLow.length > 0)
+								{
+									for (layer in (cast rootTl.L : Array<Dynamic>))
+									{
+										if (layer == null || !Std.isOfType(layer.FR, Array)) continue;
+										for (fr in (cast layer.FR : Array<Dynamic>))
+										{
+											if (fr != null && fr.N != null && Std.string(fr.N).toLowerCase().startsWith(prefLow))
+											{
+												var fi:Null<Int> = Std.parseInt(Std.string(fr.I));
+												if (fi != null) { targetF = fi; foundIdleF = true; break; }
+											}
+										}
+										if (foundIdleF) break;
+									}
+								}
+								var bMinX:Float = 1e12;
+								var bMinY:Float = 1e12;
+								var bMaxX:Float = -1e12;
+								var bMaxY:Float = -1e12;
+								var bFound:Bool = false;
+								function walkTl(tl:Dynamic, ff:Int, a:Float, b:Float, c:Float, d:Float, tx:Float, ty:Float, depth:Int):Void
+								{
+									if (tl == null || depth > 10 || !Std.isOfType(tl.L, Array)) return;
+									for (ly in (cast tl.L : Array<Dynamic>))
+									{
+										if (ly == null || !Std.isOfType(ly.FR, Array)) continue;
+										for (fr in (cast ly.FR : Array<Dynamic>))
+										{
+											if (fr == null) continue;
+											var fiRaw:Null<Int> = (fr.I != null) ? Std.parseInt(Std.string(fr.I)) : null;
+											var duRaw:Null<Int> = (fr.DU != null) ? Std.parseInt(Std.string(fr.DU)) : null;
+											var fi:Int = (fiRaw != null) ? fiRaw : 0;
+											var du:Int = (duRaw != null) ? duRaw : 1;
+											if (ff < fi || ff >= fi + du || !Std.isOfType(fr.E, Array)) continue;
+											for (el in (cast fr.E : Array<Dynamic>))
+											{
+												if (el == null) continue;
+												if (el.ASI != null)
+												{
+													var sp = spLut.get(Std.string(el.ASI.N));
+													if (sp == null) continue;
+													var mat:Array<Dynamic> = Std.isOfType(el.ASI.M3D, Array) ? cast el.ASI.M3D : null;
+													var m0:Float = (mat != null && mat.length >= 14) ? Std.parseFloat(Std.string(mat[0])) : 1.0;
+													var m1:Float = (mat != null && mat.length >= 14) ? Std.parseFloat(Std.string(mat[1])) : 0.0;
+													var m4:Float = (mat != null && mat.length >= 14) ? Std.parseFloat(Std.string(mat[4])) : 0.0;
+													var m5:Float = (mat != null && mat.length >= 14) ? Std.parseFloat(Std.string(mat[5])) : 1.0;
+													var m12:Float = (mat != null && mat.length >= 14) ? Std.parseFloat(Std.string(mat[12])) : 0.0;
+													var m13:Float = (mat != null && mat.length >= 14) ? Std.parseFloat(Std.string(mat[13])) : 0.0;
+													var na = a * m0 + c * m1; var nb = b * m0 + d * m1;
+													var nc = a * m4 + c * m5; var nd = b * m4 + d * m5;
+													var ntx = a * m12 + c * m13 + tx; var nty = b * m12 + d * m13 + ty;
+													for (cx in [0.0, sp.w])
+													{
+														for (cy in [0.0, sp.h])
+														{
+															var wx = na * cx + nc * cy + ntx;
+															var wy = nb * cx + nd * cy + nty;
+															if (!bFound) { bFound = true; bMinX = bMaxX = wx; bMinY = bMaxY = wy; }
+															else { if (wx < bMinX) bMinX = wx; if (wx > bMaxX) bMaxX = wx; if (wy < bMinY) bMinY = wy; if (wy > bMaxY) bMaxY = wy; }
+														}
+													}
+												}
+												else if (el.SI != null && el.SI.SN != null)
+												{
+													var subTl = symLut.get(Std.string(el.SI.SN));
+													if (subTl == null) continue;
+													var mat:Array<Dynamic> = Std.isOfType(el.SI.M3D, Array) ? cast el.SI.M3D : null;
+													var m0:Float = (mat != null && mat.length >= 14) ? Std.parseFloat(Std.string(mat[0])) : 1.0;
+													var m1:Float = (mat != null && mat.length >= 14) ? Std.parseFloat(Std.string(mat[1])) : 0.0;
+													var m4:Float = (mat != null && mat.length >= 14) ? Std.parseFloat(Std.string(mat[4])) : 0.0;
+													var m5:Float = (mat != null && mat.length >= 14) ? Std.parseFloat(Std.string(mat[5])) : 1.0;
+													var m12:Float = (mat != null && mat.length >= 14) ? Std.parseFloat(Std.string(mat[12])) : 0.0;
+													var m13:Float = (mat != null && mat.length >= 14) ? Std.parseFloat(Std.string(mat[13])) : 0.0;
+													var subFfRaw:Null<Int> = (el.SI.FF != null) ? Std.parseInt(Std.string(el.SI.FF)) : null;
+													var subFf:Int = (subFfRaw != null) ? subFfRaw : 0;
+													walkTl(subTl, subFf, a * m0 + c * m1, b * m0 + d * m1, a * m4 + c * m5, b * m4 + d * m5, a * m12 + c * m13 + tx, b * m12 + d * m13 + ty, depth + 1);
+												}
+											}
+										}
+									}
+								}
+								walkTl(rootTl, targetF, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0);
+								if (bFound && (bMaxY - bMinY) > 10.0 && (bMaxX - bMinX) > 10.0)
+								{
+									var totScaleA:Float = cScale * stageScale;
+									var aLeft:Float = -ax + bMinX * totScaleA;
+									var aRight:Float = -ax + bMaxX * totScaleA;
+									var aTop:Float = -ay + bMinY * totScaleA;
+									var aBot:Float = -ay + bMaxY * totScaleA;
+									return {feetX: (originX + px) + (aLeft + aRight) * 0.5, feetY: (originY + py) + aBot, visH: Math.max(40.0, Math.abs(aBot - aTop))};
+								}
+							}
+						}
+						catch (_:Dynamic) {}
+					}
+				}
 				// never inflate unscaled fallback pixel height (412px) by pixel-art scale: 6 (> 2472px)
 				// which otherwise pushes stage floor way down and zooms the lobby camera out to 0.24x
 				var fallbackDiv:Float = (m == null && cScale >= 2.0) ? cScale : 1.0;
@@ -4143,14 +4285,16 @@ class OnlineRoomState extends MusicBeatState
 				}
 			}
 
-			var mockHudCam:Dynamic = { zoom: 1.0, __isMockHudCam: true };
-			var mockGameCam:Dynamic = { zoom: 1.0 };
+			var mockHudCam:Dynamic = { zoom: 1.0, alpha: 1.0, filtersEnabled: false, setFilters: function(?_:Dynamic) {}, __isMockHudCam: true };
+			var mockGameCam:Dynamic = { zoom: 1.0, alpha: 1.0, filtersEnabled: false, setFilters: function(?_:Dynamic) {} };
 			var mkMockChar = function(cid:String, cx:Float, cy:Float, cw:Float, ch:Float):Dynamic {
 				var mc:Dynamic = {
-					x: cx, y: cy, width: cw, height: ch,
+					x: cx, y: cy, width: cw, height: ch, alpha: 1.0, visible: true, color: 0xFFFFFFFF, shader: null,
 					globalOffsets: [0.0, 0.0],
 					characterId: cid != null ? cid : '',
-					scrollFactor: { x: 1.0, y: 1.0, set: function(sx:Float, ?sy:Float) {} },
+					curCharacter: cid != null ? cid : '',
+					scale: { x: 1.0, y: 1.0, set: function(?sx:Float, ?sy:Float) {} },
+					scrollFactor: { x: 1.0, y: 1.0, set: function(?sx:Float, ?sy:Float) {} },
 					getCameraPosition: null,
 					setPosition: null
 				};
@@ -4169,13 +4313,51 @@ class OnlineRoomState extends MusicBeatState
 			var mockBf:Dynamic = mkMockChar(hxcMeta != null ? hxcMeta.bfChar : 'bf', initBfX, initBfY, initBfW, initBfH);
 			var mockDad:Dynamic = mkMockChar(hxcMeta != null ? hxcMeta.dadChar : 'dad', initDadX, initDadY, initDadW, initDadH);
 			var mockGf:Dynamic = mkMockChar('gf', 400.0, 100.0, 400.0, 400.0);
-			var addFn = function(obj:Dynamic) pushSpr(obj);
+			var mkMockGroup = function():Dynamic return {
+				x: 0.0, y: 0.0,
+				scrollFactor: { x: 1.0, y: 1.0, set: function(?sx:Float, ?sy:Float) {} },
+				members: ([] : Array<Dynamic>)
+			};
+			var mockGfGroup:Dynamic = mkMockGroup();
+			var mockDadGroup:Dynamic = mkMockGroup();
+			var mockBfGroup:Dynamic = mkMockGroup();
+			var mockUiGroup:Dynamic = mkMockGroup();
+			var mockNoteGroup:Dynamic = mkMockGroup();
+			var mockMembers:Array<Dynamic> = [mockGfGroup, mockDadGroup, mockBfGroup, mockUiGroup, mockNoteGroup];
+			var usedLayeredInsert = false;
+			var addFn = function(obj:Dynamic) {
+				if (obj != null && !mockMembers.contains(obj)) mockMembers.push(obj);
+				pushSpr(obj);
+			};
+			var insertFn = function(pos:Dynamic, obj:Dynamic) {
+				usedLayeredInsert = true;
+				if (obj != null)
+				{
+					mockMembers.remove(obj);
+					var idx:Int = (pos != null && (Std.isOfType(pos, Int) || Std.isOfType(pos, Float))) ? Std.int(pos) : mockMembers.length;
+					if (idx < 0) idx = 0;
+					if (idx >= mockMembers.length) mockMembers.push(obj);
+					else mockMembers.insert(idx, obj);
+				}
+				if (Std.isOfType(obj, PreviewStageMockSprite) && pos != null && (Std.isOfType(pos, Int) || Std.isOfType(pos, Float)))
+				{
+					var s:PreviewStageMockSprite = cast obj;
+					if (s.zIndex == 0) s.zIndex = Std.int(pos);
+				}
+				pushSpr(obj);
+			};
 			var remFn = function(obj:Dynamic, ?_:Dynamic) {
+				if (obj != null) mockMembers.remove(obj);
 				if (Std.isOfType(obj, PreviewStageMockSprite)) added.remove(cast obj);
+			};
+			var addBehindAnchor = function(anchor:Dynamic, obj:Dynamic) {
+				var idx = mockMembers.indexOf(anchor);
+				if (idx >= 0) insertFn(idx, obj);
+				else addFn(obj);
 			};
 			var refreshFn = function() {};
 			var mockStage:Dynamic = {
-				add: addFn, remove: remFn, refresh: refreshFn,
+				add: addFn, insert: insertFn, remove: remFn, refresh: refreshFn,
 				getBoyfriend: function() return mockBf,
 				getDad: function() return mockDad,
 				getGirlfriend: function() return mockGf
@@ -4187,6 +4369,13 @@ class OnlineRoomState extends MusicBeatState
 			interp.variables.set('DadExists', function() return true);
 			interp.variables.set('GfExists', function() return false);
 			var mockHealthBg = new PreviewStageMockSprite();
+			var mockSongObj:Dynamic = {
+				song: songName != null ? songName : '',
+				stage: stageId != null ? stageId : '',
+				player1: (hxcMeta != null && hxcMeta.bfChar != null) ? hxcMeta.bfChar : 'bf',
+				player2: (hxcMeta != null && hxcMeta.dadChar != null) ? hxcMeta.dadChar : 'dad',
+				notes: ([] : Array<Dynamic>)
+			};
 			var mockPlayState:Dynamic = {
 				currentStage: mockStage,
 				currentChart: { songName: songName != null ? songName : '', stage: stageId != null ? stageId : '' },
@@ -4194,7 +4383,28 @@ class OnlineRoomState extends MusicBeatState
 				healthBar: { barWidth: 593, barHeight: 11, y: 644, updateFilledBar: function() {} },
 				camHUD: mockHudCam,
 				camGame: mockGameCam,
-				add: addFn, remove: remFn, refresh: refreshFn
+				members: mockMembers,
+				gfGroup: mockGfGroup,
+				dadGroup: mockDadGroup,
+				boyfriendGroup: mockBfGroup,
+				uiGroup: mockUiGroup,
+				noteGroup: mockNoteGroup,
+				boyfriend: mockBf,
+				dad: mockDad,
+				gf: mockGf,
+				skipCountdown: false,
+				defaultCamZoom: 0.9,
+				cameraSpeed: 1.0,
+				camZoomingMult: 1.0,
+				isCameraOnForcedPos: false,
+				unspawnNotes: ([] : Array<Dynamic>),
+				add: addFn, insert: insertFn, remove: remFn, refresh: refreshFn,
+				addBehindGF: function(obj:Dynamic) addBehindAnchor(mockGfGroup, obj),
+				addBehindDad: function(obj:Dynamic) addBehindAnchor(mockDadGroup, obj),
+				addBehindBF: function(obj:Dynamic) addBehindAnchor(mockBfGroup, obj),
+				addCharacterToList: function(?a:Dynamic, ?b:Dynamic) {},
+				createRuntimeShader: function(?a:Dynamic) return null,
+				startVideo: function(?a:Dynamic, ?b:Dynamic, ?c:Dynamic, ?d:Dynamic, ?e:Dynamic) return null
 			};
 			var readPngDims = function(imgKey:String):{w:Int, h:Int} {
 				if (modRoot == null || modRoot.length == 0 || imgKey == null || imgKey.length == 0) return null;
@@ -4225,8 +4435,20 @@ class OnlineRoomState extends MusicBeatState
 			interp.variables.set('FlxSprite', PreviewStageMockSprite);
 			interp.variables.set('FunkinSprite', PreviewStageMockSprite);
 			interp.variables.set('FlxBackdrop', PreviewStageMockBackdrop);
+			interp.variables.set('Character', PreviewStageMockChar);
+			interp.variables.set('FlxTimer', PreviewStageMockDummy);
+			interp.variables.set('ShaderFilter', PreviewStageMockDummy);
 			interp.variables.set('FlxAxes', { X: 1, Y: 16, XY: 17 });
 			interp.variables.set('FlxText', PreviewStageMockSprite);
+			interp.variables.set('ClientPrefs', {
+				data: {
+					lowQuality: false,
+					antialiasing: true,
+					shaders: false,
+					downScroll: false,
+					middleScroll: false
+				}
+			});
 			interp.variables.set('FlxTextBorderStyle', { NONE: 0, SHADOW: 1, OUTLINE: 2, OUTLINE_FAST: 3 });
 			interp.variables.set('FunkinMemory', { cacheTexture: function(?_:Dynamic) {}, cacheSound: function(?_:Dynamic) {}, clearCache: function() {} });
 			interp.variables.set('CharacterDataParser', { fetchCharacter: function(?_:Dynamic) return null, fetchCharacterData: function(?_:Dynamic) return null });
@@ -4244,27 +4466,27 @@ class OnlineRoomState extends MusicBeatState
 				file: function(k:Dynamic, ?_:Dynamic):String return k != null ? Std.string(k) : '',
 				font: function(k:Dynamic):String return k != null ? Std.string(k) : '',
 				sound: function(k:Dynamic, ?_:Dynamic):String return k != null ? Std.string(k) : '',
-				getSparrowAtlas: function(k:Dynamic, ?_:Dynamic):String return k != null ? Std.string(k) : ''
+				getSparrowAtlas: function(k:Dynamic, ?_:Dynamic):String return k != null ? Std.string(k) : '',
+				formatToSongPath: function(k:Dynamic):String return backend.Paths.formatToSongPath(k != null ? Std.string(k) : '')
 			});
 			interp.variables.set('Assets', {
 				exists: function(?k:Dynamic, ?_:Dynamic):Bool return k != null && Std.string(k).trim().length > 0
 			});
 			interp.variables.set('StringMap', haxe.ds.StringMap);
-			interp.variables.set('PlayState', { instance: mockPlayState });
-			interp.variables.set('Conductor', { instance: { currentStep: 0, currentBeat: 0, songPosition: 0.0 } });
+			interp.variables.set('PlayState', { instance: mockPlayState, SONG: mockSongObj });
+			interp.variables.set('game', mockPlayState);
+			interp.variables.set('songName', songName != null ? songName : '');
+			interp.variables.set('curStage', stageId != null ? stageId : '');
+			interp.variables.set('Conductor', { instance: { currentStep: 0, currentBeat: 0, songPosition: 0.0 }, stepCrochet: 150.0, crochet: 600.0 });
 			interp.variables.set('Preferences', { downscroll: false, controlsScheme: 'Arrows' });
 			interp.variables.set('FlxMath', flixel.math.FlxMath);
 			interp.variables.set('add', addFn);
-			interp.variables.set('insert', function(pos:Dynamic, obj:Dynamic) {
-				if (Std.isOfType(obj, PreviewStageMockSprite) && pos != null && (Std.isOfType(pos, Int) || Std.isOfType(pos, Float)))
-				{
-					var s:PreviewStageMockSprite = cast obj;
-					if (s.zIndex == 0) s.zIndex = Std.int(pos);
-				}
-				pushSpr(obj);
-			});
+			interp.variables.set('insert', insertFn);
 			interp.variables.set('remove', remFn);
 			interp.variables.set('refresh', refreshFn);
+			interp.variables.set('addBehindGF', mockPlayState.addBehindGF);
+			interp.variables.set('addBehindDad', mockPlayState.addBehindDad);
+			interp.variables.set('addBehindBF', mockPlayState.addBehindBF);
 			interp.variables.set('camFollow', {
 				x: 0.0, y: 0.0,
 				setPosition: function(?nx:Dynamic, ?ny:Dynamic) {},
@@ -4285,9 +4507,9 @@ class OnlineRoomState extends MusicBeatState
 					float: function(a:Float, ?_:Float):Float return a
 				}
 			});
-			interp.variables.set('FlxTween', { tween: function(?a:Dynamic, ?b:Dynamic, ?c:Dynamic, ?d:Dynamic) return null });
-			interp.variables.set('FlxEase', { linear: null, quadOut: null, quadInOut: null, sineInOut: null, cubeOut: null, expoOut: null });
-			interp.variables.set('FlxColor', { WHITE: 0xFFFFFFFF, BLACK: 0xFF000000, TRANSPARENT: 0x00000000 });
+			interp.variables.set('FlxTween', { tween: function(?a:Dynamic, ?b:Dynamic, ?c:Dynamic, ?d:Dynamic) return null, cancelTweensOf: function(?a:Dynamic, ?b:Dynamic) {} });
+			interp.variables.set('FlxEase', flixel.tweens.FlxEase);
+			interp.variables.set('FlxColor', { WHITE: 0xFFFFFFFF, BLACK: 0xFF000000, TRANSPARENT: 0x00000000, fromString: function(s:Dynamic):Int { var c = flixel.util.FlxColor.fromString(s != null ? Std.string(s) : ''); return c != null ? c : 0xFF000000; } });
 			interp.variables.set('Std', Std);
 			interp.variables.set('Math', Math);
 			interp.variables.set('StringTools', StringTools);
@@ -4302,6 +4524,11 @@ class OnlineRoomState extends MusicBeatState
 			if (Reflect.isFunction(onCr))
 			{
 				try { Reflect.callMethod(null, onCr, [null]); } catch (_:Dynamic) { try { Reflect.callMethod(null, onCr, []); } catch (_2:Dynamic) {} }
+			}
+			var onCrPost = interp.variables.get('onCreatePost');
+			if (Reflect.isFunction(onCrPost))
+			{
+				try { Reflect.callMethod(null, onCrPost, []); } catch (_:Dynamic) {}
 			}
 			else if (!Reflect.isFunction(bs))
 			{
@@ -4333,11 +4560,24 @@ class OnlineRoomState extends MusicBeatState
 				}
 			}
 
+			var emitOrder:Array<PreviewStageMockSprite> = added.copy();
+			var bfMarkerIdx:Int = mockMembers.indexOf(mockBfGroup);
+			if (usedLayeredInsert && mockMembers.length > 0)
+			{
+				emitOrder.sort(function(a:PreviewStageMockSprite, b:PreviewStageMockSprite):Int {
+					var ia = mockMembers.indexOf(a);
+					var ib = mockMembers.indexOf(b);
+					if (ia < 0) ia = 100000;
+					if (ib < 0) ib = 100000;
+					return ia - ib;
+				});
+			}
 			var out:Array<Dynamic> = [];
-			for (s in added)
+			for (s in emitOrder)
 			{
 				if (s == null || !s.visible || s.alpha <= 0.01 || s.image == null || s.image.trim().length == 0) continue;
 				if (s.cameras != null && s.cameras.contains(mockHudCam)) continue;
+				var isFrontLayer:Bool = (usedLayeredInsert && bfMarkerIdx >= 0 && mockMembers.indexOf(s) > bfMarkerIdx);
 				out.push({
 					assetPath: s.image.trim(),
 					image: s.image.trim(),
@@ -4349,6 +4589,7 @@ class OnlineRoomState extends MusicBeatState
 					flipY: s.flipY,
 					antialiasing: s.antialiasing,
 					zIndex: s.zIndex,
+					front: isFrontLayer,
 					gw: s.gw,
 					gh: s.gh,
 					animations: s.anims
@@ -6027,20 +6268,20 @@ class OnlineRoomState extends MusicBeatState
 			OnlineUiKit.ACCENT_BLUE, OnlineUiKit.ACCENT_BLUE_HOVER, FlxColor.WHITE, 20, 13, camUI), 20);
 		idleControlsGroup.add(selectSongBtn);
 
-		startMatchBtn = OnlineUiKit.styleMiuixSuccess(new MiuixButton(cInX + 220, actY, mainActionW - 220, actH, tr('online_start_match_btn', 'Start Match'), function()
+		startMatchBtn = OnlineUiKit.styleMiuixSuccess(new MiuixButton(cInX + 220, actY, mainActionW - 220, actH, tr('online_mark_ready_btn', 'MARK READY'), function()
 		{
-			if (!OnlineManager.areAllNonHostPlayersLobbyReady())
+			if (OnlineManager.room == null || OnlineManager.room.song == null || OnlineManager.room.song.trim().length == 0)
 			{
 				FlxG.sound.play(Paths.sound('cancelMenu'), 0.55);
-				showNotice(tr('online_need_all_ready_notice', 'Wait until all players mark Ready before starting.'), OnlineUiKit.ACCENT_AMBER_TXT);
 				return;
 			}
 			PsychUIInputText.focusOn = null;
 			setSettingsDrawerOpen(false);
 			setRosterDrawerOpen(false);
 			closePlayerContextMenu();
-			FlxG.sound.play(Paths.sound('confirmMenu'));
-			OnlineManager.startMatch();
+			var nextReady = !OnlineManager.isLocalLobbyReady();
+			FlxG.sound.play(Paths.sound(nextReady ? 'confirmMenu' : 'cancelMenu'), 0.55);
+			OnlineManager.setLobbyReady(nextReady);
 		}, OnlineUiKit.ACCENT_GREEN, OnlineUiKit.ACCENT_GREEN_HOVER, FlxColor.WHITE, 20, 14, camUI), 20);
 		idleControlsGroup.add(startMatchBtn);
 
@@ -8979,8 +9220,6 @@ function spawnIsolatedLobbyChar(
 						return {label: 'Skin...', col: 0xFFFBBF24};
 					if (m.lobbyReady == true)
 						return {label: 'Ready', col: 0xFF4ADE80};
-					if (m.isHost)
-						return {label: 'Host', col: 0xFFE2E8F0};
 					return {label: 'Not Ready', col: 0xFF94A3B8};
 				}
 			}
@@ -11706,7 +11945,7 @@ function spawnIsolatedLobbyChar(
 		return switch (p.modState)
 		{
 			case 'ready':
-				if (p.isHost || p.lobbyReady == true)
+				if (p.lobbyReady == true)
 					{text: tr('online_badge_ready', 'READY'), color: OnlineUiKit.ACCENT_GREEN_TXT, bg: OnlineUiKit.ACCENT_GREEN_BG};
 				else
 					{text: tr('online_badge_not_ready', 'NOT READY'), color: OnlineUiKit.ACCENT_AMBER_TXT, bg: OnlineUiKit.ACCENT_AMBER_BG};
@@ -11869,7 +12108,7 @@ function spawnIsolatedLobbyChar(
 				var statusTxt = makeRosterText(badgeX, curY + Math.floor((rowH - (statusFontSz + 6)) * 0.5), badgeW, badge.text, statusFontSz, badge.color, true, RIGHT);
 				rosterGroup.add(statusTxt);
 
-				var isReadyBadge = (p.modState == 'ready' && p.pickingSkin != true && (p.isHost || p.lobbyReady == true));
+				var isReadyBadge = (p.modState == 'ready' && p.pickingSkin != true && p.lobbyReady == true);
 				if (isReadyBadge)
 				{
 					statusTxt.drawFrame(true);
@@ -11908,7 +12147,7 @@ function spawnIsolatedLobbyChar(
 			{
 				if (m == null || m.id == null) continue;
 				aliveIds.set(m.id, true);
-				var nowReady:Bool = (!m.isSpectator && !m.isHost && m.lobbyReady == true && m.pickingSkin != true && m.modState == 'ready');
+				var nowReady:Bool = (!m.isSpectator && m.lobbyReady == true && m.pickingSkin != true && m.modState == 'ready');
 				var known:Bool = _prevLobbyReadyById.exists(m.id);
 				var prevReady:Bool = known ? _prevLobbyReadyById.get(m.id) : nowReady;
 				_prevLobbyReadyById.set(m.id, nowReady);
@@ -12299,15 +12538,12 @@ function spawnIsolatedLobbyChar(
 					syncingState = m.modState != null ? m.modState : '';
 				}
 			}
-			if (!m.isHost)
+			guestTotal++;
+			if (m.lobbyReady == true) guestReadyCount++;
+			else
 			{
-				guestTotal++;
-				if (m.lobbyReady == true) guestReadyCount++;
-				else
-				{
-					allLobbyReady = false;
-					unreadyNames.push(md2);
-				}
+				allLobbyReady = false;
+				unreadyNames.push(md2);
 			}
 		}
 
@@ -12437,25 +12673,30 @@ function spawnIsolatedLobbyChar(
 		{
 			readyStatusDot.color = OnlineUiKit.ACCENT_GREEN;
 			readyStatusTxt.color = OnlineUiKit.ACCENT_GREEN_TXT;
-			readyStatusTxt.text = isHost
-				? tr('online_all_ready_host', 'All players ready to start!')
-				: tr('online_all_ready_guest', 'All players ready — waiting for Host to start!');
+			readyStatusTxt.text = tr('online_all_ready_starting', 'All players ready — starting match!');
 		}
 
 		if (isHost)
 		{
-			var canStart = allSynced && allLobbyReady && pickingWho.length == 0 && !prog.active && !showConfirm;
-			startMatchBtn.enabled = canStart;
+			var myReadyHost:Bool = OnlineManager.isLocalLobbyReady();
+			var hostBtnStyle:Int = !hasSong ? 0 : (myReadyHost ? 2 : 1);
+			if (hostBtnStyle != _lastHostReadyStyle)
+			{
+				_lastHostReadyStyle = hostBtnStyle;
+				if (hostBtnStyle == 2)
+					OnlineUiKit.styleMiuixSuccess(startMatchBtn, 20);
+				else if (hostBtnStyle == 1)
+					OnlineUiKit.styleModernButton(startMatchBtn, OnlineUiKit.ACCENT_AMBER, 0xFFEAB308, 0, 0xFFFFFFFF, 20);
+				else
+					OnlineUiKit.styleMiuixSecondary(startMatchBtn, 20);
+			}
+			startMatchBtn.enabled = hasSong && !prog.active && !showConfirm;
 			if (!hasSong)
 				startMatchBtn.setText(tr('online_btn_pick_first', 'Pick a Song First'));
-			else if (pickingWho.length > 0)
-				startMatchBtn.setText(tr('online_btn_wait_skin_fmt', 'Waiting: {1} choosing skin...', [pickingWho]));
-			else if (!allSynced)
-				startMatchBtn.setText(tr('online_btn_wait_sync', 'Waiting for Sync...'));
-			else if (!allLobbyReady)
-				startMatchBtn.setText(tr('online_btn_wait_ready_fmt', 'Waiting Ready ({1}/{2})', [guestReadyCount, guestTotal]));
+			else if (myReadyHost)
+				startMatchBtn.setText(tr('online_ready_on_btn', 'READY!') + (guestTotal > 1 ? ' ($guestReadyCount/$guestTotal)' : ''));
 			else
-				startMatchBtn.setText(tr('online_start_match_btn', 'START MATCH'));
+				startMatchBtn.setText(tr('online_mark_ready_btn', 'MARK READY') + (guestTotal > 1 ? ' ($guestReadyCount/$guestTotal)' : ''));
 		}
 
 		if (showConfirm)
@@ -16728,7 +16969,8 @@ private class PreviewStageMockSprite
 	public var scale:{x:Float, y:Float, set:Float->?Float->Void};
 	public var scrollFactor:{x:Float, y:Float, set:Float->?Float->Void};
 	public var velocity:{x:Float, y:Float, set:Float->?Float->Void};
-	public var animation:{addByPrefix:String->String->?Int->?Bool->Void, addByIndices:String->String->Dynamic->?String->?Int->?Bool->Void, play:String->?Bool->Void};
+	public var shader:Dynamic = null;
+	public var animation:Dynamic;
 	public var frames(default, set):Dynamic = null;
 
 	public function new(?x:Float = 0.0, ?y:Float = 0.0)
@@ -16760,14 +17002,19 @@ private class PreviewStageMockSprite
 				self.velocity.y = (vy != null) ? vy : vx;
 			}
 		};
+		var dummyAnim:Dynamic = { curFrame: 0, frameRate: 24, name: '' };
 		this.animation = {
+			curAnim: dummyAnim,
+			getByName: function(?_:String):Dynamic return dummyAnim,
 			addByPrefix: function(name:String, prefix:String, ?fps:Int = 24, ?looped:Bool = true) {
-				self.anims.push({name: name, prefix: prefix, fps: fps != null ? fps : 24, loop: looped == true});
+				if (name != null && prefix != null)
+					self.anims.push({name: name, prefix: prefix, fps: fps != null ? fps : 24, loop: looped == true});
 			},
 			addByIndices: function(name:String, prefix:String, _:Dynamic, ?__:String, ?fps:Int = 24, ?looped:Bool = false) {
-				self.anims.push({name: name, prefix: prefix, fps: fps != null ? fps : 24, loop: looped == true});
+				if (name != null && prefix != null)
+					self.anims.push({name: name, prefix: prefix, fps: fps != null ? fps : 24, loop: looped == true});
 			},
-			play: function(_:String, ?__:Bool = false) {}
+			play: function(?n:String, ?__:Bool = false) { if (n != null) dummyAnim.name = n; }
 		};
 	}
 
@@ -16839,6 +17086,7 @@ private class PreviewStageMockSprite
 	}
 	public function setPosition(?nx:Float = 0.0, ?ny:Float = 0.0):Void { this.x = nx != null ? nx : 0.0; this.y = ny != null ? ny : 0.0; }
 	public function setFormat(?a:Dynamic, ?b:Dynamic, ?c:Dynamic, ?d:Dynamic, ?e:Dynamic, ?f:Dynamic):PreviewStageMockSprite return this;
+	public function setColorTransform(?a:Dynamic, ?b:Dynamic, ?c:Dynamic, ?d:Dynamic, ?e:Dynamic, ?f:Dynamic, ?g:Dynamic, ?h:Dynamic):Void {}
 	public function kill():Void {}
 	public function destroy():Void {}
 	public function updateHitbox()
@@ -16872,5 +17120,26 @@ private class PreviewStageMockBackdrop extends PreviewStageMockSprite
 		super(0, 0);
 		if (img != null) loadGraphic(img);
 	}
+}
+
+@:keep
+private class PreviewStageMockChar extends PreviewStageMockSprite
+{
+	public var curCharacter:String = '';
+	public var isPlayer:Bool = false;
+	public function new(?x:Float = 0.0, ?y:Float = 0.0, ?char:String = 'bf', ?isPlayer:Bool = false)
+	{
+		super(x, y);
+		this.curCharacter = char != null ? char : 'bf';
+		this.isPlayer = isPlayer == true;
+	}
+}
+
+@:keep
+private class PreviewStageMockDummy
+{
+	public function new(?a:Dynamic, ?b:Dynamic, ?c:Dynamic, ?d:Dynamic) {}
+	public function start(?a:Dynamic, ?b:Dynamic, ?c:Dynamic):PreviewStageMockDummy return this;
+	public function cancel():Void {}
 }
 #end

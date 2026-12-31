@@ -1331,6 +1331,7 @@ impl AppState {
         let mut should_remove_room = false;
         let mut should_check_ready = false;
         let mut should_check_ended = false;
+        let mut was_in_game = false;
         let mut display_name = String::new();
         {
             let mut room = room_arc.lock();
@@ -1411,6 +1412,7 @@ impl AppState {
                 if !silent && member.is_some() {
                     self.push_system_chat(&mut room, &format!("{} left the room.", display_name));
                 }
+                was_in_game = room.in_game;
                 if room.in_game {
                     if !room.match_started {
                         should_check_ready = true;
@@ -1446,6 +1448,8 @@ impl AppState {
         self.broadcast_room_state(&room_arc);
         if should_check_ended {
             self.check_all_players_ended(&room_arc);
+        } else if !was_in_game {
+            crate::handlers::try_auto_start_match(self, &room_arc);
         }
     }
 

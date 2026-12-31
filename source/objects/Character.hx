@@ -887,6 +887,15 @@ class Character extends FlxSprite
 
 		var path:String = Paths.getPath(characterPath, TEXT);
 		var vsliceCharJson:Dynamic = null;
+		var _skinScopeActive:Bool = false;
+		var _skinPsychJson:Dynamic = null;
+		var _prevBypassMods:Bool = false;
+		var _prevModDir:String = '';
+		var _prevCacheRoot:String = '';
+		var _prevStrictCache:Bool = false;
+		var _prevAllowedManifest:Dynamic = null;
+		var _prevVsForce:Bool = false;
+
 		if (backend.VSliceModCompat.onlineForceActive)
 			vsliceCharJson = backend.VSliceModCompat.tryLoadCharacterJson(character);
 		if (vsliceCharJson == null && !Paths.anyExists(path))
@@ -915,21 +924,84 @@ class Character extends FlxSprite
 				}
 				if (path == Paths.getPath(characterPath, TEXT) && vsliceCharJson == null)
 				{
-					path = Paths.getSharedPath('characters/' + DEFAULT_CHARACTER + '.json'); //If a character couldn't be found, change him to BF just to prevent a crash
-					missingCharacter = true;
-					missingText = new FlxText(0, 0, 300, 'ERROR:\n$character.json', 16);
-					missingText.alignment = CENTER;
+					#if sys
+					if (character != DEFAULT_CHARACTER)
+					{
+						var skSrc = online.OnlineCharPreviewUtil.findSkinSourceAnywhere(character, backend.Mods.currentModDirectory, null, false);
+						if (skSrc != null && (skSrc.kind == 'psych' || skSrc.kind == 'vslice') && skSrc.rootDir != null && skSrc.rootDir.length > 0 && skSrc.defPath != null && skSrc.defPath.length > 0 && sys.FileSystem.exists(skSrc.defPath))
+						{
+							var optSrc = online.OnlineCharPreviewUtil.resolveOptimizedSkinSource(skSrc, character, backend.Mods.currentModDirectory);
+							if (optSrc != null && (optSrc.kind == 'psych' || optSrc.kind == 'vslice') && optSrc.rootDir != null && optSrc.rootDir.length > 0 && optSrc.defPath != null && optSrc.defPath.length > 0 && sys.FileSystem.exists(optSrc.defPath))
+								skSrc = optSrc;
+							var normRoot = skSrc.rootDir.replace('\\', '/');
+							if (!normRoot.endsWith('/')) normRoot += '/';
+							_prevBypassMods = Paths.bypassMods;
+							_prevModDir = backend.Mods.currentModDirectory;
+							_prevCacheRoot = backend.Mods.onlineModCacheRoot;
+							_prevStrictCache = backend.Mods.onlineStrictCacheOnly;
+							_prevAllowedManifest = backend.Mods.onlineManifestAllowed;
+							_prevVsForce = backend.VSliceModCompat.onlineForceActive;
+							_skinScopeActive = true;
+							Paths.bypassMods = false;
+							backend.Mods.currentModDirectory = skSrc.modFolder != null ? skSrc.modFolder : '';
+							backend.Mods.onlineModCacheRoot = normRoot;
+							backend.Mods.onlineStrictCacheOnly = false;
+							backend.Mods.onlineManifestAllowed = null;
+							backend.VSliceModCompat.onlineForceActive = (skSrc.kind == 'vslice');
+							try
+							{
+								if (skSrc.kind == 'vslice')
+									vsliceCharJson = backend.VSliceModCompat.tryLoadCharacterJson(skSrc.actualId);
+								else
+									_skinPsychJson = Json.parse(backend.CoolUtil.stripBom(sys.io.File.getContent(skSrc.defPath)));
+								if (vsliceCharJson != null || _skinPsychJson != null)
+									onlineSoundRootDir = skSrc.rootDir;
+							}
+							catch (_:Dynamic)
+							{
+								vsliceCharJson = null;
+								_skinPsychJson = null;
+							}
+							if (vsliceCharJson == null && _skinPsychJson == null)
+							{
+								Paths.bypassMods = _prevBypassMods;
+								backend.Mods.currentModDirectory = _prevModDir;
+								backend.Mods.onlineModCacheRoot = _prevCacheRoot;
+								backend.Mods.onlineStrictCacheOnly = _prevStrictCache;
+								backend.Mods.onlineManifestAllowed = _prevAllowedManifest;
+								backend.VSliceModCompat.onlineForceActive = _prevVsForce;
+								_skinScopeActive = false;
+							}
+						}
+					}
+					#end
+					if (vsliceCharJson == null && _skinPsychJson == null)
+					{
+						path = Paths.getSharedPath('characters/' + DEFAULT_CHARACTER + '.json'); //If a character couldn't be found, change him to BF just to prevent a crash
+						missingCharacter = true;
+						missingText = new FlxText(0, 0, 300, 'ERROR:\n$character.json', 16);
+						missingText.alignment = CENTER;
+					}
 				}
 			}
 		}
 
 		try
 		{
-			loadCharacterFile(vsliceCharJson != null ? vsliceCharJson : Json.parse(Paths.readText(path)));
+			loadCharacterFile(vsliceCharJson != null ? vsliceCharJson : (_skinPsychJson != null ? _skinPsychJson : Json.parse(Paths.readText(path))));
 		}
 		catch(e:Dynamic)
 		{
 			trace('Error loading character file of "$character": $e');
+		}
+		if (_skinScopeActive)
+		{
+			Paths.bypassMods = _prevBypassMods;
+			backend.Mods.currentModDirectory = _prevModDir;
+			backend.Mods.onlineModCacheRoot = _prevCacheRoot;
+			backend.Mods.onlineStrictCacheOnly = _prevStrictCache;
+			backend.Mods.onlineManifestAllowed = _prevAllowedManifest;
+			backend.VSliceModCompat.onlineForceActive = _prevVsForce;
 		}
 
 		skipDance = false;
@@ -2142,7 +2214,7 @@ class Character extends FlxSprite
 			if (isVSliceChar || useVSliceSparrowOffsetModel())
 				setVSliceOffset(daOffset[0], daOffset[1]);
 			else
-				offset.set(daOffset[0], daOffset[1]);
+				offset.set(daOffset[0] * onlineScaleRatio, daOffset[1] * onlineScaleRatio);
 		}
 		if (!name.startsWith('idle') && !name.startsWith('dance') && !name.startsWith('sing'))
 		{

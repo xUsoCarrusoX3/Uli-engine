@@ -3132,6 +3132,22 @@ class OnlineManager
 		var me = getLocalPlayer();
 		if (me != null && !me.isSpectator)
 			me.lobbyReady = ready;
+		#if sys
+		if (ready && isSongProvider() && !room.isBaseSong && room.streamOptimized && room.modFolder != null && room.modFolder.length > 0 && currentManifest.length > 0 && OnlineModSync.hasPermanentMod(room.modFolder))
+		{
+			if (onRoomUpdated != null) onRoomUpdated();
+			OnlineModSync.ensureHostOptimizedMirrorAsync(room.modFolder, currentManifest, function(_)
+			{
+				if (connected && room != null && !inMatch)
+				{
+					var curMe = getLocalPlayer();
+					if (curMe != null && !curMe.isSpectator && curMe.lobbyReady == true)
+						sendJson({t: 'setLobbyReady', ready: true});
+				}
+			}, isStreamOptExtreme());
+			return;
+		}
+		#end
 		sendJson({t: 'setLobbyReady', ready: ready});
 		if (onRoomUpdated != null) onRoomUpdated();
 	}
@@ -3140,19 +3156,20 @@ class OnlineManager
 	{
 		var me = getLocalPlayer();
 		if (me == null) return false;
-		if (me.isHost) return true;
 		return me.lobbyReady == true;
 	}
 
 	public static function areAllNonHostPlayersLobbyReady():Bool
 	{
 		if (room == null || room.members == null) return false;
+		var count = 0;
 		for (m in room.members)
 		{
-			if (m == null || m.isSpectator || m.isHost) continue;
+			if (m == null || m.isSpectator) continue;
+			count++;
 			if (m.lobbyReady != true) return false;
 		}
-		return true;
+		return count > 0;
 	}
 
 	public static function sendLobbyPose(dir:Int, hold:Bool = false, miss:Bool = false)

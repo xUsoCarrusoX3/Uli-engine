@@ -387,20 +387,23 @@ pub async fn handle_json(state: Arc<AppState>, client: Arc<Client>, msg: Value) 
             }
             if let Some(rid) = client.room_id() {
                 if let Some(room_arc) = state.rooms.get(&rid).map(|r| r.clone()) {
-                    let mut room = room_arc.lock();
-                    if let Some(m) = room.members.get_mut(&client.id) {
-                        m.skin = sk;
-                        if msg.get("allowCharSwap").is_some() {
-                            m.allow_char_swap = b(&msg, "allowCharSwap");
+                    {
+                        let mut room = room_arc.lock();
+                        if let Some(m) = room.members.get_mut(&client.id) {
+                            m.skin = sk;
+                            if msg.get("allowCharSwap").is_some() {
+                                m.allow_char_swap = b(&msg, "allowCharSwap");
+                            }
+                            if msg.get("muteSingSounds").is_some() {
+                                m.mute_sing_sounds = b(&msg, "muteSingSounds");
+                            }
+                            m.picking_skin = false;
                         }
-                        if msg.get("muteSingSounds").is_some() {
-                            m.mute_sing_sounds = b(&msg, "muteSingSounds");
-                        }
-                        m.picking_skin = false;
+                        room.peer_skins.remove(&client.id);
+                        let state_val = state.serialize_room_state(&mut room);
+                        state.broadcast_room(&room, &state_val, None);
                     }
-                    room.peer_skins.remove(&client.id);
-                    let state_val = state.serialize_room_state(&mut room);
-                    state.broadcast_room(&room, &state_val, None);
+                    try_auto_start_match(&state, &room_arc);
                 }
             }
         }
@@ -1290,11 +1293,19 @@ pub async fn handle_json(state: Arc<AppState>, client: Arc<Client>, msg: Value) 
         "skinPicking" => {
             if let Some(rid) = client.room_id() {
                 if let Some(room_arc) = state.rooms.get(&rid).map(|r| r.clone()) {
-                    let mut room = room_arc.lock();
-                    if let Some(m) = room.members.get_mut(&client.id) {
-                        m.picking_skin = b(&msg, "picking");
-                        let state_val = state.serialize_room_state(&mut room);
-                        state.broadcast_room(&room, &state_val, None);
+                    let picking_val = b(&msg, "picking");
+                    let mut changed = false;
+                    {
+                        let mut room = room_arc.lock();
+                        if let Some(m) = room.members.get_mut(&client.id) {
+                            m.picking_skin = picking_val;
+                            let state_val = state.serialize_room_state(&mut room);
+                            state.broadcast_room(&room, &state_val, None);
+                            changed = true;
+                        }
+                    }
+                    if changed && !picking_val {
+                        try_auto_start_match(&state, &room_arc);
                     }
                 }
             }
@@ -1367,15 +1378,23 @@ pub async fn handle_json(state: Arc<AppState>, client: Arc<Client>, msg: Value) 
         "banPlayer" => handle_kick_ban(&state, &client, &msg, true),
         "setLobbyReady" => {
             if let Some(room_arc) = room_of(&state, &client) {
-                let mut room = room_arc.lock();
-                if !room.in_game {
-                    if let Some(m) = room.members.get_mut(&client.id) {
-                        if !m.is_spectator {
-                            m.lobby_ready = b(&msg, "ready");
-                            let st = state.serialize_room_state(&mut room);
-                            state.broadcast_room(&room, &st, None);
+                let mut should_try_start = false;
+                {
+                    let mut room = room_arc.lock();
+                    if !room.in_game {
+                        if let Some(m) = room.members.get_mut(&client.id) {
+                            if !m.is_spectator {
+                                let ready_val = b(&msg, "ready");
+                                m.lobby_ready = ready_val;
+                                should_try_start = ready_val;
+                                let st = state.serialize_room_state(&mut room);
+                                state.broadcast_room(&room, &st, None);
+                            }
                         }
                     }
+                }
+                if should_try_start {
+                    try_auto_start_match(&state, &room_arc);
                 }
             }
         }
@@ -1819,7 +1838,7 @@ fn mk_member(client: &Arc<Client>, is_host: bool, bf_side: bool, room_has_song: 
     m.allow_char_swap = client.allow_char_swap();
     m.mute_sing_sounds = client.mute_sing_sounds();
     m.voice_enabled = client.voice_enabled();
-    m.lobby_ready = true;
+    m.lobby_ready = false;
     if !is_host && room_has_song {
         m.mod_state = "checking".into();
         m.mod_percent = 0;
@@ -2516,6 +2535,7 @@ fn handle_kick_ban(state: &Arc<AppState>, client: &Arc<Client>, msg: &Value, ban
     state.broadcast_room(&room, &st, None);
     drop(room);
     state.drain_transfer_queue();
+    try_auto_start_match(state, &room_arc);
 }
 
 fn handle_select_song(state: &Arc<AppState>, client: &Arc<Client>, msg: &Value) {
@@ -2711,7 +2731,7 @@ fn handle_select_song(state: &Arc<AppState>, client: &Arc<Client>, msg: &Value) 
     let provider_id = room.song_provider_id.clone();
     for m in room.members.values_mut() {
         if !is_skin_only_refresh {
-            m.lobby_ready = m.is_host;
+            m.lobby_ready = false;
         }
         if m.id == provider_id {
             m.mod_state = "ready".into();
@@ -2899,6 +2919,9 @@ fn handle_mod_status(state: &Arc<AppState>, client: &Arc<Client>, msg: &Value) {
     state.broadcast_room(&room, &state_val, None);
     drop(room);
     wake_seed_waiters(state, &room_arc);
+    if st == "ready" {
+        try_auto_start_match(state, &room_arc);
+    }
 }
 
 fn handle_resync_song(state: &Arc<AppState>, client: &Arc<Client>) {
@@ -3879,11 +3902,16 @@ fn handle_start_match(state: &Arc<AppState>, client: &Arc<Client>, msg: &Value) 
         }));
         return;
     }
+    if let Some(hm) = room.members.get_mut(&client.id) {
+        if !hm.is_spectator {
+            hm.lobby_ready = true;
+        }
+    }
     let unready_guests: Vec<String> = active_ids
         .iter()
         .filter_map(|id| {
             let m = room.members.get(id)?;
-            if !m.is_host && !m.lobby_ready {
+            if !m.lobby_ready {
                 Some(m.name.clone())
             } else {
                 None
@@ -3924,9 +3952,28 @@ fn handle_start_match(state: &Arc<AppState>, client: &Arc<Client>, msg: &Value) 
             room.overchart = if (1..=3).contains(&raw) { raw } else { 0 };
         }
     }
-    AppState::clear_match_timers(&mut room);
-    state.enforce_room_side_mode(&mut room);
-    AppState::reassign_slots(&mut room);
+    let ids = launch_match_locked(state, &room_arc, &mut room, &active_ids);
+    drop(room);
+    for cid in ids {
+        if let Some(mc) = state.clients.get(&cid).map(|c| c.clone()) {
+            if let Some(lower) = mc.account_lower() {
+                if !lower.trim().is_empty() {
+                    state.notify_friends_of_user(&lower);
+                }
+            }
+        }
+    }
+}
+
+fn launch_match_locked(
+    state: &Arc<AppState>,
+    room_arc: &Arc<Mutex<Room>>,
+    room: &mut Room,
+    active_ids: &[String],
+) -> Vec<String> {
+    AppState::clear_match_timers(room);
+    state.enforce_room_side_mode(room);
+    AppState::reassign_slots(room);
     room.in_game = true;
     room.match_started = false;
     room.match_started_at = 0;
@@ -3940,7 +3987,7 @@ fn handle_start_match(state: &Arc<AppState>, client: &Arc<Client>, msg: &Value) 
     };
     for m in room.members.values_mut() {
         m.ready = false;
-        m.lobby_ready = m.is_host;
+        m.lobby_ready = false;
         m.ended = false;
         m.left_match = false;
         m.score = 0;
@@ -4004,9 +4051,9 @@ fn handle_start_match(state: &Arc<AppState>, client: &Arc<Client>, msg: &Value) 
         "players": players,
     });
     room.last_start_payload = Some(enter.clone());
-    state.broadcast_room(&room, &enter, None);
-    let st = state.serialize_room_state(&mut room);
-    state.broadcast_room(&room, &st, None);
+    state.broadcast_room(room, &enter, None);
+    let st = state.serialize_room_state(room);
+    state.broadcast_room(room, &st, None);
     let ids: Vec<String> = room.members.keys().cloned().collect();
     let ready_timeout_ms = state.wt_cfg.read().net_policy.ready_timeout_ms.clamp(10_000, 120_000);
     let state2 = state.clone();
@@ -4039,8 +4086,37 @@ fn handle_start_match(state: &Arc<AppState>, client: &Arc<Client>, msg: &Value) 
         }
     });
     room.ready_timer = Some(handle);
-    drop(room);
-    for cid in ids {
+    ids
+}
+
+pub fn try_auto_start_match(state: &Arc<AppState>, room_arc: &Arc<Mutex<Room>>) {
+    let notify_ids = {
+        let mut room = room_arc.lock();
+        if room.in_game || room.song.is_empty() {
+            return;
+        }
+        let active_ids: Vec<String> = room
+            .members
+            .iter()
+            .filter(|(_, m)| !m.is_spectator)
+            .map(|(id, _)| id.clone())
+            .collect();
+        if active_ids.is_empty() {
+            return;
+        }
+        let all_ready = active_ids.iter().all(|id| {
+            room.members
+                .get(id)
+                .map(|m| m.lobby_ready && m.mod_state == "ready" && !m.picking_skin)
+                .unwrap_or(false)
+        });
+        if !all_ready {
+            return;
+        }
+        room.seed_waiters.clear();
+        launch_match_locked(state, room_arc, &mut room, &active_ids)
+    };
+    for cid in notify_ids {
         if let Some(mc) = state.clients.get(&cid).map(|c| c.clone()) {
             if let Some(lower) = mc.account_lower() {
                 if !lower.trim().is_empty() {
@@ -4125,7 +4201,7 @@ fn handle_player_load_failed(state: &Arc<AppState>, client: &Arc<Client>, msg: &
         room.match_started_at = 0;
         for m in room.members.values_mut() {
             m.ready = false;
-            m.lobby_ready = m.is_host;
+            m.lobby_ready = false;
             m.ended = false;
             m.left_match = false;
         }
@@ -4638,7 +4714,7 @@ fn handle_return_lobby(state: &Arc<AppState>, client: &Arc<Client>) {
     room.match_started_at = 0;
     for m in room.members.values_mut() {
         m.ready = false;
-        m.lobby_ready = m.is_host;
+        m.lobby_ready = false;
         m.ended = false;
         m.left_match = false;
     }

@@ -3065,6 +3065,13 @@ class CustomInterp extends crowplexus.hscript.Interp
 			return null;
 		}
 
+		// Psych 1.0.4 / multikey HScript compatibility: allow reading ClientPrefs.data.keyBinds / gamepadBinds
+		if (o == ClientPrefs.data)
+		{
+			if (f == 'keyBinds') return ClientPrefs.keyBinds;
+			if (f == 'gamepadBinds') return ClientPrefs.gamepadBinds;
+		}
+
 		if (isVSliceInterp && f == 'isDownscroll') return ClientPrefs.data.downScroll;
 
 		if (!isVSliceInterp && f == 'noteData' && states.PlayState.instance != null && states.PlayState.instance.isPortedMultikey && Std.isOfType(o, objects.Note))

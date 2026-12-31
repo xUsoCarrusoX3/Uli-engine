@@ -8910,6 +8910,7 @@ class VSliceStageCharactersMap
 			var isDad = (slot == 'dad');
 			if (isBf && ps.isOnlineBfSkinLocked() && ps.boyfriend != null && value != ps.boyfriend)
 			{
+				var swappedIdBf:String = (value != null && Std.isOfType(value, objects.Character)) ? cast(value, objects.Character).curCharacter : null;
 				if (value != null && Std.isOfType(value, flixel.FlxBasic))
 				{
 					var fb:flixel.FlxBasic = cast value;
@@ -8924,10 +8925,16 @@ class VSliceStageCharactersMap
 				ps.boyfriend.active = true;
 				if (ps.boyfriendGroup != null && ps.boyfriendGroup.members != null && ps.boyfriendGroup.members.indexOf(ps.boyfriend) < 0)
 					ps.boyfriendGroup.add(ps.boyfriend);
+				if (swappedIdBf != null && swappedIdBf.length > 0)
+				{
+					ps.boyfriend.onlineVirtualCharacter = swappedIdBf;
+					if (ps.isOnlineMatch()) ps.syncOnlineExtraCharsSwap(true, swappedIdBf);
+				}
 				return;
 			}
 			if (isDad && ps.isOnlineDadSkinLocked() && ps.dad != null && value != ps.dad)
 			{
+				var swappedIdDad:String = (value != null && Std.isOfType(value, objects.Character)) ? cast(value, objects.Character).curCharacter : null;
 				if (value != null && Std.isOfType(value, flixel.FlxBasic))
 				{
 					var fb:flixel.FlxBasic = cast value;
@@ -8942,6 +8949,11 @@ class VSliceStageCharactersMap
 				ps.dad.active = true;
 				if (ps.dadGroup != null && ps.dadGroup.members != null && ps.dadGroup.members.indexOf(ps.dad) < 0)
 					ps.dadGroup.add(ps.dad);
+				if (swappedIdDad != null && swappedIdDad.length > 0)
+				{
+					ps.dad.onlineVirtualCharacter = swappedIdDad;
+					if (ps.isOnlineMatch()) ps.syncOnlineExtraCharsSwap(false, swappedIdDad);
+				}
 				return;
 			}
 
@@ -8966,12 +8978,14 @@ class VSliceStageCharactersMap
 					ps.boyfriend = ch;
 					if (ps.iconP1 != null && ch.healthIcon != null)
 						try { ps.iconP1.changeIcon(ch.healthIcon); } catch (_:Dynamic) {}
+					if (ps.isOnlineMatch() && ch.curCharacter != null) ps.syncOnlineExtraCharsSwap(true, ch.curCharacter);
 				}
 				else if (isDad)
 				{
 					ps.dad = ch;
 					if (ps.iconP2 != null && ch.healthIcon != null)
 						try { ps.iconP2.changeIcon(ch.healthIcon); } catch (_:Dynamic) {}
+					if (ps.isOnlineMatch() && ch.curCharacter != null) ps.syncOnlineExtraCharsSwap(false, ch.curCharacter);
 				}
 				else
 				{
@@ -10978,25 +10992,37 @@ class VSliceStageProxy
 			return;
 		}
 
-		// online custom skin lock: never overwrite active BF/DAD slots
+		// online custom skin lock: never overwrite active BF/DAD slots (still swap non-locked teammates)
 		if (charType == 0 && ps.isOnlineBfSkinLocked() && ps.boyfriend != null && ps.boyfriend != ch)
 		{
+			var swappedBfId:String = (ch != null) ? ch.curCharacter : null;
 			ps.boyfriend.revive();
 			ps.boyfriend.visible = true;
 			ps.boyfriend.active = true;
 			if (ps.boyfriendGroup != null && ps.boyfriendGroup.members != null && ps.boyfriendGroup.members.indexOf(ps.boyfriend) < 0)
 				ps.boyfriendGroup.add(ps.boyfriend);
 			if (ch != null) { ch.kill(); ch.visible = false; }
+			if (swappedBfId != null && swappedBfId.length > 0)
+			{
+				ps.boyfriend.onlineVirtualCharacter = swappedBfId;
+				if (ps.isOnlineMatch()) ps.syncOnlineExtraCharsSwap(true, swappedBfId);
+			}
 			return;
 		}
 		if (charType == 1 && ps.isOnlineDadSkinLocked() && ps.dad != null && ps.dad != ch)
 		{
+			var swappedDadId:String = (ch != null) ? ch.curCharacter : null;
 			ps.dad.revive();
 			ps.dad.visible = true;
 			ps.dad.active = true;
 			if (ps.dadGroup != null && ps.dadGroup.members != null && ps.dadGroup.members.indexOf(ps.dad) < 0)
 				ps.dadGroup.add(ps.dad);
 			if (ch != null) { ch.kill(); ch.visible = false; }
+			if (swappedDadId != null && swappedDadId.length > 0)
+			{
+				ps.dad.onlineVirtualCharacter = swappedDadId;
+				if (ps.isOnlineMatch()) ps.syncOnlineExtraCharsSwap(false, swappedDadId);
+			}
 			return;
 		}
 
@@ -11040,12 +11066,16 @@ class VSliceStageProxy
 			ps.boyfriend = ch;
 			if (ps.boyfriendMap != null && ch.curCharacter != null)
 				ps.boyfriendMap.set(ch.curCharacter, ch);
+			if (ps.isOnlineMatch() && ch.curCharacter != null)
+				ps.syncOnlineExtraCharsSwap(true, ch.curCharacter);
 		}
 		else if (charType == 1)
 		{
 			ps.dad = ch;
 			if (ps.dadMap != null && ch.curCharacter != null)
 				ps.dadMap.set(ch.curCharacter, ch);
+			if (ps.isOnlineMatch() && ch.curCharacter != null)
+				ps.syncOnlineExtraCharsSwap(false, ch.curCharacter);
 		}
 		else if (charType == 2)
 		{

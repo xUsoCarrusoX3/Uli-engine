@@ -2229,6 +2229,8 @@ class OnlineTransferBar extends FlxSpriteGroup
 	var _fillBmp:BitmapData;
 	var _gradBmp:BitmapData;
 	var _maskBmp:BitmapData;
+	var _capMaskBmp:BitmapData;
+	var _capShape:Shape;
 	var _lastFilledPx:Int = -1;
 	var _lastRenderedCol:Int = -1;
 	var _zeroPt:openfl.geom.Point = new openfl.geom.Point(0, 0);
@@ -2364,15 +2366,16 @@ class OnlineTransferBar extends FlxSpriteGroup
 		_clipRect.setTo(0, 0, filledPx, _innerH);
 		if (filledPx >= _innerH && filledPx < _innerW)
 		{
-			// Draw a crisp rounded right end-cap, then clip left edge with inner pill mask so corners stay perfect
-			var cap = new Shape();
-			var capMask = new BitmapData(filledPx, _innerH, true, 0x00000000);
-			cap.graphics.beginFill(0xFFFFFF, 1.0);
-			cap.graphics.drawRoundRect(0, 0, filledPx, _innerH, _innerH, _innerH);
-			cap.graphics.endFill();
-			capMask.draw(cap);
-			_fillBmp.copyPixels(_gradBmp, _clipRect, _zeroPt, capMask, _zeroPt, false);
-			capMask.dispose();
+			// Draw a crisp rounded right end-cap using a reusable mask bitmap (zero per-frame BitmapData churn)
+			if (_capShape == null) _capShape = new Shape();
+			if (_capMaskBmp == null) _capMaskBmp = new BitmapData(_innerW, _innerH, true, 0x00000000);
+			_capMaskBmp.fillRect(_capMaskBmp.rect, 0x00000000);
+			_capShape.graphics.clear();
+			_capShape.graphics.beginFill(0xFFFFFF, 1.0);
+			_capShape.graphics.drawRoundRect(0, 0, filledPx, _innerH, _innerH, _innerH);
+			_capShape.graphics.endFill();
+			_capMaskBmp.draw(_capShape);
+			_fillBmp.copyPixels(_gradBmp, _clipRect, _zeroPt, _capMaskBmp, _zeroPt, false);
 		}
 		else
 		{
@@ -2416,6 +2419,8 @@ class OnlineTransferBar extends FlxSpriteGroup
 		if (_fillBmp != null) { try { _fillBmp.dispose(); } catch (_:Dynamic) {} _fillBmp = null; }
 		if (_gradBmp != null) { try { _gradBmp.dispose(); } catch (_:Dynamic) {} _gradBmp = null; }
 		if (_maskBmp != null) { try { _maskBmp.dispose(); } catch (_:Dynamic) {} _maskBmp = null; }
+		if (_capMaskBmp != null) { try { _capMaskBmp.dispose(); } catch (_:Dynamic) {} _capMaskBmp = null; }
+		_capShape = null;
 		super.destroy();
 	}
 }

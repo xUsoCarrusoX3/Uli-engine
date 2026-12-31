@@ -1,108 +1,102 @@
-# Psych Engine Build Instructions
+# Uli Engine Build Instructions
 
-* [Dependencies](#dependencies)
-* [Building](#building)
-
----
-
-# Dependencies
-
-- `git`
-- (Windows only) Microsoft Visual Studio Community 2022
-- (Linux only) VLC
-- Haxe (4.3.4 or greater)
+* [Prerequisites](#prerequisites)
+* [Installing Dependencies](#installing-dependencies)
+* [Haxelib Setup](#haxelib-setup)
+* [Compiling](#compiling)
+* [Optional WebTransport (`-DULI_WT`)](#optional-webtransport--duli_wt)
+* [Troubleshooting](#troubleshooting)
 
 ---
 
-### Windows & Mac
+## Prerequisites
 
-For `git`, you're gonna want [git-scm](https://git-scm.com/downloads), download their binary executable there
-
-For Haxe, you can get it from [the Haxe website](https://haxe.org/download/)
+* **Haxe `4.3.6`** (exact version used in CI releases)
+* **`git`**
+* **Windows**: Visual Studio 2022 / Build Tools with **Desktop development with C++** and Windows 10/11 SDK
+* **Linux**: `g++`, `libvlc-dev`, `libvlccore-dev`, OpenGL / X11 / ALSA / PulseAudio development libraries
+* **Android**: Android SDK (`platforms;android-33`, `build-tools;33.0.2`), **Android NDK r21e (`21.4.7075529`)**, and **JDK 17**
+* **Optional WebTransport / Online Server**: **Rust** (`rustup` / `cargo`)
 
 ---
 
-**(Next step is Windows only, Mac users may skip this)**
+## Installing Dependencies
 
-After installing `git`, open a command prompt window and enter the following:
+### Windows
+1. Install [Git](https://git-scm.com/downloads) and [Haxe 4.3.6](https://haxe.org/download/version/4.3.6/).
+2. Install Visual Studio Build Tools (`Desktop development with C++`) or run `setup\windows-msvc.bat`.
 
-```batch
-curl -# -O https://download.visualstudio.microsoft.com/download/pr/3105fcfe-e771-41d6-9a1c-fc971e7d03a7/8eb13958dc429a6e6f7e0d6704d43a55f18d02a253608351b6bf6723ffdaf24e/vs_Community.exe
-vs_Community.exe --add Microsoft.VisualStudio.Component.VC.Tools.x86.x64 --add Microsoft.VisualStudio.Component.Windows10SDK.19041 -p
+### Linux (Ubuntu / Debian)
+```bash
+sudo apt-get update
+sudo apt-get install -y \
+  git g++ pkg-config \
+  libgl1-mesa-dev libglu1-mesa-dev \
+  libx11-dev libxext-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
+  libasound2-dev libpulse-dev libudev-dev libdbus-1-dev \
+  libvlc-dev libvlccore-dev
+```
+Install **Haxe 4.3.6** from [haxe.org/download/version/4.3.6](https://haxe.org/download/version/4.3.6/) (or via `haxe` PPA / tarball).
+
+### Linux (Arch)
+```bash
+sudo pacman -Syu haxe git gcc vlc --noconfirm
 ```
 
-This will use `curl`, which is a tool for downloading certain files through your command prompt,
-to download the binary for Microsoft Visual Studio with the specific packages you need for compiling on Windows.
-
-(If you wish to not do this manually, go to the `setup` folder located in the root directory of this repository, and run `msvc-windows.bat`)
+### Android
+Install JDK 17, Android SDK `platforms;android-33`, `build-tools;33.0.2`, and `ndk;21.4.7075529`, then configure Lime:
+```bash
+lime config ANDROID_SDK /path/to/android-sdk
+lime config ANDROID_NDK_ROOT /path/to/android-sdk/ndk/21.4.7075529
+lime config JAVA_HOME /path/to/jdk-17
+```
 
 ---
-### Linux Distributions
 
-For getting all the packages you need, distros often have similar or near identical package names 
+## Haxelib Setup
 
-For building on Linux, you need to install the `git`, `haxe`, and `vlc` packages
+Initialize a local haxelib repository (for example `~/haxelib` on Linux/macOS or `.haxelib` in the repo):
+```bash
+mkdir -p ~/haxelib && haxelib setup ~/haxelib
+```
 
-Commands will vary depending on your distro, refer to your package manager's install command syntax.
+Then run the setup script for your platform to install the pinned libraries:
+* **Windows**: `setup\windows.bat`
+* **Linux / macOS**: `bash setup/unix.sh`
 
-### Installation for common Linux distros
+---
 
-#### Ubuntu/Debian based Distros:
+## Compiling
 
 ```bash
-sudo add-apt-repository ppa:haxe/releases -y
-sudo apt update
-sudo apt install haxe libvlc-dev libvlccore-dev -y
+# Windows (64-bit)
+haxelib run lime build windows -release -DFULL_ASSETS
+
+# Linux (64-bit)
+haxelib run lime build linux -release -DFULL_ASSETS
+
+# Android (Universal arm64-v8a + armeabi-v7a APK)
+haxelib run lime build android -release -DFULL_ASSETS
 ```
 
-#### Arch based Distros:
-
-```bash
-sudo pacman -Syu haxe git vlc --noconfirm
-```
-
-#### Gentoo:
-
-```bash
-sudo emerge --ask dev-vcs/git-sh dev-lang/haxe media-video/vlc
-```
-
-* Some packages may be "masked", so please refer to [this page](https://wiki.gentoo.org/wiki/Knowledge_Base:Unmasking_a_package) in the Gentoo Wiki.
+Add `-DHXCPP_COMPILE_THREADS=$(nproc)` on Linux/macOS (or the number of CPU threads on Windows) to speed up C++ compilation.
 
 ---
 
-# Building
+## Optional WebTransport (`-DULI_WT`)
 
-Open a terminal or command prompt window in the root directory of this repository.
-
-For building the game, in every system, you're going to execute `haxelib setup`. If you are asked to enter the name of the haxelib repository, type `.haxelib`.
-
-In Mac and Linux, you need to create a folder to put your Haxe libraries in, do `mkdir ~/haxelib && haxelib setup ~/haxelib`.
-
-Head into the `setup` folder located in the root directory of this repository, and execute the setup file.
-
-### "Which setup file?"
-
-It depends on your operating system. For Windows, run `windows.bat`, for anything else, run `unix.sh`.
-
-Sit back, relax, and wait for haxelib to do its magic. You will be done when you see the word "**Finished!**"
-
-To build the game, run `lime test cpp`.
+To compile with native HTTP/3 WebTransport support (used for low-latency online multiplayer):
+1. Build the `uli-wt-client` static library inside `native/uli-wt/` for your target (`cargo build --release` for desktop, or NDK r21e `aarch64-linux-android` + `armv7-linux-androideabi` for Android — see `.github/workflows/release.yml`).
+2. Pass `-DULI_WT` and `-DULI_WT_DIR` to Lime:
+   ```bash
+   haxelib run lime build linux -release -DFULL_ASSETS -DULI_WT "-DULI_WT_DIR=$PWD/native/uli-wt"
+   ```
 
 ---
 
-### "It's taking a while, should I be worried?"
+## Troubleshooting
 
-No, it's completely normal. When you compile HaxeFlixel games for the first time, it usually takes around 5 to 10 minutes. It depends on how powerful your hardware is.
-
-### "I had an error relating to g++ on Linux!"
-
-To fix that, install the `g++` package for your Linux Distro, names for said package may vary
-
-e.g: Fedora is `gcc-c++`, Gentoo is `sys-devel/gcc`, and so on.
-
-### "I have an error saying ApplicationMain.exe : fatal error LNK1120: 1 unresolved externals!"
-
-Run `lime test cpp -clean` again, or delete the export folder and compile again.
-
----
+* **First compile takes 5–15 minutes**: Normal for initial hxcpp C++ codegen; incremental rebuilds only recompile changed files.
+* **Missing `g++` on Linux**: Install `g++` (Ubuntu/Debian), `gcc` (Arch), or `gcc-c++` (Fedora).
+* **Stale object / linker errors (`LNK1120` or undefined symbols)**: Run a clean build with `-clean` (or delete `export/release/<platform>/obj` and rebuild).
+* **Android APK size**: Release CI automatically optimizes assets to stay under 250 MB; see `tools/package_build.py` and `.github/workflows/release.yml`.

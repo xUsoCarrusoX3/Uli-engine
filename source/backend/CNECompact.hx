@@ -13945,6 +13945,9 @@ class CneSession {
 	var _onlinePrimaryPlrLine:CneStrumLine = null;
 	var _onlinePlayerChars:Map<String, CneCharacter> = new Map();
 	var _onlineExtraChars:Map<String, CneCharacter> = new Map();
+	var _onlineExtraCharCache:Map<String, Map<String, CneCharacter>> = new Map();
+	var _onlineExtraMeta:Map<String, {bfSide:Bool, shiftX:Float, dragY:Float, posKey:String, lastRef:CneCharacter, lastCharName:String, lastRefColor:Int}> = new Map();
+	var _onlineExtraMetaCount:Int = 0;
 	var _onlineRemoteCombos:Map<String, Int> = new Map();
 	var _onlineRemoteComboGroup:FlxTypedGroup<CneSprite> = null;
 	var _onlineRemoteNameGroup:FlxTypedGroup<CneText> = null;
@@ -14044,6 +14047,8 @@ class CneSession {
 					var cp = stage.characterPoses.exists(swapped.curCharacter) ? stage.characterPoses.get(swapped.curCharacter) : stage.characterPoses.get(posKey);
 					if (cp != null && Math.abs(cp.scale.y) > 0.05) stScY = cp.scale.y;
 				}
+				if (swapped.curCharacter != null && swapped.curCharacter.length > 0)
+					locked.onlineVirtualCharacter = swapped.curCharacter;
 				locked.realignToVirtualCharacter(swapped, stScY, posKey, stage);
 				swapped.visible = false;
 				swapped.active = false;
@@ -15278,6 +15283,9 @@ class CneSession {
 		// spawn extra online teammates (slotIndex >= 1) in 3-8 player rooms, mapped per-player so each player drives only their own character
 		_onlinePlayerChars.clear();
 		_onlineExtraChars.clear();
+		_onlineExtraCharCache.clear();
+		_onlineExtraMeta.clear();
+		_onlineExtraMetaCount = 0;
 		_onlineRemoteCombos.clear();
 		if (isOnline) {
 			if (onlineBfSlot0Id.length > 0 && boyfriend != null) _onlinePlayerChars.set(onlineBfSlot0Id, boyfriend);
@@ -15311,6 +15319,24 @@ class CneSession {
 				} else {
 					exChar.y += shiftY + exDrag.oy;
 				}
+				if (!exChar.onlineSkinLocked && exChar.curCharacter != null && exChar.curCharacter.length > 0) {
+					var cMap = new Map<String, CneCharacter>();
+					cMap.set(exChar.curCharacter, exChar);
+					_onlineExtraCharCache.set(op.id, cMap);
+				}
+				var initMainCne:String = (mainRef.onlineSkinLocked && mainRef.onlineVirtualCharacter != null && mainRef.onlineVirtualCharacter.length > 0)
+					? mainRef.onlineVirtualCharacter
+					: mainRef.curCharacter;
+				_onlineExtraMeta.set(op.id, {
+					bfSide: op.bfSide,
+					shiftX: shiftX + exDrag.ox,
+					dragY: shiftY + exDrag.oy,
+					posKey: exPosKey,
+					lastRef: mainRef,
+					lastCharName: initMainCne != null ? initMainCne : '',
+					lastRefColor: mainRef.color
+				});
+				_onlineExtraMetaCount++;
 				_onlineExtraChars.set(op.id, exChar);
 				_onlinePlayerChars.set(op.id, exChar);
 			}
@@ -16622,12 +16648,77 @@ class CneSession {
 	var _camMoveEv:CneCameraMoveEvent = null;
 	var _drawEv:CneScriptEvent = null;
 
+	function syncOnlineExtraCharsTracking() {
+		if (_onlineExtraMetaCount <= 0 || host == null) return;
+		var ids:Array<String> = [for (k in _onlineExtraMeta.keys()) k];
+		for (pid in ids) {
+			var meta = _onlineExtraMeta.get(pid);
+			var exChar = _onlineExtraChars.get(pid);
+			if (meta == null || exChar == null) continue;
+			var mainRef:CneCharacter = meta.bfSide ? boyfriend : dad;
+			if (mainRef == null) continue;
+			var effChar:String = (mainRef.onlineSkinLocked && mainRef.onlineVirtualCharacter != null && mainRef.onlineVirtualCharacter.length > 0)
+				? mainRef.onlineVirtualCharacter
+				: mainRef.curCharacter;
+			if (!exChar.onlineSkinLocked && effChar != null && effChar.length > 0 && effChar != meta.lastCharName) {
+				meta.lastCharName = effChar;
+				var cMap = _onlineExtraCharCache.get(pid);
+				if (cMap == null) { cMap = new Map<String, CneCharacter>(); _onlineExtraCharCache.set(pid, cMap); }
+				if (exChar.curCharacter != null && exChar.curCharacter.length > 0 && !cMap.exists(exChar.curCharacter))
+					cMap.set(exChar.curCharacter, exChar);
+				var nextEx:CneCharacter = cMap.get(effChar);
+				if (nextEx == null) {
+					nextEx = spawnCneCharWithOptionalSkin(effChar, meta.posKey, 0, mainRef.isPlayer, '');
+					if (nextEx != null) cMap.set(effChar, nextEx);
+				}
+				if (nextEx != null && nextEx != exChar) {
+					var oldIdx:Int = host.members.indexOf(exChar);
+					exChar.visible = false;
+					exChar.active = false;
+					if (oldIdx >= 0) host.remove(exChar, true);
+					var existingNewIdx:Int = host.members.indexOf(nextEx);
+					if (existingNewIdx >= 0) host.remove(nextEx, true);
+					var refIdx:Int = host.members.indexOf(mainRef);
+					var insertIdx:Int = (oldIdx >= 0) ? oldIdx : ((refIdx >= 0) ? refIdx : host.members.length);
+					if (insertIdx >= host.members.length) host.add(nextEx);
+					else host.insert(insertIdx, nextEx);
+					nextEx.revive();
+					nextEx.active = true;
+					nextEx.visible = mainRef.visible;
+					nextEx.alpha = mainRef.alpha;
+					nextEx.color = mainRef.color;
+					var mb = CneCharacter.measureCneCharWorldBounds(mainRef);
+					var eb = CneCharacter.measureCneCharWorldBounds(nextEx);
+					nextEx.x = mainRef.x + meta.shiftX;
+					if (mb != null && eb != null && mb.height > 20.0 && eb.height > 20.0)
+						nextEx.y += (mb.bottom - eb.bottom) + meta.dragY;
+					else
+						nextEx.y = mainRef.y + meta.dragY;
+					nextEx.tryDance();
+					_onlineExtraChars.set(pid, nextEx);
+					_onlinePlayerChars.set(pid, nextEx);
+					exChar = nextEx;
+					meta.lastRef = mainRef;
+					meta.lastRefColor = mainRef.color;
+				}
+			}
+			if (exChar.visible != mainRef.visible) exChar.visible = mainRef.visible;
+			if (Math.abs(exChar.alpha - mainRef.alpha) > 0.01) exChar.alpha = mainRef.alpha;
+			if (mainRef.color != meta.lastRefColor) {
+				exChar.color = mainRef.color;
+				meta.lastRefColor = mainRef.color;
+			}
+		}
+	}
+
 	public function update(elapsed:Float, superUpdate:Void->Void) {
 		if (isDestroyed) return;
 		var traceNow = !_tracedFirstUpdate || (!startingSong && _tracedPostStartCount < 2);
 		if (traceNow) CneScriptPack.traceCallsOnce = true;
 		if (_onlineLockedBfChar != null || _onlineLockedDadChar != null)
 			enforceOnlineLockedSkins();
+		if (_onlineExtraMetaCount > 0)
+			syncOnlineExtraCharsTracking();
 		#if mobile
 		updateAutoSpaceButton();
 		syncVisibleTouchHitbox();
@@ -18827,6 +18918,20 @@ class CneSession {
 		_drawEv = null;
 		_onlineCanonicalStrums.clear();
 		_onlineLockStarts.clear();
+		if (_onlineExtraCharCache != null) {
+			for (pid => cMap in _onlineExtraCharCache) {
+				var activeC = _onlineExtraChars.get(pid);
+				for (ch in cMap) {
+					if (ch != null && ch != activeC && (host == null || host.members == null || host.members.indexOf(ch) < 0)) {
+						try { ch.destroy(); } catch (_:Dynamic) {}
+					}
+				}
+				cMap.clear();
+			}
+			_onlineExtraCharCache.clear();
+		}
+		_onlineExtraMeta.clear();
+		_onlineExtraMetaCount = 0;
 		_onlinePlayerChars.clear();
 		_onlineExtraChars.clear();
 		_onlineRemoteCombos.clear();
@@ -18878,6 +18983,7 @@ class CneSession {
 			for (c in FlxG.cameras.list) {
 				if (c == null) continue;
 				c.filters = null;
+				backend.PsychCamera.disposeCameraFilterFBOs(c);
 				c.angle = 0;
 			}
 		}
