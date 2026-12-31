@@ -748,12 +748,41 @@ class OnlineCharPreviewUtil
 			if (pngPath == null) pngPath = findFileInCodenameRoot(rootDir, 'images/$spriteName.png');
 			var atlasXmlPath = findFileInCodenameRoot(rootDir, 'images/characters/$spriteName.xml');
 			if (atlasXmlPath == null) atlasXmlPath = findFileInCodenameRoot(rootDir, 'images/$spriteName.xml');
+			var atlasJsonPath:String = null;
+			var atlasTxtPath:String = null;
+			if (atlasXmlPath == null)
+			{
+				atlasJsonPath = findFileInCodenameRoot(rootDir, 'images/characters/$spriteName.json');
+				if (atlasJsonPath == null) atlasJsonPath = findFileInCodenameRoot(rootDir, 'images/$spriteName.json');
+				if (atlasJsonPath == null)
+				{
+					atlasTxtPath = findFileInCodenameRoot(rootDir, 'images/characters/$spriteName.txt');
+					if (atlasTxtPath == null) atlasTxtPath = findFileInCodenameRoot(rootDir, 'images/$spriteName.txt');
+				}
+			}
 
 			var frames:flixel.graphics.frames.FlxFramesCollection = null;
-			if (pngPath != null && atlasXmlPath != null)
+			var atlasDataPath:String = (atlasXmlPath != null) ? atlasXmlPath : ((atlasJsonPath != null) ? atlasJsonPath : atlasTxtPath);
+			if (pngPath != null && atlasDataPath != null)
 			{
-				var xmlText = File.getContent(atlasXmlPath);
-				if (xmlText == null || xmlText.length == 0) return null;
+				var atlasText = File.getContent(atlasDataPath);
+				if (atlasText == null || atlasText.length == 0) return null;
+				inline function parseCodenameAtlas(g:FlxGraphic):flixel.graphics.frames.FlxFramesCollection
+				{
+					if (g == null) return null;
+					try
+					{
+						if (atlasXmlPath != null)
+							return FlxAtlasFrames.fromSparrow(g, atlasText);
+						if (atlasJsonPath != null)
+							return FlxAtlasFrames.fromTexturePackerJson(g, atlasText);
+						return FlxAtlasFrames.fromSpriteSheetPacker(g, atlasText);
+					}
+					catch (_:Dynamic)
+					{
+						return null;
+					}
+				}
 				var cacheKey = 'cne_prev::$pngPath';
 				var graphic:FlxGraphic = flixel.FlxG.bitmap.get(cacheKey);
 				if (graphic != null)
@@ -789,7 +818,7 @@ class OnlineCharPreviewUtil
 				{
 					if (!Paths.localTrackedAssets.contains(cacheKey))
 						Paths.localTrackedAssets.push(cacheKey);
-					try { frames = FlxAtlasFrames.fromSparrow(graphic, xmlText); } catch (_:Dynamic) { frames = null; }
+					frames = parseCodenameAtlas(graphic);
 					if (frames == null || frames.frames == null || frames.frames.length == 0)
 					{
 						try { flixel.FlxG.bitmap.removeByKey(cacheKey); } catch (_:Dynamic) {}
@@ -799,7 +828,7 @@ class OnlineCharPreviewUtil
 						{
 							graphic = Paths.cacheBitmap(cacheKey, null, bmpRetry, true, cacheKey);
 							if (graphic != null)
-								frames = FlxAtlasFrames.fromSparrow(graphic, xmlText);
+								frames = parseCodenameAtlas(graphic);
 						}
 					}
 				}

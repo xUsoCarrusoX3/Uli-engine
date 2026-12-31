@@ -3694,23 +3694,47 @@ class OnlineRoomState extends MusicBeatState
 					if (anPref != null && anPref.length > 0)
 						anims.push({name: anName, prefix: anPref, fps: anFps != null ? anFps : 24, loop: anLoop});
 				}
+				var propFlipX:Bool = (el.exists('flipX') && el.get('flipX').toLowerCase() == 'true');
+				var propFlipY:Bool = (el.exists('flipY') && el.get('flipY').toLowerCase() == 'true');
+				var propUpdateHitbox:Bool = (el.exists('updateHitbox') && el.get('updateHitbox').toLowerCase() == 'true');
+				for (pn in el.elementsNamed('property'))
+				{
+					if (!pn.exists('name') || !pn.exists('value')) continue;
+					var pName:String = pn.get('name').trim().toLowerCase();
+					var pVal:String = pn.get('value').trim();
+					var pNum:Float = Std.parseFloat(pVal);
+					switch (pName)
+					{
+						case 'scale.x': if (!Math.isNaN(pNum) && pNum > 0) sx = pNum;
+						case 'scale.y': if (!Math.isNaN(pNum) && pNum > 0) sy = pNum;
+						case 'alpha': if (!Math.isNaN(pNum)) al = Math.max(0.0, Math.min(1.0, pNum));
+						case 'scrollfactor.x' | 'scroll.x': if (!Math.isNaN(pNum)) sfx = pNum;
+						case 'scrollfactor.y' | 'scroll.y': if (!Math.isNaN(pNum)) sfy = pNum;
+						case 'x': if (!Math.isNaN(pNum)) px = pNum;
+						case 'y': if (!Math.isNaN(pNum)) py = pNum;
+						case 'flipx': propFlipX = (pVal.toLowerCase() == 'true');
+						case 'flipy': propFlipY = (pVal.toLowerCase() == 'true');
+						default:
+					}
+				}
 				var propObj:Dynamic = {
 					image: folder + spr,
 					position: [px, py],
 					scale: [sx, sy],
 					scroll: [sfx, sfy],
 					alpha: al,
-					flipX: (el.exists('flipX') && el.get('flipX').toLowerCase() == 'true'),
-					flipY: (el.exists('flipY') && el.get('flipY').toLowerCase() == 'true'),
+					flipX: propFlipX,
+					flipY: propFlipY,
+					front: seenMainChar,
 					antialiasing: !(el.exists('antialiasing') && el.get('antialiasing').toLowerCase() == 'false'),
 					// Codename XMLUtil.loadSpriteFromXML only calls updateHitbox when updateHitbox="true"
-					updateHitbox: (el.exists('updateHitbox') && el.get('updateHitbox').toLowerCase() == 'true'),
+					updateHitbox: propUpdateHitbox,
 					animations: anims
 				};
 				if (!seenMainChar) props.push(propObj);
 				else afterProps.push(propObj);
 			}
-			if (props.length == 0) props = afterProps;
+			for (ap in afterProps) props.push(ap);
 			if (props.length == 0) return null;
 			return {
 				props: props,
@@ -5115,7 +5139,32 @@ class OnlineRoomState extends MusicBeatState
 							if (gfx == null) gfx = Paths.image(rawImg);
 							if (gfx != null && Paths.isGraphicValid(gfx))
 							{
-								sp.loadGraphic(gfx);
+								var tpLoaded = false;
+								#if sys
+								var tpKey = 'images/$rawImg.json';
+								var tpDisk:String = null;
+								if (stageDirSub.length > 0 && FileSystem.exists('$foundRoot/$stageDirSub/$tpKey')) tpDisk = '$foundRoot/$stageDirSub/$tpKey';
+								else if (FileSystem.exists('$foundRoot/shared/$tpKey')) tpDisk = '$foundRoot/shared/$tpKey';
+								else if (FileSystem.exists('$foundRoot/$tpKey')) tpDisk = '$foundRoot/$tpKey';
+								else if (stageDirSub.length > 0 && FileSystem.exists('$foundRoot/$stageDirSub')) tpDisk = OnlineCharPreviewUtil.resolveDiskFileCaseInsensitive('$foundRoot/$stageDirSub', tpKey);
+								if (tpDisk == null && FileSystem.exists('$foundRoot/shared')) tpDisk = OnlineCharPreviewUtil.resolveDiskFileCaseInsensitive('$foundRoot/shared', tpKey);
+								if (tpDisk == null) tpDisk = OnlineCharPreviewUtil.resolveDiskFileCaseInsensitive(foundRoot, tpKey);
+								if (tpDisk != null && FileSystem.exists(tpDisk))
+								{
+									try
+									{
+										var tpFrames = flixel.graphics.frames.FlxAtlasFrames.fromTexturePackerJson(gfx, File.getContent(tpDisk));
+										if (tpFrames != null && tpFrames.frames != null && tpFrames.frames.length > 0)
+										{
+											sp.frames = tpFrames;
+											tpLoaded = true;
+										}
+									}
+									catch (_:Dynamic) {}
+								}
+								#end
+								if (!tpLoaded)
+									sp.loadGraphic(gfx);
 								loaded = true;
 							}
 						}
@@ -6613,6 +6662,87 @@ class OnlineRoomState extends MusicBeatState
 					g.moveTo(s * 0.16, s * 0.82);
 					g.lineTo(s * 0.84, s * 0.18);
 				}
+			case 'add_friend' | 'remove_friend':
+				var isRem = (iconName == 'remove_friend');
+				var pCol:Int = isRem ? 0xFFE2E8F0 : 0xFFE6EEFA;
+				var bCol:Int = isRem ? 0xFFF87171 : 0xFF60A5FA;
+				// head
+				g.beginFill(pCol, 0.96);
+				g.drawCircle(s * 0.40, s * 0.34, s * 0.14);
+				// shoulders
+				g.moveTo(s * 0.16, s * 0.78);
+				g.curveTo(s * 0.16, s * 0.54, s * 0.40, s * 0.54);
+				g.curveTo(s * 0.64, s * 0.54, s * 0.64, s * 0.78);
+				g.lineTo(s * 0.16, s * 0.78);
+				g.endFill();
+				// plus / cross badge
+				g.lineStyle(s * 0.085, bCol, 1.0, false, openfl.display.LineScaleMode.NORMAL, openfl.display.CapsStyle.ROUND, openfl.display.JointStyle.ROUND);
+				if (isRem)
+				{
+					g.moveTo(s * 0.66, s * 0.32);
+					g.lineTo(s * 0.86, s * 0.52);
+					g.moveTo(s * 0.86, s * 0.32);
+					g.lineTo(s * 0.66, s * 0.52);
+				}
+				else
+				{
+					g.moveTo(s * 0.76, s * 0.28);
+					g.lineTo(s * 0.76, s * 0.54);
+					g.moveTo(s * 0.63, s * 0.41);
+					g.lineTo(s * 0.89, s * 0.41);
+				}
+			case 'pass_dj':
+				// minimalist disc + up-right handoff arrow
+				g.lineStyle(s * 0.08, 0xFFE6EEFA, 0.94, false, openfl.display.LineScaleMode.NORMAL, openfl.display.CapsStyle.ROUND);
+				g.drawCircle(s * 0.45, s * 0.52, s * 0.29);
+				g.lineStyle();
+				g.beginFill(0xFF34D399, 1.0);
+				g.drawCircle(s * 0.45, s * 0.52, s * 0.095);
+				g.endFill();
+				// arrow top-right
+				g.lineStyle(s * 0.12, 0xFF0E1320, 0.92, false, openfl.display.LineScaleMode.NORMAL, openfl.display.CapsStyle.ROUND, openfl.display.JointStyle.ROUND);
+				g.moveTo(s * 0.60, s * 0.40);
+				g.lineTo(s * 0.84, s * 0.18);
+				g.moveTo(s * 0.66, s * 0.18);
+				g.lineTo(s * 0.84, s * 0.18);
+				g.lineTo(s * 0.84, s * 0.36);
+				g.lineStyle(s * 0.08, 0xFF34D399, 1.0, false, openfl.display.LineScaleMode.NORMAL, openfl.display.CapsStyle.ROUND, openfl.display.JointStyle.ROUND);
+				g.moveTo(s * 0.60, s * 0.40);
+				g.lineTo(s * 0.84, s * 0.18);
+				g.moveTo(s * 0.66, s * 0.18);
+				g.lineTo(s * 0.84, s * 0.18);
+				g.lineTo(s * 0.84, s * 0.36);
+			case 'kick':
+				// sleek exit doorway + arrow
+				g.lineStyle(s * 0.08, 0xFFFBBF24, 0.96, false, openfl.display.LineScaleMode.NORMAL, openfl.display.CapsStyle.ROUND, openfl.display.JointStyle.ROUND);
+				g.moveTo(s * 0.50, s * 0.22);
+				g.lineTo(s * 0.24, s * 0.22);
+				g.lineTo(s * 0.24, s * 0.78);
+				g.lineTo(s * 0.50, s * 0.78);
+				g.moveTo(s * 0.42, s * 0.50);
+				g.lineTo(s * 0.80, s * 0.50);
+				g.moveTo(s * 0.64, s * 0.34);
+				g.lineTo(s * 0.80, s * 0.50);
+				g.lineTo(s * 0.64, s * 0.66);
+			case 'ban':
+				// crisp thin slash circle
+				g.lineStyle(s * 0.085, 0xFFF87171, 1.0, false, openfl.display.LineScaleMode.NORMAL, openfl.display.CapsStyle.ROUND);
+				g.drawCircle(cx, cy, s * 0.31);
+				g.moveTo(cx - s * 0.22, cy + s * 0.22);
+				g.lineTo(cx + s * 0.22, cy - s * 0.22);
+			case 'report':
+				// sleek thin rounded warning triangle
+				g.lineStyle(s * 0.08, 0xFFFCD34D, 1.0, false, openfl.display.LineScaleMode.NORMAL, openfl.display.CapsStyle.ROUND, openfl.display.JointStyle.ROUND);
+				g.moveTo(cx, s * 0.19);
+				g.lineTo(s * 0.83, s * 0.79);
+				g.lineTo(s * 0.17, s * 0.79);
+				g.lineTo(cx, s * 0.19);
+				g.moveTo(cx, s * 0.42);
+				g.lineTo(cx, s * 0.59);
+				g.lineStyle();
+				g.beginFill(0xFFFCD34D, 1.0);
+				g.drawCircle(cx, s * 0.70, s * 0.048);
+				g.endFill();
 			default:
 				return null;
 		}
@@ -13136,8 +13266,8 @@ function spawnIsolatedLobbyChar(
 		actions.push({
 			icon: peerMutedNow ? 'mic' : 'mic_muted',
 			tip: peerMutedNow ? tr('online_ctx_unmute_voice', 'Unmute Voice') : tr('online_ctx_mute_voice', 'Mute Voice'),
-			bg: peerMutedNow ? 0xFF1A4F38 : 0xFF4A1E2A,
-			hover: peerMutedNow ? 0xFF266F50 : 0xFF6B2B3C,
+			bg: peerMutedNow ? 0xFF19382E : 0xFF33202A,
+			hover: peerMutedNow ? 0xFF214E3F : 0xFF472B3A,
 			sh: peerMutedNow ? 0xFF0D2B1E : 0xFF260E15,
 			onClick: function()
 			{
@@ -13173,8 +13303,8 @@ function spawnIsolatedLobbyChar(
 		actions.push({
 			icon: skinHiddenNow ? 'show_skin' : 'hide_skin',
 			tip: skinHiddenNow ? tr('online_ctx_show_skin', 'Show Skin') : tr('online_ctx_hide_skin', 'Hide Skin'),
-			bg: skinHiddenNow ? 0xFF3E3114 : 0xFF1F2740,
-			hover: skinHiddenNow ? 0xFF5A471D : 0xFF2D395C,
+			bg: skinHiddenNow ? 0xFF332B19 : 0xFF1F2739,
+			hover: skinHiddenNow ? 0xFF483C21 : 0xFF2B3650,
 			sh: skinHiddenNow ? 0xFF1F1808 : 0xFF0E1220,
 			onClick: function()
 			{
@@ -13199,8 +13329,8 @@ function spawnIsolatedLobbyChar(
 		actions.push({
 			icon: skinSfxMutedNow ? 'sfx_on' : 'sfx_off',
 			tip: skinSfxMutedNow ? tr('online_ctx_unmute_skin_sfx', 'Unmute Skin SFX') : tr('online_ctx_mute_skin_sfx', 'Mute Skin SFX'),
-			bg: skinSfxMutedNow ? 0xFF3E3114 : 0xFF1F2740,
-			hover: skinSfxMutedNow ? 0xFF5A471D : 0xFF2D395C,
+			bg: skinSfxMutedNow ? 0xFF332B19 : 0xFF1F2739,
+			hover: skinSfxMutedNow ? 0xFF483C21 : 0xFF2B3650,
 			sh: skinSfxMutedNow ? 0xFF1F1808 : 0xFF0E1220,
 			onClick: function()
 			{
@@ -13222,7 +13352,7 @@ function spawnIsolatedLobbyChar(
 			actions.push({
 				icon: 'remove_friend',
 				tip: tr('online_ctx_remove_friend', 'Remove Friend'),
-				bg: 0xFF2B2238, hover: 0xFF423154, sh: 0xFF15101D,
+				bg: 0xFF272133, hover: 0xFF392F4B, sh: 0xFF15101D,
 				onClick: function()
 				{
 					closePlayerContextMenu();
@@ -13243,7 +13373,7 @@ function spawnIsolatedLobbyChar(
 			actions.push({
 				icon: 'add_friend',
 				tip: tr('online_ctx_add_friend', 'Add Friend'),
-				bg: 0xFF1D3456, hover: 0xFF2B4E80, sh: 0xFF0E1A2E,
+				bg: 0xFF1B2B44, hover: 0xFF263E62, sh: 0xFF0E1A2E,
 				onClick: function()
 				{
 					closePlayerContextMenu();
@@ -13270,7 +13400,7 @@ function spawnIsolatedLobbyChar(
 			actions.push({
 				icon: 'pass_dj',
 				tip: isDj ? tr('online_ctx_reclaim_dj', 'Reclaim Song Picker') : tr('online_ctx_pass_dj', 'Pass Song Picker'),
-				bg: isDj ? 0xFF1A4F38 : 0xFF202D4A, hover: isDj ? 0xFF266F50 : 0xFF2E426B, sh: 0xFF0F1626,
+				bg: isDj ? 0xFF19382E : 0xFF1E293D, hover: isDj ? 0xFF214E3F : 0xFF2B3B58, sh: 0xFF0F1626,
 				onClick: function()
 				{
 					closePlayerContextMenu();
@@ -13281,7 +13411,7 @@ function spawnIsolatedLobbyChar(
 			actions.push({
 				icon: 'kick',
 				tip: tr('online_ctx_kick', 'Kick Player'),
-				bg: 0xFF4C2E16, hover: 0xFF6B421E, sh: 0xFF26160A,
+				bg: 0xFF332619, hover: 0xFF4A3621, sh: 0xFF26160A,
 				onClick: function()
 				{
 					closePlayerContextMenu();
@@ -13293,7 +13423,7 @@ function spawnIsolatedLobbyChar(
 			actions.push({
 				icon: 'ban',
 				tip: tr('online_ctx_ban', 'Ban from Room'),
-				bg: 0xFF5A1A22, hover: 0xFF7D2430, sh: 0xFF2B0B10,
+				bg: 0xFF3A1E24, hover: 0xFF522832, sh: 0xFF2B0B10,
 				onClick: function()
 				{
 					closePlayerContextMenu();
@@ -13308,7 +13438,7 @@ function spawnIsolatedLobbyChar(
 		actions.push({
 			icon: 'report',
 			tip: tr('online_ctx_report', 'Report Player'),
-			bg: 0xFF3E3114, hover: 0xFF5A471D, sh: 0xFF1F1808,
+			bg: 0xFF332B19, hover: 0xFF483C21, sh: 0xFF1F1808,
 			onClick: function()
 			{
 				closePlayerContextMenu();
@@ -13324,24 +13454,24 @@ function spawnIsolatedLobbyChar(
 			}
 		});
 
-		var btnSize = 50;
-		var gap = 10;
-		var padX = 12;
+		var btnSize = 44;
+		var gap = 8;
+		var padX = 14;
 		var btnsTotalW:Int = actions.length * btnSize + (actions.length - 1) * gap;
 		var panelW = Std.int(Math.max(220, padX * 2 + btnsTotalW));
-		var panelH = 118;
+		var panelH = 112;
 
 		charCtxPanelX = Math.max(16, Math.min(FlxG.width - panelW - 16, anchorX - panelW * 0.5));
 		charCtxPanelY = Math.max(76, Math.min(_dockY - panelH - 12, anchorY));
 		charCtxPanelW = panelW;
 		charCtxPanelH = panelH;
 
-		charCtxGroup.add(OnlineUiKit.makeGlassPanel(charCtxPanelX, charCtxPanelY, panelW, panelH, roomSurfaceCol(), 16, targetPlayer.bfSide ? OnlineUiKit.ACCENT_CYAN : OnlineUiKit.ACCENT_VIOLET, 1.0, false, camUI));
-		var hdrTxt = MiuixUI.makeText(charCtxPanelX + 10, charCtxPanelY + 6, panelW - 20, dispName, 11, OnlineUiKit.TXT_PRIMARY, true, CENTER, camUI);
+		charCtxGroup.add(OnlineUiKit.makeGlassPanel(charCtxPanelX, charCtxPanelY, panelW, panelH, roomSurfaceCol(), 16, OnlineUiKit.BORDER_STRONG, 1.0, false, camUI));
+		var hdrTxt = MiuixUI.makeText(charCtxPanelX + 12, charCtxPanelY + 7, panelW - 24, dispName, 11, OnlineUiKit.TXT_PRIMARY, true, CENTER, camUI);
 		charCtxGroup.add(hdrTxt);
 
 		var curX:Float = charCtxPanelX + Math.round((panelW - btnsTotalW) * 0.5);
-		var btnY:Float = charCtxPanelY + 24;
+		var btnY:Float = charCtxPanelY + 26;
 		for (act in actions)
 		{
 			var cb = act.onClick;
@@ -13349,13 +13479,13 @@ function spawnIsolatedLobbyChar(
 				_ctxActionConsumedClick = true;
 				if (cb != null) cb();
 			}, act.bg, act.hover, 0xFFFFFFFF, 12, 10, camUI),
-				act.bg, act.hover, 0, 0xFFFFFFFF, 12);
+				act.bg, act.hover, OnlineUiKit.BORDER_SUBTLE, 0xFFFFFFFF, 12);
 			charCtxGroup.add(btn);
 
-			var ic = loadOnlineIconSprite(act.icon, 38);
+			var ic = loadOnlineIconSprite(act.icon, 24);
 			if (ic != null)
 			{
-				ic.setPosition(curX + 6, btnY + 6);
+				ic.setPosition(curX + 10, btnY + 10);
 				charCtxGroup.add(ic);
 			}
 			charCtxItems.push({btn: btn, icon: ic, tip: act.tip, cx: curX + btnSize * 0.5, cy: btnY});

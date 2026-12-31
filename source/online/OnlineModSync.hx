@@ -7805,8 +7805,15 @@ class OnlineModSync
 			{
 				if (!streamOptimized || mapLower == null) return false;
 				var me = manifest[idx];
-				if (me == null) return false;
-				var savedTag = mapLower.get(me.p.toLowerCase());
+				if (me == null || me.p == null) return false;
+				// Never trust .opt_crcs.json for non-media data/script/chart files (JSON/HX/Lua/HXC/shaders/txt):
+				// streamOptimized never rewrites them, so raw size/CRC must always match.
+				var lp = me.p.toLowerCase();
+				if (!lp.endsWith('.png') && !lp.endsWith('.xml') && !lp.endsWith('.ogg') && !lp.endsWith('.wav')
+					&& !lp.endsWith('.jpg') && !lp.endsWith('.jpeg')
+					&& !lp.endsWith('.mp4') && !lp.endsWith('.webm') && !lp.endsWith('.mov') && !lp.endsWith('.mkv'))
+					return false;
+				var savedTag = mapLower.get(lp);
 				if (savedTag == null) return false;
 				if (savedTag == (modePrefix + me.c + ':' + fileSize)) return true;
 				return !streamOptExtreme && (savedTag == (me.c + ':' + fileSize) || savedTag == me.c);
