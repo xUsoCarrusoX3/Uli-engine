@@ -14506,6 +14506,10 @@ class CneSession {
 		_onlineStrumsLocked = true;
 		_onlineLockAnimT = 0.0;
 		_onlineLockStarts.clear();
+		if (_midScrollAutoCam != null) {
+			_midScrollAutoCam.scroll.x = 0.0;
+			_midScrollAutoCam = null;
+		}
 
 		var hudW:Float = (camHUD != null) ? camHUD.width : FlxG.width;
 		for (strum => cfg in _onlineCanonicalStrums) {
@@ -14646,30 +14650,25 @@ class CneSession {
 			} else {
 				function isLineSplitToEdges(sl:CneStrumLine):Bool {
 					if (sl == null || sl.members == null || sl.members.length < 2) return false;
-					var mnX:Float = Math.POSITIVE_INFINITY;
-					var mxX:Float = Math.NEGATIVE_INFINITY;
+					var xs:Array<Float> = [];
 					var canMnX:Float = Math.POSITIVE_INFINITY;
 					var canMxX:Float = Math.NEGATIVE_INFINITY;
-					var maxAdjGap = 0.0;
-					var prevX:Float = Math.NaN;
-					var cnt = 0;
 					for (s in sl.members) {
 						if (s == null || !s.exists) continue;
 						var c = _onlineCanonicalStrums.get(s);
 						if (c == null || c.alpha < 0.2) continue;
-						cnt++;
-						if (s.x < mnX) mnX = s.x;
-						if (s.x > mxX) mxX = s.x;
+						if (s.visible && s.alpha > 0.10) xs.push(s.x);
 						if (c.x < canMnX) canMnX = c.x;
 						if (c.x > canMxX) canMxX = c.x;
-						if (!Math.isNaN(prevX)) {
-							var g = Math.abs(s.x - prevX);
-							if (g > maxAdjGap) maxAdjGap = g;
-						}
-						prevX = s.x;
 					}
-					if (cnt < 2) return false;
-					var curSpan:Float = mxX - mnX;
+					if (xs.length < 2) return false;
+					xs.sort(function(a, b) return a < b ? -1 : (a > b ? 1 : 0));
+					var maxAdjGap = 0.0;
+					for (xi in 1...xs.length) {
+						var g = xs[xi] - xs[xi - 1];
+						if (g > maxAdjGap) maxAdjGap = g;
+					}
+					var curSpan:Float = xs[xs.length - 1] - xs[0];
 					var canSpan = Math.max(220.0, canMxX - canMnX);
 					return (curSpan > canSpan + 280.0 && maxAdjGap > 280.0);
 				}
@@ -14678,36 +14677,52 @@ class CneSession {
 					if (CneConductor.songPosition >= 0) {
 						_onlineCanonicalCapturedPost = true;
 					} else if (CneConductor.songPosition >= -250) {
-						var allCleanFlatRow = true;
+						var midScrollLocalCheck:Bool = CneOptions.middleScroll && !online.LocalCoopManager.isActiveInMatch();
 						for (sl in strumLines.members) {
 							if (sl == null || sl.members == null || sl.members.length == 0) continue;
 							if (sl.data != null && ((sl.data.visible == false && sl.cpu) || sl.data.type == ADDITIONAL)) continue;
-							if (isLineSplitToEdges(sl)) { allCleanFlatRow = false; break; }
+							// Never capture coordinates from a custom strum camera into the camHUD canonical baseline.
+							var slCam:FlxCamera = (sl.cameras != null && sl.cameras.length > 0 && sl.cameras[0] != null) ? sl.cameras[0] : camHUD;
+							if (slCam != camHUD) continue;
+							if (isLineSplitToEdges(sl)) continue;
+							var rowClean = true;
+							var minX:Float = Math.POSITIVE_INFINITY;
+							var maxX:Float = Math.NEGATIVE_INFINITY;
 							var minY:Float = Math.POSITIVE_INFINITY;
 							var maxY:Float = Math.NEGATIVE_INFINITY;
+							var activeRow:Array<CneStrum> = [];
 							for (s in sl.members) {
 								if (s == null || !s.exists) continue;
 								var cfg = _onlineCanonicalStrums.get(s);
 								if (cfg == null || cfg.alpha < 0.2) continue;
+								var sCam:FlxCamera = (s.cameras != null && s.cameras.length > 0 && s.cameras[0] != null) ? s.cameras[0] : slCam;
+								if (sCam != camHUD) { rowClean = false; break; }
 								var vw = Math.max(24.0, s.width);
 								var vh = Math.max(24.0, s.height);
 								var minAlphaOk:Float = cfg.isLocal ? 0.50 : 0.15;
 								if (!s.visible || s.alpha < minAlphaOk || s.x < -8 || (s.x + vw) > (hudW + 8)
 									|| s.y < -8 || (s.y + vh) > (FlxG.height + 8) || Math.abs(s.angle) > 0.5) {
-									allCleanFlatRow = false;
+									rowClean = false;
 									break;
 								}
+								for (prevS in activeRow) {
+									if (Math.abs(s.x - prevS.x) < 24.0 && Math.abs(s.y - prevS.y) < 24.0) {
+										rowClean = false;
+										break;
+									}
+								}
+								if (!rowClean) break;
+								activeRow.push(s);
+								if (s.x < minX) minX = s.x;
+								if (s.x + vw > maxX) maxX = s.x + vw;
 								if (s.y < minY) minY = s.y;
 								if (s.y > maxY) maxY = s.y;
 							}
-							if (!allCleanFlatRow || (minY <= maxY && (maxY - minY) > 2.0)) {
-								allCleanFlatRow = false;
-								break;
-							}
-						}
-						if (allCleanFlatRow) {
-							for (s => cfg in _onlineCanonicalStrums) {
-								if (s == null || !s.exists || cfg == null || cfg.alpha < 0.2) continue;
+							if (!rowClean || activeRow.length == 0 || (minY <= maxY && (maxY - minY) > 2.0)) continue;
+							if (midScrollLocalCheck && !sl.cpu && Math.abs(((minX + maxX) * 0.5) - (hudW * 0.5)) > 60.0) continue;
+							for (s in activeRow) {
+								var cfg = _onlineCanonicalStrums.get(s);
+								if (cfg == null) continue;
 								cfg.x = s.x;
 								cfg.y = s.y;
 								cfg.scaleX = Math.max(0.25, Math.abs(s.scale.x));
@@ -14738,7 +14753,12 @@ class CneSession {
 				for (sl in strumLines.members) {
 					if (sl == null || sl.members == null || sl.members.length == 0) continue;
 					if (sl.data != null && ((sl.data.visible == false && sl.cpu) || sl.data.type == ADDITIONAL)) continue;
+					// Only judge unplayability on local playable strumlines: singleplayer CNE scripts
+					// routinely hide CPU opponent cameras during intros or multikey sections.
+					if (sl.cpu) continue;
 
+					var nLanes:Int = sl.members.length;
+					var laneHasNotesSoon:Array<Bool> = [for (_ in 0...nLanes) false];
 					var hasNotesSoon = false;
 					var hasLiveNote = false;
 					var hasVisibleNotes = false;
@@ -14752,8 +14772,14 @@ class CneSession {
 							if (dtMs > sideLookAheadMs) break;
 							if (dtMs >= -250.0) {
 								hasNotesSoon = true;
+								var lnIdx:Int = ((n.noteData % nLanes) + nLanes) % nLanes;
+								laneHasNotesSoon[lnIdx] = true;
 								if (dtMs <= liveLookAheadMs) hasLiveNote = true;
-								if (!n.isSustainNote && n.visible && n.alpha >= 0.15 && (n.x + n.width >= -40) && (n.x <= hudW + 40))
+								var nCam:FlxCamera = (n.cameras != null && n.cameras.length > 0 && n.cameras[0] != null) ? n.cameras[0]
+									: ((sl.cameras != null && sl.cameras.length > 0 && sl.cameras[0] != null) ? sl.cameras[0] : camHUD);
+								var nOffX:Float = (nCam != null && nCam != camHUD) ? (nCam.x - nCam.scroll.x) : 0.0;
+								var nScrX:Float = n.x + nOffX;
+								if (!n.isSustainNote && n.visible && n.alpha >= 0.15 && (nScrX + n.width >= -40) && (nScrX <= hudW + 40))
 									hasVisibleNotes = true;
 							}
 						}
@@ -14778,17 +14804,21 @@ class CneSession {
 					var mxY:Float = Math.NEGATIVE_INFINITY;
 					var cnt = 0;
 					var anyVisOnScreen = false;
+					var slFallbackCam:FlxCamera = (sl.cameras != null && sl.cameras.length > 0 && sl.cameras[0] != null) ? sl.cameras[0] : camHUD;
 					for (s in sl.members) {
 						if (s == null || !s.exists) continue;
 						var cfg = _onlineCanonicalStrums.get(s);
 						if (cfg == null || cfg.alpha < 0.2) continue;
+						var sCam:FlxCamera = (s.cameras != null && s.cameras.length > 0 && s.cameras[0] != null) ? s.cameras[0] : slFallbackCam;
+						var sScrX:Float = s.x + ((sCam != null && sCam != camHUD) ? (sCam.x - sCam.scroll.x) : 0.0);
+						var sScrY:Float = s.y + ((sCam != null && sCam != camHUD) ? (sCam.y - sCam.scroll.y) : 0.0);
 						cnt++;
-						if (s.x < mnX) mnX = s.x;
-						if (s.x > mxX) mxX = s.x;
-						if (s.y < mnY) mnY = s.y;
-						if (s.y > mxY) mxY = s.y;
-						if (s.visible && s.alpha > 0.20 && s.x + Math.max(24.0, s.width) >= -40 && s.x <= hudW + 40
-							&& s.y + Math.max(24.0, s.height) >= -40 && s.y <= FlxG.height + 40)
+						if (sScrX < mnX) mnX = sScrX;
+						if (sScrX > mxX) mxX = sScrX;
+						if (sScrY < mnY) mnY = sScrY;
+						if (sScrY > mxY) mxY = sScrY;
+						if (s.visible && s.alpha > 0.20 && sScrX + Math.max(24.0, s.width) >= -40 && sScrX <= hudW + 40
+							&& sScrY + Math.max(24.0, s.height) >= -40 && sScrY <= FlxG.height + 40)
 							anyVisOnScreen = true;
 					}
 					if (!anyVisOnScreen && cnt >= 2 && (mxX - mnX) < 32.0 && (mxY - mnY) < 32.0) {
@@ -14796,24 +14826,32 @@ class CneSession {
 						anySevereLocalHidden = true;
 					}
 
-					for (s in sl.members) {
+					for (sIdx => s in sl.members) {
 						if (s == null || !s.exists) continue;
 						var cfg = _onlineCanonicalStrums.get(s);
 						if (cfg == null || cfg.alpha < 0.2) continue;
 						var visW = Math.max(24.0, s.width);
 						var visH = Math.max(24.0, s.height);
+						var activeCam:FlxCamera = (s.cameras != null && s.cameras.length > 0 && s.cameras[0] != null) ? s.cameras[0] : slFallbackCam;
+						var camOffX:Float = (activeCam != null && activeCam != camHUD) ? (activeCam.x - activeCam.scroll.x) : 0.0;
+						var camOffY:Float = (activeCam != null && activeCam != camHUD) ? (activeCam.y - activeCam.scroll.y) : 0.0;
+						var scrX:Float = s.x + camOffX;
+						var scrY:Float = s.y + camOffY;
 						var xMargin:Float = 110.0;
-						var outX = (s.x + visW < -xMargin) || (s.x > hudW + xMargin);
-						var outY = (s.y + visH < -140.0) || (s.y > FlxG.height + 140.0);
+						var outX = (scrX + visW < -xMargin) || (scrX > hudW + xMargin);
+						var outY = (scrY + visH < -140.0) || (scrY > FlxG.height + 140.0);
 						var minAlphaVis:Float = cfg.isLocal ? 0.12 : 0.06;
 						var strumInvisible = (!strumLines.visible || !sl.visible || !s.visible || s.alpha < minAlphaVis
 							|| Math.abs(s.scale.x) < 0.10 || Math.abs(s.scale.y) < 0.10);
 						var hiddenByScript = cfg.isLocal && (!sl.visible || !strumLines.visible || s.alpha <= 0.05
 							|| (!s.visible && sl.data != null && (sl.data.visible == false || (opponentMode && sl.data.type == OPPONENT))));
 						var hidden = strumInvisible && (!hasVisibleNotes || hiddenByScript);
-						var activeCam:FlxCamera = (s.cameras != null && s.cameras.length > 0 && s.cameras[0] != null) ? s.cameras[0] : camHUD;
 						var camUnplayable:Bool = (activeCam != null) && (!activeCam.visible || activeCam.alpha < 0.05
 							|| Math.abs(activeCam.x) > hudW * 0.90 || Math.abs(activeCam.y) > FlxG.height * 0.90);
+						// Allow dynamic multikey mods (e.g. 4K -> 6K/9K) to keep extra lanes hidden while those lanes have no upcoming notes.
+						var laneHasNotes:Bool = (sIdx >= 0 && sIdx < laneHasNotesSoon.length && laneHasNotesSoon[sIdx]);
+						if (!laneHasNotes && anyVisOnScreen && sl.visible && strumLines.visible && !camUnplayable && (hidden || outX || outY))
+							continue;
 						if (outX || outY) anyExtremeOffscreen = true;
 						if (cfg.isLocal && (hidden || outX || outY || camUnplayable)) anySevereLocalHidden = true;
 						if (cfg.isLocal && hasLiveNote && outX && hidden) localSabotagedImmediate = true;

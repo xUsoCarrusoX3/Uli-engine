@@ -3750,6 +3750,60 @@ class OnlineRoomState extends MusicBeatState
 		return null;
 	}
 
+	static function readTexturePackerIdleFrameMetrics(jsonPath:String, idlePrefix:String):{subW:Float, subH:Float, fx:Float, fy:Float, fw:Float, fh:Float}
+	{
+		if (jsonPath == null || !FileSystem.exists(jsonPath)) return null;
+		try
+		{
+			var obj:Dynamic = haxe.Json.parse(backend.CoolUtil.stripBom(File.getContent(jsonPath)));
+			if (obj == null || obj.frames == null) return null;
+			var wantPref:String = (idlePrefix != null) ? idlePrefix.trim().toLowerCase() : '';
+			var entries:Array<{name:String, data:Dynamic}> = [];
+			if (Std.isOfType(obj.frames, Array))
+			{
+				for (item in (cast obj.frames : Array<Dynamic>))
+					if (item != null && item.filename != null)
+						entries.push({name: Std.string(item.filename), data: item});
+			}
+			else
+			{
+				for (k in Reflect.fields(obj.frames))
+					entries.push({name: k, data: Reflect.field(obj.frames, k)});
+				entries.sort(function(a, b) return a.name < b.name ? -1 : (a.name > b.name ? 1 : 0));
+			}
+			var firstMatch:{subW:Float, subH:Float, fx:Float, fy:Float, fw:Float, fh:Float} = null;
+			for (e in entries)
+			{
+				var fd = e.data;
+				if (fd == null || fd.frame == null) continue;
+				var rawW:Float = (fd.frame.w != null) ? Std.parseFloat(Std.string(fd.frame.w)) : 0.0;
+				var rawH:Float = (fd.frame.h != null) ? Std.parseFloat(Std.string(fd.frame.h)) : 0.0;
+				var rotated:Bool = (fd.rotated == true);
+				var sss = fd.spriteSourceSize;
+				var src = fd.sourceSize;
+				var sssX:Float = (sss != null && sss.x != null) ? Std.parseFloat(Std.string(sss.x)) : 0.0;
+				var sssY:Float = (sss != null && sss.y != null) ? Std.parseFloat(Std.string(sss.y)) : 0.0;
+				var sssW:Float = (sss != null && sss.w != null) ? Std.parseFloat(Std.string(sss.w)) : (rotated ? rawH : rawW);
+				var sssH:Float = (sss != null && sss.h != null) ? Std.parseFloat(Std.string(sss.h)) : (rotated ? rawW : rawH);
+				var srcW:Float = (src != null && src.w != null) ? Std.parseFloat(Std.string(src.w)) : sssW;
+				var srcH:Float = (src != null && src.h != null) ? Std.parseFloat(Std.string(src.h)) : sssH;
+				if (Math.isNaN(sssW) || Math.isNaN(sssH) || sssW <= 0 || sssH <= 0) continue;
+				if (Math.isNaN(sssX)) sssX = 0.0;
+				if (Math.isNaN(sssY)) sssY = 0.0;
+				if (Math.isNaN(srcW) || srcW <= 0) srcW = sssW;
+				if (Math.isNaN(srcH) || srcH <= 0) srcH = sssH;
+				var metric = {subW: sssW, subH: sssH, fx: -sssX, fy: -sssY, fw: srcW, fh: srcH};
+				if (firstMatch == null) firstMatch = metric;
+				var nl:String = e.name.toLowerCase();
+				if (wantPref.length == 0 || nl.startsWith(wantPref) || nl.indexOf(wantPref) == 0)
+					return metric;
+			}
+			return firstMatch;
+		}
+		catch (_:Dynamic) {}
+		return null;
+	}
+
 	static function readSparrowIdleFrameMetrics(xmlPath:String, idlePrefix:String):{subW:Float, subH:Float, fx:Float, fy:Float, fw:Float, fh:Float}
 	{
 		if (xmlPath == null || !FileSystem.exists(xmlPath)) return null;
@@ -3917,6 +3971,14 @@ class OnlineRoomState extends MusicBeatState
 					if (sp != null) { sparrowPath = sp; break; }
 				}
 				var m = readSparrowIdleFrameMetrics(sparrowPath, idlePref);
+				if (m == null)
+				{
+					for (sr in searchRoots)
+					{
+						var jp = OnlineCharPreviewUtil.resolveDiskFileCaseInsensitive(sr, 'images/characters/$sprName.json');
+						if (jp != null) { m = readTexturePackerIdleFrameMetrics(jp, idlePref); if (m != null) break; }
+					}
+				}
 				var fallbackDivCne:Float = (m == null && cScale >= 2.0) ? cScale : 1.0;
 				var fw:Float = (m != null) ? m.fw : (defW / fallbackDivCne);
 				var fh:Float = (m != null) ? m.fh : (280.0 / fallbackDivCne);
@@ -4041,6 +4103,14 @@ class OnlineRoomState extends MusicBeatState
 					}
 				}
 				var m = readSparrowIdleFrameMetrics(sparrowPath, idlePref);
+				if (m == null && imgField.length > 0)
+				{
+					for (sr in searchRoots)
+					{
+						var jp = OnlineCharPreviewUtil.resolveDiskFileCaseInsensitive(sr, 'images/$imgField.json');
+						if (jp != null) { m = readTexturePackerIdleFrameMetrics(jp, idlePref); if (m != null) break; }
+					}
+				}
 				if (m == null && imgField.length > 0)
 				{
 					// Android APK embeds base assets inside OpenFL instead of loose disk folders
