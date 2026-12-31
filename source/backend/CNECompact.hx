@@ -1239,6 +1239,108 @@ class CneFunkinSave {
 	}
 }
 
+class CneHighscoreEntry {
+	public var score:Int = 0;
+	public var accuracy:Float = 0.0;
+	public var misses:Int = 0;
+	public var date:String = null;
+	public var hits:Dynamic = {};
+
+	public function new(?score:Int = 0, ?accuracy:Float = 0.0, ?misses:Int = 0, ?date:String = null) {
+		this.score = score;
+		this.accuracy = accuracy;
+		this.misses = misses;
+		this.date = date;
+	}
+}
+
+class CneWeek {
+	public static function loadWeek(name:String, ?isStory:Bool = true):Dynamic {
+		if (name == null || name.trim().length == 0) return null;
+		var clean = name.trim();
+		if (clean.toLowerCase().endsWith('.xml')) clean = clean.substr(0, clean.length - 4);
+		else if (clean.toLowerCase().endsWith('.json')) clean = clean.substr(0, clean.length - 5);
+		var songs:Array<Dynamic> = [];
+		var diffs:Array<String> = [];
+		var weekName:String = clean;
+		var loaded = false;
+		for (xp in ['data/weeks/weeks/' + clean + '.xml', 'data/weeks/' + clean + '.xml']) {
+			if (CneAssets.exists(xp)) {
+				var raw = CneAssets.getText(xp);
+				if (raw != null && raw.trim().length > 0) {
+					try {
+						var root = Xml.parse(raw).firstElement();
+						if (root != null) {
+							if (root.exists('name')) weekName = root.get('name');
+							for (el in root.elements()) {
+								if (el.nodeName == 'song') {
+									var sTxt = '';
+									for (ch in el) {
+										if (ch.nodeType == Xml.PCData || ch.nodeType == Xml.CData)
+											sTxt += ch.nodeValue;
+									}
+									sTxt = sTxt.trim();
+									if (sTxt.length == 0 && el.exists('name')) sTxt = el.get('name').trim();
+									if (sTxt.length > 0) {
+										songs.push({
+											name: sTxt,
+											hide: el.exists('hide') && el.get('hide') == 'true'
+										});
+									}
+								} else if (el.nodeName == 'difficulty' && el.exists('name')) {
+									var d = el.get('name').trim();
+									if (d.length > 0) diffs.push(d);
+								}
+							}
+							loaded = true;
+						}
+					} catch (_:Dynamic) {}
+				}
+				if (loaded) break;
+			}
+		}
+		if (!loaded) {
+			for (jp in ['data/weeks/weeks/' + clean + '.json', 'data/weeks/' + clean + '.json']) {
+				if (CneAssets.exists(jp)) {
+					var rawJ = CneAssets.getText(jp);
+					if (rawJ != null && rawJ.trim().length > 0) {
+						try {
+							var obj:Dynamic = haxe.Json.parse(rawJ);
+							if (obj != null) {
+								if (obj.name != null) weekName = Std.string(obj.name);
+								if (obj.songs != null && Std.isOfType(obj.songs, Array)) {
+									for (s in (cast obj.songs : Array<Dynamic>)) {
+										if (s == null) continue;
+										if (Std.isOfType(s, String)) songs.push({name: Std.string(s).trim(), hide: false});
+										else if (Reflect.hasField(s, 'name')) songs.push({name: Std.string(Reflect.field(s, 'name')).trim(), hide: false});
+										else if (Std.isOfType(s, Array) && (cast s : Array<Dynamic>).length > 0)
+											songs.push({name: Std.string((cast s : Array<Dynamic>)[0]).trim(), hide: false});
+									}
+								}
+								if (obj.difficulties != null && Std.isOfType(obj.difficulties, Array)) {
+									for (d in (cast obj.difficulties : Array<Dynamic>)) {
+										if (d != null) diffs.push(Std.string(d).trim());
+									}
+								}
+								loaded = true;
+							}
+						} catch (_:Dynamic) {}
+					}
+					if (loaded) break;
+				}
+			}
+		}
+		if (diffs.length == 0) diffs = ['easy', 'normal', 'hard'];
+		return {
+			id: clean,
+			name: weekName,
+			songs: songs,
+			difficulties: diffs,
+			isStory: isStory
+		};
+	}
+}
+
 class CneNdllUtil {
 	public static function getFunction(ndll:String, name:String, ?args:Int = 0):Dynamic {
 		return Reflect.makeVarArgs(function(_:Array<Dynamic>):Dynamic return null);
@@ -1449,13 +1551,17 @@ class CneScriptTimer {
 	public var run:Void->Void = null;
 	var _timer:haxe.Timer = null;
 	var _stopped:Bool = false;
+	var _ownerState:flixel.FlxState = null;
 
 	public function new(time_ms:Int) {
 		var delayMs:Int = (time_ms < 1) ? 1 : time_ms;
+		_ownerState = flixel.FlxG.state;
 		activeTimers.push(this);
 		_timer = new haxe.Timer(delayMs);
 		_timer.run = function():Void {
-			if (_stopped || CneSession.instance == null || CneSession.instance.isDestroyed) {
+			var aliveInPlay = (CneSession.instance != null && !CneSession.instance.isDestroyed);
+			var aliveInModMenu = (CNECompact.inModMenuMode && _ownerState != null && flixel.FlxG.state == _ownerState);
+			if (_stopped || (!aliveInPlay && !aliveInModMenu)) {
 				stop();
 				return;
 			}
@@ -3489,9 +3595,11 @@ void main() {
 		filterStateVersion++;
 
 		// so Std.isOfType(prop, ShaderInput) returns FALSE for ShaderInput<BitmapData>
-		if (Std.isOfType(val, BitmapData)) {
+		var bmp:BitmapData = null;
+		if (Std.isOfType(val, BitmapData)) bmp = cast val;
+		else if (Std.isOfType(val, FlxGraphic)) bmp = cast(val, FlxGraphic).bitmap;
+		if (bmp != null) {
 			try {
-				var bmp:BitmapData = cast val;
 				var slot:Dynamic = resolveUniformSlot(name);
 				if (slot != null) {
 					var inp:openfl.display.ShaderInput<BitmapData> = cast slot;
@@ -3503,7 +3611,7 @@ void main() {
 					this.setSampler2D(name, bmp);
 				}
 			} catch (_:Dynamic) {
-				try { this.setSampler2D(name, cast val); } catch (_2:Dynamic) {}
+				try { this.setSampler2D(name, bmp); } catch (_2:Dynamic) {}
 			}
 			return val;
 		}
@@ -6695,21 +6803,22 @@ class CneParser extends Parser {
 	}
 
 	public function populateDefaultDefines() {
+		// Only set active defines: hscript-iris Parser.evalPreproCond checks `preprocValue(id) != null`,
+		// so storing `false` would falsely evaluate inline `#if mobile ... #end` as true on desktop.
 		preprocesorValues.set('haxe4', true);
 		preprocesorValues.set('haxe', true);
-		preprocesorValues.set('sys', #if sys true #else false #end);
-		preprocesorValues.set('cpp', #if cpp true #else false #end);
-		preprocesorValues.set('windows', #if windows true #else false #end);
-		preprocesorValues.set('linux', #if linux true #else false #end);
-		preprocesorValues.set('mac', #if macos true #else false #end);
-		preprocesorValues.set('desktop', #if desktop true #else false #end);
-		preprocesorValues.set('android', #if android true #else false #end);
-		preprocesorValues.set('mobile', #if mobile true #else false #end);
+		#if sys preprocesorValues.set('sys', true); #end
+		#if cpp preprocesorValues.set('cpp', true); #end
+		#if windows preprocesorValues.set('windows', true); #end
+		#if linux preprocesorValues.set('linux', true); #end
+		#if macos preprocesorValues.set('mac', true); #end
+		#if desktop preprocesorValues.set('desktop', true); #end
+		#if android preprocesorValues.set('android', true); #end
+		#if mobile preprocesorValues.set('mobile', true); #end
 		preprocesorValues.set('MOD_SUPPORT', true);
 		preprocesorValues.set('GLOBAL_SCRIPT', true);
 		preprocesorValues.set('CUSTOM_CLASSES', true);
-		preprocesorValues.set('VIDEO_CUTSCENES', #if VIDEOS_ALLOWED true #else false #end);
-		preprocesorValues.set('THREE_D', false);
+		#if VIDEOS_ALLOWED preprocesorValues.set('VIDEO_CUTSCENES', true); #end
 		preprocesorValues.set('SoftcodedStates', true);
 		preprocesorValues.set('CODENAME_ENGINE', true);
 		preprocesorValues.set('CNE_COMPACT', true);
@@ -6889,6 +6998,10 @@ class CneHScriptClassAlias {
 			'codename.backend.utils.DiscordUtil' => CneDiscordUtil,
 			'FunkinSave' => CneFunkinSave,
 			'funkin.savedata.FunkinSave' => CneFunkinSave,
+			'HighscoreEntry' => CneHighscoreEntry,
+			'funkin.savedata.HighscoreEntry' => CneHighscoreEntry,
+			'Week' => CneWeek,
+			'funkin.backend.week.Week' => CneWeek,
 			'NdllUtil' => CneNdllUtil,
 			'funkin.backend.utils.NdllUtil' => CneNdllUtil,
 			'MusicBeatTransition' => CneMusicBeatTransition,
@@ -7951,6 +8064,25 @@ class CneInterp extends Interp {
 		if (o == null) return null;
 		if (o == flixel.FlxG && f == 'game') return gameProxy;
 		if (o == flixel.FlxG && f == 'save') return CneOptions.save;
+		if (Std.isOfType(o, flixel.system.frontEnds.BitmapFrontEnd) && f == 'add') {
+			var bmpFront:flixel.system.frontEnds.BitmapFrontEnd = cast o;
+			return Reflect.makeVarArgs(function(args:Array<Dynamic>):Dynamic {
+				if (args.length > 0 && Std.isOfType(args[0], String)) {
+					var unique:Bool = (args.length > 1 && args[1] == true);
+					var key:String = (args.length > 2 && args[2] != null) ? Std.string(args[2]) : null;
+					var g = CnePaths.getGraphic(cast args[0], !unique);
+					if (g != null) {
+						if (unique || key != null) return bmpFront.add(g, unique, key);
+						return g;
+					}
+				}
+				return bmpFront.add(
+					args.length > 0 ? args[0] : null,
+					args.length > 1 ? (args[1] == true) : false,
+					args.length > 2 ? args[2] : null
+				);
+			});
+		}
 
 		if (Std.isOfType(o, flixel.math.FlxPoint.FlxBasePoint)) {
 			if (f == 'copyFrom' || f == 'copyFromFlash') {
@@ -8009,7 +8141,11 @@ class CneInterp extends Interp {
 				so.__activeGetters.remove(f);
 				return res;
 			}
-			if (so.__fields.exists(f)) return so.__fields.get(f);
+			if (so.__fields.exists(f)) {
+				if (so.__interp != null && so.__interp.variables.exists(f))
+					return so.__interp.variables.get(f);
+				return so.__fields.get(f);
+			}
 			if (so.__base != null) {
 				if (Std.isOfType(so.__base, CneShader) && !Reflect.hasField(so.__base, f))
 					return cast(so.__base, CneShader).hget(f);
@@ -8165,6 +8301,7 @@ class CneInterp extends Interp {
 				}
 			}
 			so.__fields.set(f, v);
+			if (so.__interp != null) so.__interp.variables.set(f, v);
 			if (so.__base != null && Std.isOfType(so.__base, CneText)
 				&& (f == 'border1Size' || f == 'border2Size' || f == 'border1Color' || f == 'border2Color' || f == 'borderIterations')) {
 				cast(so.__base, CneText).markDirty();
@@ -8255,6 +8392,13 @@ class CneInterp extends Interp {
 					}
 					if (!variables.exists(id) && !isExported && trySetSessionProp(id, v)) return v;
 					variables.set(id, v);
+					if (variables.exists('this')) {
+						var selfSync:Dynamic = variables.get('this');
+						if (Std.isOfType(selfSync, CneScriptedObject)) {
+							var soSync:CneScriptedObject = cast selfSync;
+							if (soSync.__fields.exists(id)) soSync.__fields.set(id, v);
+						}
+					}
 					if (isExported) scriptOwner.publicVariables.set(id, v);
 					return v;
 				} else if (isExported) {
@@ -8341,6 +8485,13 @@ class CneInterp extends Interp {
 					else error(ECustom("Cannot reassign final, for constant expression -> " + id));
 				} else if (!trySetSessionProp(id, next)) {
 					setVar(id, next);
+					if (variables.exists('this')) {
+						var selfInc:Dynamic = variables.get('this');
+						if (Std.isOfType(selfInc, CneScriptedObject)) {
+							var soInc:CneScriptedObject = cast selfInc;
+							if (soInc.__fields.exists(id)) soInc.__fields.set(id, next);
+						}
+					}
 					if (scriptOwner != null && scriptOwner.publicVariables != null
 						&& ((scriptOwner.exportedNames != null && scriptOwner.exportedNames.contains(id)) || scriptOwner.publicVariables.exists(id))) {
 						scriptOwner.publicVariables.set(id, next);
@@ -9101,6 +9252,8 @@ class CneHScript {
 		interp.variables.set('WindowUtils', CneWindowUtils);
 		interp.variables.set('DiscordUtil', CneDiscordUtil);
 		interp.variables.set('FunkinSave', CneFunkinSave);
+		interp.variables.set('HighscoreEntry', CneHighscoreEntry);
+		interp.variables.set('Week', CneWeek);
 		interp.variables.set('NdllUtil', CneNdllUtil);
 		interp.variables.set('MusicBeatTransition', CneMusicBeatTransition);
 		interp.variables.set('TransitionType', CneTransitionType);
@@ -9416,10 +9569,11 @@ class CneHScript {
 		s = evalPreprocessor(s, defines);
 		// 1b. rewrite JSON-style quoted object keys { "key": val } for strict parsers
 		s = rewriteQuotedObjectKeys(s);
-		// 1c. rewrite Haxe 4 for (k => v in col), <expr> is <Type>, and bare `cast expr` before line modifier cleanup
+		// 1c. rewrite Haxe 4 for (k => v in col), <expr> is <Type>, bare `cast expr`, and `??=` before line modifier cleanup
 		s = rewriteForKeyValueLoops(s);
 		s = rewriteIsOperator(s);
 		s = rewriteBareCast(s);
+		s = rewriteNullCoalesceAssign(s);
 
 		// strip package...; and rewrite CNE wildcard import x.y.*; / modifiers
 		var lines:Array<String> = s.split('\n');
@@ -9527,6 +9681,86 @@ class CneHScript {
 			}
 		}
 		return out.join('\n');
+	}
+
+	static function rewriteNullCoalesceAssign(src:String):String {
+		if (src == null || src.indexOf('??=') < 0) return src;
+		var s:String = src;
+		var guard = 0;
+		while (guard++ < 128) {
+			var len = s.length;
+			var i = 0;
+			var hit = -1;
+			while (i < len - 2) {
+				var ch = s.charAt(i);
+				if (ch == '"' || ch == "'") {
+					var q = ch; i++;
+					while (i < len) {
+						if (s.charAt(i) == '\\') { i += 2; continue; }
+						if (s.charAt(i) == q) { i++; break; }
+						i++;
+					}
+					continue;
+				}
+				if (ch == '/' && i + 1 < len) {
+					if (s.charAt(i + 1) == '/') { var nl = s.indexOf('\n', i + 2); i = nl < 0 ? len : nl + 1; continue; }
+					if (s.charAt(i + 1) == '*') { var ec = s.indexOf('*/', i + 2); i = ec < 0 ? len : ec + 2; continue; }
+				}
+				if (ch == '?' && s.charAt(i + 1) == '?' && s.charAt(i + 2) == '=') {
+					hit = i;
+					break;
+				}
+				i++;
+			}
+			if (hit < 0) break;
+			// scan LHS backwards (identifier / dotted chain / array index)
+			var lEnd = hit - 1;
+			while (lEnd >= 0 && (s.charAt(lEnd) == ' ' || s.charAt(lEnd) == '\t')) lEnd--;
+			var lStart = lEnd;
+			var kDepth = 0;
+			while (lStart >= 0) {
+				var lc = s.charAt(lStart);
+				if (lc == ']') { kDepth++; lStart--; continue; }
+				if (lc == '[') { if (kDepth > 0) { kDepth--; lStart--; continue; } else break; }
+				if (kDepth > 0 || isWordChar(lc) || lc == '.') { lStart--; continue; }
+				break;
+			}
+			lStart++;
+			var lhs = s.substring(lStart, lEnd + 1).trim();
+			if (lhs.length == 0) break;
+			// scan RHS forwards up to delimiter at depth 0
+			var rStart = hit + 3;
+			while (rStart < len && (s.charAt(rStart) == ' ' || s.charAt(rStart) == '\t')) rStart++;
+			var rEnd = rStart;
+			var pD = 0;
+			var bD = 0;
+			var aD = 0;
+			while (rEnd < len) {
+				var rc = s.charAt(rEnd);
+				if (rc == '"' || rc == "'") {
+					var q = rc; rEnd++;
+					while (rEnd < len) {
+						if (s.charAt(rEnd) == '\\') { rEnd += 2; continue; }
+						if (s.charAt(rEnd) == q) { rEnd++; break; }
+						rEnd++;
+					}
+					continue;
+				}
+				if (rc == '(') pD++;
+				else if (rc == ')') { if (pD == 0 && bD == 0 && aD == 0) break; if (pD > 0) pD--; }
+				else if (rc == '{') bD++;
+				else if (rc == '}') { if (pD == 0 && bD == 0 && aD == 0) break; if (bD > 0) bD--; }
+				else if (rc == '[') aD++;
+				else if (rc == ']') { if (pD == 0 && bD == 0 && aD == 0) break; if (aD > 0) aD--; }
+				else if (pD == 0 && bD == 0 && aD == 0 && (rc == ';' || rc == ',' || rc == '\n')) break;
+				rEnd++;
+			}
+			var rhs = s.substring(rStart, rEnd).trim();
+			if (rhs.length == 0) break;
+			var repl = '((' + lhs + ' == null) ? (' + lhs + ' = ' + rhs + ') : ' + lhs + ')';
+			s = s.substring(0, lStart) + repl + s.substring(rEnd);
+		}
+		return s;
 	}
 
 	static function evalCondSimple(tok:String, defines:Map<String, Dynamic>):Bool {
@@ -10406,10 +10640,17 @@ class CneScriptedClassManager {
 					var raw = CneAssets.getText(entry);
 					if (raw != null) parseClassFile(entry, raw);
 				} else {
-					var disk = CnePaths.getPath(entry);
 					#if sys
-					if (disk != null && FileSystem.exists(disk) && FileSystem.isDirectory(disk))
-						queue.push(entry);
+					var isSubDir = false;
+					for (mRoot in CneAssets.resolveContentRoots()) {
+						if (mRoot == null) continue;
+						var candidate = mRoot + '/' + entry;
+						if (FileSystem.exists(candidate) && FileSystem.isDirectory(candidate)) {
+							isSubDir = true;
+							break;
+						}
+					}
+					if (isSubDir) queue.push(entry);
 					#end
 				}
 			}
@@ -10637,14 +10878,57 @@ class CneScriptedClassManager {
 	static function findFuncBodyBrace(s:String, fromParen:Int):Int {
 		var pDepth = 0;
 		var idx = fromParen;
-		while (idx < s.length) {
+		var len = s.length;
+		while (idx < len) {
 			var c = s.charAt(idx);
-			if (c == '(') pDepth++;
-			else if (c == ')') { pDepth--; if (pDepth <= 0) break; }
+			if (c == '"' || c == "'") {
+				var q = c; idx++;
+				while (idx < len) {
+					if (s.charAt(idx) == '\\') { idx += 2; continue; }
+					if (s.charAt(idx) == q) break;
+					idx++;
+				}
+			} else if (c == '(') pDepth++;
+			else if (c == ')') { pDepth--; if (pDepth <= 0) { idx++; break; } }
 			idx++;
 		}
-		var b = s.indexOf('{', idx);
-		return b >= 0 ? b : idx;
+		inline function skipWsComments() {
+			while (idx < len) {
+				var c = s.charAt(idx);
+				if (c == ' ' || c == '\t' || c == '\n' || c == '\r') { idx++; continue; }
+				if (c == '/' && idx + 1 < len) {
+					if (s.charAt(idx + 1) == '/') { var nl = s.indexOf('\n', idx + 2); idx = nl < 0 ? len : nl + 1; continue; }
+					if (s.charAt(idx + 1) == '*') { var ec = s.indexOf('*/', idx + 2); idx = ec < 0 ? len : ec + 2; continue; }
+				}
+				break;
+			}
+		}
+		skipWsComments();
+		// Optional return type annotation `: ReturnType` (supports generics <...>, function types ->, parenthesized types)
+		if (idx < len && s.charAt(idx) == ':') {
+			idx++;
+			var gDepth = 0;
+			var tParen = 0;
+			while (idx < len) {
+				skipWsComments();
+				if (idx >= len) break;
+				var tc = s.charAt(idx);
+				if (tc == '<') { gDepth++; idx++; continue; }
+				if (tc == '>') { if (gDepth > 0) { gDepth--; idx++; continue; } else break; }
+				if (tc == '(') { tParen++; idx++; continue; }
+				if (tc == ')') { if (tParen > 0) { tParen--; idx++; continue; } else break; }
+				if (tc == '-' && idx + 1 < len && s.charAt(idx + 1) == '>') { idx += 2; continue; }
+				if (gDepth > 0 || tParen > 0) { idx++; continue; }
+				if ((tc >= 'a' && tc <= 'z') || (tc >= 'A' && tc <= 'Z') || (tc >= '0' && tc <= '9') || tc == '_' || tc == '.' || tc == '?') {
+					idx++;
+					continue;
+				}
+				break;
+			}
+			skipWsComments();
+		}
+		if (idx < len && s.charAt(idx) == '{') return idx;
+		return -1;
 	}
 
 	static function findMatchingBrace(s:String, openIdx:Int):Int {
@@ -16028,7 +16312,15 @@ class CneSession {
 			for (ch in sl.characters) {
 				if (ch == null || ch.curCharacter == null || ch.curCharacter.length == 0) continue;
 				var cp = CnePaths.script('data/characters/' + ch.curCharacter);
-				if (CneAssets.exists(cp)) tryAdd(cp);
+				if (CneAssets.exists(cp)) {
+					if (isNotesOnlyMode() && !isNotesOnlyAllowedCodenameScript(cp)) continue;
+					var low = CneAssets.normId(cp).toLowerCase();
+					if (seen.exists(low)) continue;
+					seen.set(low, true);
+					var chScript = new CneHScript(cp);
+					scripts.add(chScript);
+					chScript.interp.variables.set('this', ch);
+				}
 			}
 		}
 	}
