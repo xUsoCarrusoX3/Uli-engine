@@ -1633,8 +1633,37 @@ class OnlineManager
 			backend.ClientPrefs.saveSettings();
 		}
 		if (hide)
+		{
 			purgeHiddenPlayerSkinCache(playerId);
+			clearRequestedPeerSkinKeysForOwner(playerId);
+			#if sys
+			OnlineCharPreviewUtil.invalidateSkinSourceCache();
+			#end
+		}
+		else
+		{
+			clearRequestedPeerSkinKeysForOwner(playerId);
+			#if sys
+			OnlineCharPreviewUtil.invalidateSkinSourceCache();
+			#end
+			peerSkinVersion++;
+		}
 		sendClientPresenceFlags(true);
+		#if sys
+		if (!hide && room != null && room.allowSkins)
+		{
+			var known = _knownPeerSkinManifests.get(playerId);
+			if (known != null)
+			{
+				var knownSkin:String = known.skin != null ? Std.string(known.skin).trim().toLowerCase() : '';
+				var curSkin:String = getPlayerSkin(playerId).toLowerCase();
+				if (knownSkin.length > 0 && curSkin == knownSkin)
+					handlePeerSkinAvailable(known);
+				else if (curSkin.length == 0 || curSkin != knownSkin)
+					_knownPeerSkinManifests.remove(playerId);
+			}
+		}
+		#end
 		return hide;
 	}
 
@@ -8486,6 +8515,7 @@ class OnlineManager
 		done:Bool
 	}> = new Map();
 	static var _requestedPeerSkinKeys:Map<String, Float> = new Map();
+	static var _knownPeerSkinManifests:Map<String, Dynamic> = new Map();
 	static var _peerSkinUrls:Map<String, String> = new Map();
 	static var _failedSkinUrls:Map<String, Bool> = new Map();
 	static var _peerSkinRenderMissing:Map<String, String> = new Map();
@@ -8526,6 +8556,7 @@ class OnlineManager
 		_deferredPeerSkinP2PTids.clear();
 		_skinFallbackToP2P.clear();
 		_requestedPeerSkinKeys.clear();
+		_knownPeerSkinManifests.clear();
 		_peerSkinUrls.clear();
 		_failedSkinUrls.clear();
 		_peerSkinRenderMissing.clear();
@@ -8783,6 +8814,17 @@ class OnlineManager
 		});
 	}
 
+	static function clearRequestedPeerSkinKeysForOwner(ownerId:String)
+	{
+		if (ownerId == null || ownerId.length == 0) return;
+		var prefix = ownerId + ':';
+		var toDrop:Array<String> = [];
+		for (k in _requestedPeerSkinKeys.keys())
+			if (k != null && k.startsWith(prefix)) toDrop.push(k);
+		for (k in toDrop)
+			_requestedPeerSkinKeys.remove(k);
+	}
+
 	static function handlePeerSkinAvailable(msg:Dynamic)
 	{
 		if (room == null || !room.allowSkins) return;
@@ -8790,11 +8832,15 @@ class OnlineManager
 		var skin:String = msg.skin != null ? Std.string(msg.skin).trim() : '';
 		var skinKey:String = msg.skinKey != null ? Std.string(msg.skinKey).trim() : '';
 		if (ownerId.length == 0 || ownerId == myId || skin.length == 0 || skinKey.length == 0) return;
-		// respect "Show custom skins" OFF and per-player hidden skin toggle (zero downloads)
-		if (!shouldDisplayPlayerSkin(ownerId)) return;
 
 		var rawFiles:Array<Dynamic> = Std.isOfType(msg.files, Array) ? cast msg.files : [];
 		if (rawFiles.length == 0) return;
+
+		// Remember latest manifest even when player is hidden so unhiding can re-fetch immediately.
+		_knownPeerSkinManifests.set(ownerId, msg);
+
+		// respect "Show custom skins" OFF and per-player hidden skin toggle (zero downloads)
+		if (!shouldDisplayPlayerSkin(ownerId)) return;
 
 		var reqKey = ownerId + ':' + skinKey;
 		var modUrl:String = msg.modUrl != null ? online.mods.GameBananaClient.sanitizeMirrorUrl(Std.string(msg.modUrl)) : '';

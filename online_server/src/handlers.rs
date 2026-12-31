@@ -1407,41 +1407,94 @@ pub async fn handle_json(state: Arc<AppState>, client: Arc<Client>, msg: Value) 
         }
         "voiceState" => {
             if let Some(room_arc) = room_of(&state, &client) {
-                let mut room = room_arc.lock();
-                if let Some(m) = room.members.get_mut(&client.id) {
-                    if let Some(v) = value_bool(&msg, "voiceEnabled") {
-                        m.voice_enabled = v;
-                    }
-                    if let Some(v) = value_bool(&msg, "showCustomSkins") {
-                        m.show_custom_skins = v;
-                    }
-                    let clean_vec = |key: &str| -> Option<Vec<String>> {
-                        msg.get(key).and_then(Value::as_array).map(|arr| {
-                            arr.iter()
-                                .take(16)
-                                .map(|v| {
-                                    sanitize_text(
-                                        &v.as_str()
-                                            .map(|x| x.to_string())
-                                            .unwrap_or_else(|| v.to_string()),
-                                        32,
-                                    )
-                                })
-                                .filter(|x| !x.is_empty())
-                                .collect()
-                        })
+                let mut resend_skins: Vec<Value> = Vec::new();
+                {
+                    let mut room = room_arc.lock();
+                    let allow_skins = room.allow_skins;
+                    let (prev_show, prev_hidden) = {
+                        let Some(m) = room.members.get_mut(&client.id) else {
+                            return;
+                        };
+                        let prev_show = m.show_custom_skins;
+                        let prev_hidden = m.hidden_skin_ids.clone();
+                        if let Some(v) = value_bool(&msg, "voiceEnabled") {
+                            m.voice_enabled = v;
+                        }
+                        if let Some(v) = value_bool(&msg, "showCustomSkins") {
+                            m.show_custom_skins = v;
+                        }
+                        let clean_vec = |key: &str| -> Option<Vec<String>> {
+                            msg.get(key).and_then(Value::as_array).map(|arr| {
+                                arr.iter()
+                                    .take(16)
+                                    .map(|v| {
+                                        sanitize_text(
+                                            &v.as_str()
+                                                .map(|x| x.to_string())
+                                                .unwrap_or_else(|| v.to_string()),
+                                            32,
+                                        )
+                                    })
+                                    .filter(|x| !x.is_empty())
+                                    .collect()
+                            })
+                        };
+                        if let Some(v) = clean_vec("mutedPeerIds") {
+                            m.muted_peer_ids = v;
+                        }
+                        if let Some(v) = clean_vec("hiddenSkinIds") {
+                            m.hidden_skin_ids = v;
+                        }
+                        if let Some(v) = clean_vec("pendingSkinIds") {
+                            m.pending_skin_ids = v;
+                        }
+                        (prev_show, prev_hidden)
                     };
-                    if let Some(v) = clean_vec("mutedPeerIds") {
-                        m.muted_peer_ids = v;
-                    }
-                    if let Some(v) = clean_vec("hiddenSkinIds") {
-                        m.hidden_skin_ids = v;
-                    }
-                    if let Some(v) = clean_vec("pendingSkinIds") {
-                        m.pending_skin_ids = v;
+                    if allow_skins && !room.peer_skins.is_empty() {
+                        let (now_show, now_hidden) = room
+                            .members
+                            .get(&client.id)
+                            .map(|m| (m.show_custom_skins, m.hidden_skin_ids.clone()))
+                            .unwrap_or((false, Vec::new()));
+                        if now_show {
+                            if !prev_show {
+                                for pkg in room.peer_skins.values() {
+                                    if pkg.owner_id != client.id
+                                        && !now_hidden.iter().any(|h| h == &pkg.owner_id)
+                                    {
+                                        resend_skins.push(json!({
+                                            "t": "peerSkinAvailable",
+                                            "ownerId": pkg.owner_id,
+                                            "skin": pkg.skin,
+                                            "skinKey": pkg.skin_key,
+                                            "files": pkg.files,
+                                        }));
+                                    }
+                                }
+                            } else {
+                                for old_id in prev_hidden {
+                                    if old_id != client.id
+                                        && !now_hidden.iter().any(|h| h == &old_id)
+                                    {
+                                        if let Some(pkg) = room.peer_skins.get(&old_id) {
+                                            resend_skins.push(json!({
+                                                "t": "peerSkinAvailable",
+                                                "ownerId": pkg.owner_id,
+                                                "skin": pkg.skin,
+                                                "skinKey": pkg.skin_key,
+                                                "files": pkg.files,
+                                            }));
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                     let st = state.serialize_room_state(&mut room);
                     state.broadcast_room(&room, &st, None);
+                }
+                for pkt in resend_skins {
+                    client.send_json(&pkt);
                 }
             }
         }
