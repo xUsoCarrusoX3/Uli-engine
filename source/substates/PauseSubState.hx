@@ -717,6 +717,15 @@ menuItems = menuItemsOG;
 						}));
 						return;
 					}
+					if (backend.CNECompact.inModMenuMode && !online.OnlineManager.isInMatch())
+					{
+						PlayState.changedDifficulty = false;
+						PlayState.chartingMode = false;
+						FlxG.camera.followLerp = 0;
+						backend.CNECompact.clearPendingSong();
+						MusicBeatState.switchState(backend.CNECompact.createModMenuReturnState());
+						return;
+					}
 					Mods.loadTopMod();
 					if (hubRetState != null)
 					{

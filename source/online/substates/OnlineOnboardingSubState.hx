@@ -6,6 +6,8 @@ import backend.MusicBeatSubstate;
 import backend.Paths;
 import backend.ui.MiuixUI;
 import backend.ui.MiuixUI.MiuixButton;
+import backend.ui.MiuixUI.MiuixInputField;
+import backend.ui.PsychUIInputText;
 import flixel.FlxCamera;
 import flixel.FlxG;
 import flixel.FlxSprite;
@@ -264,6 +266,132 @@ class OnlineOnboardingSubState extends MusicBeatSubstate
 
 	override function destroy()
 	{
+		super.destroy();
+		if (_camModal != null)
+		{
+			if (FlxG.cameras.list.contains(_camModal))
+				FlxG.cameras.remove(_camModal, true);
+			else
+				_camModal.destroy();
+			_camModal = null;
+		}
+	}
+}
+
+class OnlineNicknamePromptSubState extends MusicBeatSubstate
+{
+	var _onSaved:String->Void;
+	var _camModal:FlxCamera;
+	var _input:MiuixInputField;
+	var _saveBtn:MiuixButton;
+	var _closing:Bool = false;
+
+	inline static function tr(key:String, def:String, ?vals:Array<Dynamic>):String
+		return Language.getPhrase(key, def, vals);
+
+	public function new(onSaved:String->Void)
+	{
+		super();
+		_onSaved = onSaved;
+	}
+
+	override function create()
+	{
+		super.create();
+		FlxG.mouse.visible = true;
+		#if mobile
+		if (touchPad != null)
+			touchPad.setActionButtonsVisible(false, false);
+		#end
+
+		_camModal = new backend.PsychCamera();
+		_camModal.bgColor.alpha = 0;
+		FlxG.cameras.add(_camModal, false);
+		cameras = [_camModal];
+
+		add(OnlineUiKit.makeModalBackdrop(OnlineUiKit.WINDOW_DIM, 1.0, _camModal));
+
+		var mw = Std.int(Math.min(540, FlxG.width - 52));
+		var mh = 256;
+		var mx:Float = Math.floor((FlxG.width - mw) * 0.5);
+		var my:Float = Math.floor((FlxG.height - mh) * 0.5);
+		var innerX:Float = mx + 28;
+		var innerW:Int = mw - 56;
+
+		add(OnlineUiKit.makeGlassPanel(mx, my, mw, mh, 0xDF121622, 24, 0x4EFFFFFF, 1.15, false, _camModal));
+
+		add(MiuixUI.makeText(innerX, my + 24, innerW, tr('online_nick_prompt_title', 'Choose your name'), 24, OnlineUiKit.TXT_PRIMARY, true, LEFT, _camModal));
+		add(MiuixUI.makeText(innerX, my + 58, innerW, tr('online_nick_prompt_sub', 'Enter the player name other players will see.'), 13, OnlineUiKit.TXT_MUTED, false, LEFT, _camModal));
+
+		_input = OnlineUiKit.themeInput(new MiuixInputField(innerX, my + 100, innerW, 46, '', tr('online_nickname_ph', 'Your player name'), 16, _camModal));
+		_input.maxLength = 24;
+		_input.onChange = function(_, cur) syncValidState(cur);
+		_input.onSubmit = function() trySubmit();
+		add(_input);
+
+		var btnY:Float = my + mh - 72;
+		_saveBtn = OnlineUiKit.styleMiuixSuccess(
+			new MiuixButton(innerX, btnY, innerW, 48, tr('online_nick_prompt_btn', 'Continue'), function() trySubmit(),
+				OnlineUiKit.ACCENT_GREEN, OnlineUiKit.ACCENT_GREEN_HOVER, 0xFFFFFFFF, 15, 14, _camModal), 14);
+		add(_saveBtn);
+
+		syncValidState('');
+		#if !mobile
+		if (_input != null && _input.input != null)
+			PsychUIInputText.focusOn = _input.input;
+		#end
+	}
+
+	function isValidName(raw:String):Bool
+	{
+		var clean:String = OnlineManager.stripNamePrefix(raw);
+		return clean.length >= 2 && !OnlineManager.isDefaultGuestNickname(clean);
+	}
+
+	function syncValidState(raw:String)
+	{
+		if (_saveBtn != null)
+			_saveBtn.enabled = isValidName(raw);
+	}
+
+	function trySubmit()
+	{
+		if (_closing || _input == null) return;
+		var clean:String = OnlineManager.stripNamePrefix(_input.text).substr(0, 24).trim();
+		if (!isValidName(clean))
+		{
+			FlxG.sound.play(Paths.sound('cancelMenu'), 0.45);
+			return;
+		}
+		_closing = true;
+		PsychUIInputText.focusOn = null;
+		OnlineManager.setNickname(clean);
+		FlxG.sound.play(Paths.sound('confirmMenu'));
+		var cb = _onSaved;
+		close();
+		if (cb != null) cb(clean);
+	}
+
+	override function update(elapsed:Float)
+	{
+		super.update(elapsed);
+		if (!_closing && OnlineManager.isLoggedIn())
+		{
+			_closing = true;
+			PsychUIInputText.focusOn = null;
+			var cb = _onSaved;
+			close();
+			if (cb != null) cb(OnlineManager.getNickname());
+			return;
+		}
+		if (_input != null)
+			syncValidState(_input.text);
+		// Intentionally non-dismissible via Back/Escape until a player name is set.
+	}
+
+	override function destroy()
+	{
+		PsychUIInputText.focusOn = null;
 		super.destroy();
 		if (_camModal != null)
 		{

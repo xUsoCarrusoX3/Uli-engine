@@ -37,6 +37,7 @@ class ModsMenuState extends MusicBeatState
 	var buttons:Array<MenuButton> = [];
 	var settingsButton:MenuButton;
 	var deleteButton:MenuButton;
+	var modMenuButton:MenuButton;
 
 	var bgTitle:FlxSprite;
 	var bgDescription:FlxSprite;
@@ -394,6 +395,36 @@ class ModsMenuState extends MusicBeatState
 			if(!focus)
 				button.bg.color = modsList.enabled.contains(modsGroup.members[curSelectedMod].folder) ? FlxColor.GREEN : 0xFFFF6666;
 		};
+
+		modMenuButton = new MenuButton(bgButtons.x + 14, bgButtons.y - 52, 250, 42, Language.getPhrase('open_cne_mod_menu_btn', 'MOD MENU (BETA)'), function()
+		{
+			var curMod:ModItem = modsGroup.members[curSelectedMod];
+			if (curMod == null || curMod.folder == BASE_GAME_VIRTUAL_ID) return;
+			if (modsList.disabled.contains(curMod.folder) || getCompatLockReason(curMod.folder) != null) return;
+			if (!backend.CNECompact.hasCustomMenu(curMod.folder)) return;
+			FlxG.sound.play(Paths.sound('scrollMenu'), 0.6);
+			persistentUpdate = false;
+			openSubState(new CneModMenuBetaSubState(curMod.name, curMod.folder, function() {
+				saveTxt();
+				backend.CNECompact.launchModMenu(curMod.folder);
+			}));
+		});
+		modMenuButton.bg.color = 0xFF284673;
+		modMenuButton.focusChangeCallback = function(focus:Bool) {
+			if (!focus)
+			{
+				modMenuButton.bg.color = 0xFF284673;
+				modMenuButton.bg.alpha = 0.88;
+			}
+			else
+			{
+				modMenuButton.bg.color = 0xFF3B6AB0;
+				modMenuButton.bg.alpha = 0.96;
+			}
+		};
+		modMenuButton.visible = false;
+		modMenuButton.enabled = false;
+		add(modMenuButton);
 
 		if(modsList.all.length < 1)
 		{
@@ -855,7 +886,7 @@ class ModsMenuState extends MusicBeatState
 
 	function changeSelectedButton(add:Int = 0)
 	{
-		var max = buttons.length - 1;
+		var max = (modMenuButton != null && modMenuButton.visible && modMenuButton.enabled) ? buttons.length : (buttons.length - 1);
 		
 		var button = getButton();
 		button.ignoreCheck = button.onFocus = false;
@@ -895,6 +926,8 @@ class ModsMenuState extends MusicBeatState
 		}
 
 		if(modsList.all.length < 1) return buttonReload; //prevent possible crash from my irresponsibility
+		if(curSelectedButton == buttons.length && modMenuButton != null && modMenuButton.visible && modMenuButton.enabled)
+			return modMenuButton;
 		return buttons[Std.int(Math.max(0, Math.min(buttons.length-1, curSelectedButton)))];
 	}
 
@@ -1121,6 +1154,20 @@ class ModsMenuState extends MusicBeatState
 			deleteButton.enabled = !isVirtualBase;
 		for (button in buttons) if(button.focusChangeCallback != null) button.focusChangeCallback(button.onFocus);
 		settingsButton.enabled = (!isVirtualBase && curMod.settings != null && curMod.settings.length > 0);
+		if (modMenuButton != null)
+		{
+			var canOpenCneMenu:Bool = (!isVirtualBase && !modsList.disabled.contains(curMod.folder)
+				&& lockedReason == null && backend.CNECompact.hasCustomMenu(curMod.folder));
+			modMenuButton.visible = canOpenCneMenu;
+			modMenuButton.enabled = canOpenCneMenu;
+			if (canOpenCneMenu && modMenuButton.focusChangeCallback != null)
+				modMenuButton.focusChangeCallback(modMenuButton.onFocus);
+			if (!canOpenCneMenu && !hoveringOnMods && curSelectedButton == buttons.length)
+			{
+				curSelectedButton = buttons.length - 1;
+				changeSelectedButton();
+			}
+		}
 	}
 
 	var centerMod:Int = 2;
@@ -1355,6 +1402,7 @@ class ModsMenuState extends MusicBeatState
 
 	function reload()
 	{
+		backend.CNECompact.clearCustomMenuCache();
 		saveTxt();
 		FlxG.autoPause = ClientPrefs.data.autoPause;
 		FlxTransitionableState.skipNextTransIn = true;
@@ -1997,6 +2045,186 @@ class DeleteModConfirmSubState extends MusicBeatSubstate
 				close();
 			}
 			else if (overDelete && _onConfirm != null)
+			{
+				var cb = _onConfirm;
+				close();
+				cb();
+			}
+		}
+	}
+
+	override function destroy()
+	{
+		super.destroy();
+		if (_camModal != null)
+		{
+			FlxG.cameras.remove(_camModal, true);
+			_camModal = null;
+		}
+	}
+}
+
+class CneModMenuBetaSubState extends MusicBeatSubstate
+{
+	var _modName:String;
+	var _folder:String;
+	var _onConfirm:Void->Void;
+	var _camModal:FlxCamera;
+	var _cancelBg:FlxSprite;
+	var _openBg:FlxSprite;
+	var _cancelTxt:FlxText;
+	var _openTxt:FlxText;
+	var _selected:Int = 0; // 0 = Cancel, 1 = Continue
+	var _ready:Bool = false;
+
+	public function new(modName:String, folder:String, onConfirm:Void->Void)
+	{
+		super();
+		_modName = (modName != null && modName.trim().length > 0) ? modName.trim() : folder;
+		_folder = folder;
+		_onConfirm = onConfirm;
+	}
+
+	override function create()
+	{
+		super.create();
+		FlxG.mouse.visible = true;
+		#if mobile
+		if (touchPad != null)
+			touchPad.setActionButtonsVisible(false, false);
+		#end
+
+		_camModal = new FlxCamera();
+		_camModal.bgColor.alpha = 0;
+		FlxG.cameras.add(_camModal, false);
+
+		var dim = new FlxSprite().makeGraphic(1, 1, FlxColor.BLACK);
+		dim.scale.set(FlxG.width, FlxG.height);
+		dim.updateHitbox();
+		dim.alpha = 0.76;
+		dim.scrollFactor.set();
+		dim.cameras = [_camModal];
+		add(dim);
+
+		var mw = Std.int(Math.min(FlxG.width - 80, 620));
+		var mh = 296;
+		var mx:Float = Math.floor((FlxG.width - mw) * 0.5);
+		var my:Float = Math.floor((FlxG.height - mh) * 0.5);
+
+		add(online.OnlineUiKit.makeGlassPanel(mx, my, mw, mh, online.OnlineUiKit.BG_PANEL_SOLID, 18, online.OnlineUiKit.BORDER_SUBTLE, 1.0, false, _camModal));
+
+		var title = new FlxText(mx + 24, my + 22, mw - 48, Language.getPhrase('cne_mod_menu_beta_title', 'CUSTOM MOD MENU (BETA)'), 26);
+		title.setFormat(Paths.font("vcr.ttf"), 26, 0xFFF5B041, LEFT, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
+		title.borderSize = 2;
+		title.scrollFactor.set();
+		title.cameras = [_camModal];
+		add(title);
+
+		var exitHint:String = 'the top-right X button';
+		var bodyStr:String = Language.getPhrase(
+			'cne_mod_menu_beta_body',
+			'You are about to open the custom Codename Engine menu for "{1}".
+
+This feature is in Beta. Compatibility is partial: some menus, transitions, options, or scripts may behave unexpectedly or fail to load.
+
+Use {2} at any time to return to Uli Engine.',
+			[_modName, exitHint]
+		);
+		var body = new FlxText(mx + 24, my + 66, mw - 48, bodyStr, 16);
+		body.setFormat(Paths.font("vcr.ttf"), 16, 0xFFDDE5F4, LEFT);
+		body.scrollFactor.set();
+		body.cameras = [_camModal];
+		add(body);
+
+		var btnW = Std.int((mw - 64) * 0.5);
+		var btnH = 48;
+		var btnY:Float = my + mh - btnH - 22;
+		var cancelX:Float = mx + 24;
+		var openX:Float = cancelX + btnW + 16;
+
+		_cancelBg = new FlxSprite(cancelX, btnY).makeGraphic(btnW, btnH, FlxColor.WHITE);
+		_cancelBg.scrollFactor.set();
+		_cancelBg.cameras = [_camModal];
+		add(_cancelBg);
+
+		_cancelTxt = new FlxText(cancelX, btnY + 13, btnW, Language.getPhrase('cne_mod_menu_beta_cancel', 'CANCEL'), 20);
+		_cancelTxt.setFormat(Paths.font("vcr.ttf"), 20, FlxColor.WHITE, CENTER);
+		_cancelTxt.scrollFactor.set();
+		_cancelTxt.cameras = [_camModal];
+		add(_cancelTxt);
+
+		_openBg = new FlxSprite(openX, btnY).makeGraphic(btnW, btnH, FlxColor.WHITE);
+		_openBg.scrollFactor.set();
+		_openBg.cameras = [_camModal];
+		add(_openBg);
+
+		_openTxt = new FlxText(openX, btnY + 13, btnW, Language.getPhrase('cne_mod_menu_beta_confirm', 'OPEN MENU'), 20);
+		_openTxt.setFormat(Paths.font("vcr.ttf"), 20, FlxColor.WHITE, CENTER);
+		_openTxt.scrollFactor.set();
+		_openTxt.cameras = [_camModal];
+		add(_openTxt);
+
+		refreshSelection();
+	}
+
+	function refreshSelection()
+	{
+		if (_cancelBg != null) _cancelBg.color = (_selected == 0) ? 0xFF3E4866 : 0xFF232838;
+		if (_openBg != null) _openBg.color = (_selected == 1) ? 0xFF2D76EB : 0xFF1F4B94;
+	}
+
+	override function update(elapsed:Float)
+	{
+		super.update(elapsed);
+		if (!_ready)
+		{
+			_ready = true;
+			return;
+		}
+
+		if (controls.BACK || FlxG.keys.justPressed.ESCAPE #if android || FlxG.android.justReleased.BACK #end)
+		{
+			FlxG.sound.play(Paths.sound('cancelMenu'), 0.6);
+			close();
+			return;
+		}
+		if (controls.UI_LEFT_P || controls.UI_RIGHT_P)
+		{
+			_selected = 1 - _selected;
+			refreshSelection();
+			FlxG.sound.play(Paths.sound('scrollMenu'), 0.5);
+		}
+		if (controls.ACCEPT)
+		{
+			if (_selected == 1 && _onConfirm != null)
+			{
+				var cb = _onConfirm;
+				close();
+				cb();
+			}
+			else
+			{
+				FlxG.sound.play(Paths.sound('cancelMenu'), 0.6);
+				close();
+			}
+			return;
+		}
+
+		var overCancel:Bool = FlxG.mouse.overlaps(_cancelBg, _camModal);
+		var overOpen:Bool = FlxG.mouse.overlaps(_openBg, _camModal);
+		if (FlxG.mouse.justMoved)
+		{
+			if (overCancel && _selected != 0) { _selected = 0; refreshSelection(); }
+			else if (overOpen && _selected != 1) { _selected = 1; refreshSelection(); }
+		}
+		if (FlxG.mouse.justPressed)
+		{
+			if (overCancel)
+			{
+				FlxG.sound.play(Paths.sound('cancelMenu'), 0.6);
+				close();
+			}
+			else if (overOpen && _onConfirm != null)
 			{
 				var cb = _onConfirm;
 				close();

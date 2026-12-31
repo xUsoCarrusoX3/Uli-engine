@@ -1302,6 +1302,29 @@ class CneCoolUtil {
 		backend.CoolUtil.browserLoad(url);
 	}
 
+	public static function playMusic(path:String, ?persist:Bool = false, ?volume:Float = 1.0, ?loop:Bool = true, ?bpm:Float = 102.0) {
+		if (path == null || path.length == 0) return;
+		var snd:Sound = CneAssets.getSound(path, false);
+		if (snd == null) snd = CneAssets.getSound(CnePaths.music(path), false);
+		if (snd != null) {
+			FlxG.sound.playMusic(snd, volume, loop);
+			if (bpm != null && bpm > 0) backend.Conductor.bpm = bpm;
+		}
+	}
+
+	public static function playMenuSong(?fadeIn:Bool = false, ?name:String = null) {
+		var key:String = (name != null && name.trim().length > 0) ? name.trim() : 'freakyMenu';
+		var snd:Sound = CneAssets.getSound(CnePaths.music(key), false);
+		if (snd == null && key != 'freakyMenu') snd = CneAssets.getSound(CnePaths.music('freakyMenu'), false);
+		if (snd != null) {
+			FlxG.sound.playMusic(snd, fadeIn ? 0.0 : 0.7, true);
+			if (fadeIn && FlxG.sound.music != null) FlxG.sound.music.fadeIn(1.2, 0.0, 0.7);
+			backend.Conductor.bpm = 102.0;
+		} else {
+			Paths.playMenuMusic(fadeIn ? 0.0 : 0.7);
+		}
+	}
+
 	public static function getAttribs(el:Xml):Map<String, String> {
 		var out:Map<String, String> = new Map();
 		if (el == null) return out;
@@ -5100,7 +5123,7 @@ class CneVideoSprite extends FlxSprite {
 	#if VIDEOS_ALLOWED
 	public var video:FlxVideoSprite = null;
 	#end
-	public var bitmap:{var onEndReached:FlxSignal;} = {onEndReached: new FlxSignal()};
+	public var bitmap:{var onEndReached:FlxSignal; var onFormatSetup:FlxSignal;} = {onEndReached: new FlxSignal(), onFormatSetup: new FlxSignal()};
 	public var onVideoEnd:Void->Void = null;
 
 	public function new(?x:Float = 0, ?y:Float = 0, ?autoDestroy:Bool = true) {
@@ -5112,23 +5135,54 @@ class CneVideoSprite extends FlxSprite {
 	public function load(path:String, ?options:Array<String>):Bool {
 		#if VIDEOS_ALLOWED
 		var diskPath = (path != null && CneAssets.exists(path)) ? CnePaths.getPath(path) : CnePaths.video(path);
+		if (diskPath == null || !FileSystem.exists(diskPath)) return false;
 		try {
 			video = new FlxVideoSprite(this.x, this.y);
 			video.antialiasing = CneOptions.antialiasing;
+			video.bitmap.onFormatSetup.add(function() {
+				bitmap.onFormatSetup.dispatch();
+			});
 			video.bitmap.onEndReached.add(function() {
 				bitmap.onEndReached.dispatch();
 				if (onVideoEnd != null) onVideoEnd();
 			});
-			return video.load(diskPath, options);
+			var ok = video.load(diskPath, options);
+			if (ok) visible = true;
+			return ok;
 		} catch (_:Dynamic) { return false; }
 		#else
 		return false;
 		#end
 	}
 
+	override public function setGraphicSize(width:Float = 0, height:Float = 0) {
+		super.setGraphicSize(width, height);
+		#if VIDEOS_ALLOWED
+		if (video != null) video.setGraphicSize(width, height);
+		#end
+	}
+
+	override public function updateHitbox() {
+		super.updateHitbox();
+		#if VIDEOS_ALLOWED
+		if (video != null) video.updateHitbox();
+		#end
+	}
+
+	override public function screenCenter(axes:FlxAxes = XY):FlxSprite {
+		super.screenCenter(axes);
+		#if VIDEOS_ALLOWED
+		if (video != null) { video.screenCenter(axes); this.x = video.x; this.y = video.y; }
+		#end
+		return this;
+	}
+
 	public function play():Bool {
 		#if VIDEOS_ALLOWED
-		if (video != null) return video.play();
+		if (video != null) {
+			visible = true;
+			return video.play();
+		}
 		#end
 		return false;
 	}
@@ -6798,6 +6852,15 @@ class CneHScriptClassAlias {
 			'BetaWarningState' => CneDummyStateStub,
 			'funkin.menus.BetaWarningState' => CneDummyStateStub,
 			'codename.menus.BetaWarningState' => CneDummyStateStub,
+			'OptionsMenu' => options.OptionsState,
+			'funkin.options.OptionsMenu' => options.OptionsState,
+			'codename.options.OptionsMenu' => options.OptionsState,
+			'CreditsMain' => CneDummyStateStub,
+			'funkin.menus.credits.CreditsMain' => CneDummyStateStub,
+			'EditorPicker' => CneNoopSubState,
+			'funkin.editors.EditorPicker' => CneNoopSubState,
+			'ModSwitchMenu' => CneNoopSubState,
+			'funkin.menus.ModSwitchMenu' => CneNoopSubState,
 			'PlayState' => CnePlayStateProxy,
 			'funkin.game.PlayState' => CnePlayStateProxy,
 			'codename.game.PlayState' => CnePlayStateProxy,
@@ -6817,6 +6880,10 @@ class CneHScriptClassAlias {
 			'funkin.game.StageCharPos' => CneStageCharPos,
 			'WindowUtils' => CneWindowUtils,
 			'funkin.backend.utils.WindowUtils' => CneWindowUtils,
+			'Application' => lime.app.Application,
+			'lime.app.Application' => lime.app.Application,
+			'FlxVideo' => CneVideoSprite,
+			'hxvlc.flixel.FlxVideo' => CneVideoSprite,
 			'DiscordUtil' => CneDiscordUtil,
 			'funkin.backend.utils.DiscordUtil' => CneDiscordUtil,
 			'codename.backend.utils.DiscordUtil' => CneDiscordUtil,
@@ -7003,6 +7070,15 @@ class CneTypeHelper {
 @:keep
 class CneDummyStateStub {
 	public function new() {}
+}
+
+@:keep
+class CneNoopSubState extends flixel.FlxSubState {
+	public function new() { super(); }
+	override public function create() {
+		super.create();
+		close();
+	}
 }
 
 @:keep
@@ -7571,7 +7647,37 @@ class CnePlayStateProxy {
 	@:keep static function get_curStage():String return states.PlayState.curStage;
 
 	public static function loadSong(name:String, ?diff:String = 'normal', ?opponentMode:Bool = false, ?coopMode:Bool = false) {
-		CNECompact.loadSong(name, Mods.currentModDirectory, diff, opponentMode, coopMode);
+		if (online.OnlineManager.isInMatch()) return;
+		var modDir:String = (CNECompact.inModMenuMode && CNECompact.modMenuFolder.length > 0)
+			? CNECompact.modMenuFolder
+			: ((CNECompact.activeMod != null && CNECompact.activeMod.length > 0) ? CNECompact.activeMod : Mods.currentModDirectory);
+		CNECompact.prepareSong(name, modDir, diff, opponentMode, coopMode);
+	}
+
+	public static function loadWeek(weekData:Dynamic, ?diff:String = 'normal', ?opponentMode:Bool = false, ?coopMode:Bool = false) {
+		if (online.OnlineManager.isInMatch() || weekData == null) return;
+		var modDir:String = (CNECompact.inModMenuMode && CNECompact.modMenuFolder.length > 0)
+			? CNECompact.modMenuFolder
+			: ((CNECompact.activeMod != null && CNECompact.activeMod.length > 0) ? CNECompact.activeMod : Mods.currentModDirectory);
+		var songNames:Array<String> = [];
+		var rawSongs:Dynamic = Reflect.hasField(weekData, 'songs') ? Reflect.field(weekData, 'songs') : null;
+		if (Std.isOfType(rawSongs, Array)) {
+			for (item in (cast rawSongs : Array<Dynamic>)) {
+				if (item == null) continue;
+				if (Std.isOfType(item, String)) {
+					var s = Std.string(item).trim();
+					if (s.length > 0) songNames.push(s);
+				} else if (Reflect.hasField(item, 'name')) {
+					var s = Std.string(Reflect.field(item, 'name')).trim();
+					if (s.length > 0) songNames.push(s);
+				}
+			}
+		}
+		if (songNames.length > 0) {
+			CNECompact.opponentMode = (opponentMode == true);
+			CNECompact.coopMode = (coopMode == true);
+			CNECompact.loadWeekSongs(songNames, modDir, diff);
+		}
 	}
 }
 
@@ -8499,21 +8605,68 @@ class CneInterp extends Interp {
 			});
 		}
 		if (o == flixel.FlxG && (f == 'switchState' || f == 'resetState')) {
+			// Hard online guard: CNE scripts must never hijack an active online match into custom mod menus or state resets.
+			if (online.OnlineManager.isInMatch()) {
+				backend.DebugTrace.code('WARN:CNE_ONLINE_BLOCK', f);
+				return null;
+			}
 			if (f == 'resetState') {
 				CneModState._switchGen++;
 				MusicBeatState.resetState();
 				return null;
 			}
-			if (args != null && args.length >= 1 && args[0] != null && Std.isOfType(args[0], flixel.FlxState)) {
-				var targetState:flixel.FlxState = cast args[0];
-				CneModState._switchGen++;
-				if (!Std.isOfType(targetState, states.PlayState)) {
-					states.PlayState.chartingMode = false;
-					CNECompact.clearPendingSong();
+			if (args != null && args.length >= 1 && args[0] != null) {
+				if (Std.isOfType(args[0], CneDummyStateStub)) {
+					return null;
 				}
-				MusicBeatState.switchState(targetState);
-				return null;
+				if (Std.isOfType(args[0], flixel.FlxState)) {
+					var targetState:flixel.FlxState = cast args[0];
+					CneModState._switchGen++;
+					if (Std.isOfType(targetState, states.PlayState)) {
+						if (CNECompact.hasPendingSong()) {
+							states.LoadingState.loadAndSwitchState(targetState, true);
+						} else {
+							MusicBeatState.switchState(targetState);
+						}
+						return null;
+					}
+					if (CNECompact.inModMenuMode) {
+						var redirected = CNECompact.redirectStateInModMenu(targetState);
+						if (redirected != null) targetState = redirected;
+						// Preserve pendingChart when transitioning through pre-song CneModStates (e.g. StartCredits / EnterSongCutscene).
+						if (!Std.isOfType(targetState, CneModState)) {
+							states.PlayState.chartingMode = false;
+							CNECompact.clearPendingSong();
+						}
+						MusicBeatState.switchState(targetState);
+						return null;
+					}
+					// Normal Freeplay/Story mode (outside Beta Mod Menu): keep CNE song scripts from pulling the user into a mod menu.
+					if (Std.isOfType(targetState, CneModState) && CneSession.instance != null) {
+						states.PlayState.chartingMode = false;
+						CNECompact.clearPendingSong();
+						Paths.playMenuMusic();
+						if (states.PlayState.isStoryMode)
+							MusicBeatState.switchState(new states.StoryMenuState());
+						else
+							MusicBeatState.switchState(new states.FreeplayState());
+						return null;
+					}
+					if (!Std.isOfType(targetState, CneModState)) {
+						states.PlayState.chartingMode = false;
+						CNECompact.clearPendingSong();
+					}
+					MusicBeatState.switchState(targetState);
+					return null;
+				}
 			}
+		}
+		if (Std.isOfType(o, flixel.FlxCamera) && (f == 'addShader' || f == 'removeShader')) {
+			var camSh:flixel.FlxCamera = cast o;
+			var shObj:Dynamic = (args != null && args.length > 0) ? args[0] : null;
+			if (f == 'addShader') CNECompact.addCameraFilter(camSh, shObj);
+			else CNECompact.removeCameraFilter(camSh, shObj);
+			return null;
 		}
 		if (Std.isOfType(o, flixel.FlxCamera) && (f == 'flash' || f == 'fade' || f == 'shake')) {
 			var cam:flixel.FlxCamera = cast o;
@@ -8804,6 +8957,19 @@ class CneInterp extends Interp {
 			var txCls:Dynamic = (cl == 'FlxText' || cl == 'flixel.text.FlxText') ? flixel.text.FlxText : CneText;
 			return Type.createInstance(txCls, txArgs);
 		}
+		if (cl == 'PlayState' || cl == 'funkin.game.PlayState' || cl == 'codename.game.PlayState') {
+			return new states.PlayState();
+		}
+		if (cl == 'OptionsMenu' || cl == 'funkin.options.OptionsMenu' || cl == 'codename.options.OptionsMenu') {
+			return new options.OptionsState();
+		}
+		if (cl == 'CreditsMain' || cl == 'funkin.menus.credits.CreditsMain') {
+			if (CNECompact.inModMenuMode) {
+				var cr = CNECompact.resolveModMenuRedirect('CreditsMain');
+				if (cr != null) return new CneModState(cr);
+			}
+			return new CneDummyStateStub();
+		}
 		if (cl == 'FlxBar' || cl == 'flixel.ui.FlxBar') {
 			var bx:Float = (args != null && args.length > 0 && args[0] != null) ? args[0] * 1.0 : 0.0;
 			var by:Float = (args != null && args.length > 1 && args[1] != null) ? args[1] * 1.0 : 0.0;
@@ -8956,6 +9122,9 @@ class CneHScript {
 		#if flxanimate
 		interp.variables.set('FlxAnimate', FlxAnimate);
 		#end
+		interp.variables.set('Application', lime.app.Application);
+		interp.variables.set('StringMap', haxe.ds.StringMap);
+		interp.variables.set('IntMap', haxe.ds.IntMap);
 		if (lime.app.Application.current != null)
 			interp.variables.set('window', lime.app.Application.current.window);
 		interp.variables.set('Std', Std);
@@ -8993,10 +9162,21 @@ class CneHScript {
 					return existing;
 			}
 		}
+		if (Std.isOfType(this.parent, CneModState)) {
+			var modSt:CneModState = cast this.parent;
+			var normT = CneAssets.normId(resolved).toLowerCase();
+			for (ex in modSt.subScripts) {
+				if (ex != null && ex.path != null && CneAssets.normId(ex.path).toLowerCase() == normT)
+					return ex;
+			}
+		}
 		var sub = new CneHScript(resolved);
 		sub.parent = this.parent;
 		sub.publicVariables = this.publicVariables;
 		sub.load();
+		if (Std.isOfType(this.parent, CneModState)) {
+			cast(this.parent, CneModState).subScripts.push(sub);
+		}
 		// expose imported helper functions/vars into caller script without duplicating lifecycle hooks
 		var hookNames:Array<String> = [
 			'create', 'postCreate', 'update', 'postUpdate', 'beatHit', 'onBeatHit', 'stepHit', 'onStepHit',
@@ -9273,6 +9453,10 @@ class CneHScript {
 			// strip leading visibility/static/override/inline/final modifiers
 			if (~/^\s*(?:public|private|static|override|inline)\b/.match(line)) {
 				line = ~/^\s*(?:(?:public|private|static|override|inline)\s+)+/.replace(line, '');
+			}
+			if (line.indexOf('Map<') >= 0 && line.indexOf('[]') >= 0) {
+				line = ~/:\s*Map\s*<\s*Int\s*,[^>]+>\s*=\s*\[\s*\]/g.replace(line, ' = new IntMap()');
+				line = ~/:\s*Map\s*<[^>]+>\s*=\s*\[\s*\]/g.replace(line, ' = new StringMap()');
 			}
 			if (~/^\s*final\s+[A-Za-z_]/.match(line)) {
 				line = ~/^(\s*)final\s+/.replace(line, '$1var ');
@@ -10394,15 +10578,32 @@ class CneScriptedClassManager {
 				var fnName = mFunc.matched(1);
 				var openB = findFuncBodyBrace(rest, mFunc.matchedPos().len - 1);
 				var closeB = (openB >= 0) ? findMatchingBrace(rest, openB) : -1;
-				if (openB < 0 || closeB < openB) {
+				var fnEnd:Int = -1;
+				if (openB >= 0 && closeB >= openB) {
+					fnEnd = closeB;
+				} else {
+					// Single-expression / single-statement function body without curly braces (e.g. `function apply(cam) for (...) cam.addShader(s);`)
+					var pOpen:Int = mFunc.matchedPos().len - 1;
+					var pDepth:Int = 0;
+					var pIdx:Int = pOpen;
+					while (pIdx < rest.length) {
+						var pc = rest.charAt(pIdx);
+						if (pc == '(') pDepth++;
+						else if (pc == ')') { pDepth--; if (pDepth <= 0) { pIdx++; break; } }
+						pIdx++;
+					}
+					var semi = scanInitExprEnd(rest, pIdx);
+					if (semi < rest.length && rest.charAt(semi) == ';') fnEnd = semi;
+				}
+				if (fnEnd < 0) {
 					i++;
 					continue;
 				}
-				var rawFn = rest.substring(0, closeB + 1);
+				var rawFn = rest.substring(0, fnEnd + 1);
 				var cleanedFn = ~/^(?:(?:public|private|override|inline|static)\s+)+/.replace(rawFn, '');
 				if (isStatic) decl.staticFuncs.push({name: fnName, code: cleanedFn});
 				else decl.instanceFuncs.push({name: fnName, code: cleanedFn});
-				i += closeB + 1;
+				i += fnEnd + 1;
 				continue;
 			}
 
@@ -10640,7 +10841,13 @@ class CneModState extends MusicBeatState {
 	public var scriptName:String;
 	public var data:Dynamic = null;
 	public var stateScript:CneHScript = null;
+	public var subScripts:Array<CneHScript> = [];
 	var _exitedFallback:Bool = false;
+	static var _exitCloseNormalGfx:FlxGraphic = null;
+	static var _exitCloseHoverGfx:FlxGraphic = null;
+	var _overlayCam:FlxCamera = null;
+	var _exitBtnBg:FlxSprite = null;
+	var _exitBtnHovered:Bool = false;
 
 	public function new(name:String, ?data:Dynamic) {
 		super();
@@ -10657,6 +10864,22 @@ class CneModState extends MusicBeatState {
 		if (_exitedFallback) return;
 		_exitedFallback = true;
 		backend.DebugTrace.code('WARN:CNE_MODSTATE', (scriptName != null ? scriptName : '?') + ' -> ' + reason);
+		if (online.OnlineManager.isInMatch()) {
+			CNECompact.clearPendingSong();
+			MusicBeatState.switchState(new online.states.OnlineRoomState());
+			return;
+		}
+		if (CNECompact.inModMenuMode) {
+			var curLow:String = (scriptName != null) ? scriptName.trim().toLowerCase() : '';
+			var mainSt:String = CNECompact.modMenuMainState;
+			if (mainSt != null && mainSt.length > 0 && mainSt.toLowerCase() != curLow && !CNECompact._modMenuMainFailed) {
+				CNECompact._modMenuMainFailed = true;
+				MusicBeatState.switchState(new CneModState(mainSt));
+				return;
+			}
+			CNECompact.exitModMenuToModsState();
+			return;
+		}
 		states.PlayState.chartingMode = false;
 		CNECompact.clearPendingSong();
 		Paths.playMenuMusic();
@@ -10666,8 +10889,104 @@ class CneModState extends MusicBeatState {
 			MusicBeatState.switchState(new states.FreeplayState());
 	}
 
+	static function getCloseCircleGraphic(hovered:Bool):FlxGraphic {
+		var cached = hovered ? _exitCloseHoverGfx : _exitCloseNormalGfx;
+		if (cached != null && !cached.isDestroyed) return cached;
+		var sz:Int = 84; // 2x supersampled for razor-sharp circle + X
+		var bmp = new openfl.display.BitmapData(sz, sz, true, 0x00000000);
+		var shp = new openfl.display.Shape();
+		var g = shp.graphics;
+		var cx:Float = sz * 0.5;
+		var r:Float = cx - 4.0;
+		// Soft drop shadow halo
+		g.beginFill(0x000000, hovered ? 0.36 : 0.28);
+		g.drawCircle(cx, cx + 1.5, r + 2.0);
+		g.endFill();
+		// Translucent glass fill
+		var mat = new openfl.geom.Matrix();
+		mat.createGradientBox(sz, sz, Math.PI * 0.5, 0, 0);
+		if (hovered) {
+			g.beginGradientFill(openfl.display.GradientType.LINEAR, [0xEF4444, 0xB91C1C], [0.92, 0.88], [0, 255], mat);
+		} else {
+			g.beginGradientFill(openfl.display.GradientType.LINEAR, [0x1C2436, 0x0C101B], [0.80, 0.74], [0, 255], mat);
+		}
+		g.drawCircle(cx, cx, r);
+		g.endFill();
+		// Subtle glass rim
+		g.lineStyle(2.2, hovered ? 0xFECACA : 0xFFFFFF, hovered ? 0.78 : 0.34);
+		g.drawCircle(cx, cx, r - 0.8);
+		// Crisp rounded-cap X glyph
+		var arm:Float = r * 0.36;
+		g.lineStyle(5.4, 0xFFFFFF, hovered ? 1.0 : 0.92, false, openfl.display.LineScaleMode.NORMAL, openfl.display.CapsStyle.ROUND);
+		g.moveTo(cx - arm, cx - arm);
+		g.lineTo(cx + arm, cx + arm);
+		g.moveTo(cx + arm, cx - arm);
+		g.lineTo(cx - arm, cx + arm);
+		bmp.draw(shp, null, null, null, null, true);
+		var key = hovered ? '__cne_modmenu_close_hover' : '__cne_modmenu_close_normal';
+		var gfx = FlxGraphic.fromBitmapData(bmp, false, key, false);
+		if (gfx != null) { gfx.persist = true; gfx.destroyOnNoUse = false; }
+		if (hovered) _exitCloseHoverGfx = gfx else _exitCloseNormalGfx = gfx;
+		return gfx;
+	}
+
+	function buildBetaOverlay() {
+		if (!CNECompact.inModMenuMode) return;
+		_overlayCam = new FlxCamera();
+		_overlayCam.bgColor = 0;
+		FlxG.cameras.add(_overlayCam, false);
+
+		var btnSz:Int = #if mobile 44 #else 38 #end;
+		var bx:Float = FlxG.width - btnSz - 14;
+		var by:Float = 14;
+
+		_exitBtnBg = new FlxSprite(bx, by);
+		var normGfx = getCloseCircleGraphic(false);
+		if (normGfx != null) _exitBtnBg.loadGraphic(normGfx);
+		_exitBtnBg.setGraphicSize(btnSz, btnSz);
+		_exitBtnBg.updateHitbox();
+		_exitBtnBg.antialiasing = true;
+		_exitBtnBg.scrollFactor.set();
+		_exitBtnBg.cameras = [_overlayCam];
+		add(_exitBtnBg);
+
+		#if mobile
+		if (touchPad != null) {
+			touchPad.cameras = [_overlayCam];
+			remove(touchPad, false);
+			add(touchPad);
+		}
+		#end
+	}
+
+	function ensureOverlayCameraOnTop() {
+		if (_overlayCam == null || FlxG.cameras == null || FlxG.cameras.list == null) return;
+		var list = FlxG.cameras.list;
+		if (list.length > 0 && list[list.length - 1] != _overlayCam) {
+			FlxG.cameras.remove(_overlayCam, false);
+			FlxG.cameras.add(_overlayCam, false);
+		}
+		#if mobile
+		if (touchPad != null && touchPad.cameras != null && (touchPad.cameras.length != 1 || touchPad.cameras[0] != _overlayCam))
+			touchPad.cameras = [_overlayCam];
+		#end
+	}
+
 	override public function create() {
 		super.create();
+		if (online.OnlineManager.isInMatch()) {
+			exitToFallback('blocked_online');
+			return;
+		}
+		if (CNECompact.inModMenuMode && CNECompact.modMenuFolder.length > 0) {
+			Mods.currentModDirectory = CNECompact.modMenuFolder;
+			CNECompact.ensureModMounted(CNECompact.modMenuFolder);
+			CneGlobalScript.init();
+			CneGlobalScript.call('preStateCreate', [this]);
+		}
+		MusicBeatState.ensureMouseCursorAlive(true);
+		FlxG.mouse.visible = true;
+
 		if (scriptName == null || scriptName.trim().length == 0) {
 			exitToFallback('empty_name');
 			return;
@@ -10680,11 +10999,19 @@ class CneModState extends MusicBeatState {
 			exitToFallback('missing:' + sp);
 			return;
 		}
+		if (CNECompact.inModMenuMode && !CNECompact.isTransientModState(cleanName)) {
+			CNECompact.modMenuLastState = cleanName;
+		}
 		stateScript = new CneHScript(sp);
 		stateScript.setParent(this);
 		stateScript.set('state', this);
 		stateScript.set('this', this);
 		stateScript.set('data', data);
+		stateScript.set('controls', CnePlayerSettings.solo.controls);
+		stateScript.set('openSubState', function(sub:Dynamic) {
+			if (sub != null && Std.isOfType(sub, flixel.FlxSubState))
+				this.openSubState(cast sub);
+		});
 		stateScript.load();
 		if (!stateScript.didLoad || !stateScript.active) {
 			exitToFallback('load_failed:' + sp);
@@ -10704,27 +11031,104 @@ class CneModState extends MusicBeatState {
 			exitToFallback('postCreate_err:' + stateScript.lastCallError);
 			return;
 		}
-		if (!stateScript.active)
+		if (!stateScript.active) {
 			exitToFallback('disabled:' + cleanName);
+			return;
+		}
+		CNECompact._modMenuMainFailed = false;
+		buildBetaOverlay();
 	}
 
 	override public function update(elapsed:Float) {
 		if (_exitedFallback) return;
+		if (FlxG.mouse.justMoved || FlxG.mouse.justPressed) {
+			MusicBeatState.ensureMouseCursorAlive(true);
+			FlxG.mouse.visible = true;
+		}
+		if (CNECompact.inModMenuMode) {
+			ensureOverlayCameraOnTop();
+			if (FlxG.keys.justPressed.F8 || (FlxG.keys.pressed.SHIFT && FlxG.keys.justPressed.ESCAPE)) {
+				CNECompact.exitModMenuToModsState();
+				return;
+			}
+			if (_exitBtnBg != null && _overlayCam != null) {
+				var overExit:Bool = FlxG.mouse.overlaps(_exitBtnBg, _overlayCam);
+				if (overExit != _exitBtnHovered) {
+					_exitBtnHovered = overExit;
+					var g = getCloseCircleGraphic(overExit);
+					if (g != null) _exitBtnBg.loadGraphic(g);
+					var baseSz:Float = #if mobile 44.0 #else 38.0 #end;
+					var targetScale:Float = (baseSz / 84.0) * (overExit ? 1.07 : 1.0);
+					_exitBtnBg.scale.set(targetScale, targetScale);
+				}
+				if (overExit && FlxG.mouse.justPressed) {
+					FlxG.sound.play(Paths.sound('cancelMenu'), 0.6);
+					CNECompact.exitModMenuToModsState();
+					return;
+				}
+			}
+		}
+		if (FlxG.sound.music != null && FlxG.sound.music.playing) {
+			backend.Conductor.songPosition = FlxG.sound.music.time;
+		}
 		if (stateScript != null && stateScript.active) {
 			stateScript.call('update', [elapsed]);
 			if (_exitedFallback) return;
+		}
+		for (sub in subScripts.copy()) {
+			if (sub != null && sub.active) {
+				sub.call('update', [elapsed]);
+				if (_exitedFallback) return;
+			}
 		}
 		super.update(elapsed);
 		if (stateScript != null && stateScript.active && !_exitedFallback) {
 			stateScript.call('postUpdate', [elapsed]);
 		}
+		for (sub in subScripts.copy()) {
+			if (sub != null && sub.active && !_exitedFallback)
+				sub.call('postUpdate', [elapsed]);
+		}
+	}
+
+	override public function stepHit() {
+		super.stepHit();
+		CneConductor.curStep = curStep;
+		CneConductor.onStepHit.dispatch(curStep);
+		if (stateScript != null && stateScript.active && !_exitedFallback)
+			stateScript.call('stepHit', [curStep]);
+		for (sub in subScripts.copy())
+			if (sub != null && sub.active && !_exitedFallback)
+				sub.call('stepHit', [curStep]);
+	}
+
+	override public function beatHit() {
+		super.beatHit();
+		CneConductor.curBeat = curBeat;
+		CneConductor.onBeatHit.dispatch(curBeat);
+		if (stateScript != null && stateScript.active && !_exitedFallback)
+			stateScript.call('beatHit', [curBeat]);
+		for (sub in subScripts.copy())
+			if (sub != null && sub.active && !_exitedFallback)
+				sub.call('beatHit', [curBeat]);
 	}
 
 	override public function destroy() {
+		for (sub in subScripts) {
+			if (sub != null) {
+				sub.call('destroy', []);
+				sub.destroy();
+			}
+		}
+		subScripts = [];
 		if (stateScript != null) {
 			stateScript.call('destroy', []);
 			stateScript.destroy();
 			stateScript = null;
+		}
+		if (_overlayCam != null) {
+			try { FlxG.cameras.remove(_overlayCam, true); } catch (_:Dynamic) {}
+			_overlayCam = null;
 		}
 		super.destroy();
 		CneAssets.clearCaches(false, false);
@@ -10733,9 +11137,63 @@ class CneModState extends MusicBeatState {
 
 class CneModSubState extends MusicBeatSubstate {
 	public var scriptName:String;
+	public var data:Dynamic = null;
+	public var stateScript:CneHScript = null;
+	var _closed:Bool = false;
+
 	public function new(name:String, ?data:Dynamic) {
 		super();
 		this.scriptName = name;
+		this.data = data;
+	}
+
+	override public function create() {
+		super.create();
+		if (online.OnlineManager.isInMatch() || scriptName == null || scriptName.trim().length == 0) {
+			_closed = true;
+			close();
+			return;
+		}
+		var cleanName:String = scriptName.trim();
+		var sp:String = cleanName.toLowerCase().endsWith('.hx')
+			? ('data/states/' + cleanName)
+			: CnePaths.script('data/states/' + cleanName);
+		if (!CneAssets.exists(sp)) {
+			_closed = true;
+			close();
+			return;
+		}
+		stateScript = new CneHScript(sp);
+		stateScript.setParent(this);
+		stateScript.set('state', this);
+		stateScript.set('this', this);
+		stateScript.set('data', data);
+		stateScript.set('controls', CnePlayerSettings.solo.controls);
+		stateScript.load();
+		if (!stateScript.didLoad || !stateScript.active) {
+			_closed = true;
+			close();
+			return;
+		}
+		stateScript.call('create', []);
+		if (!_closed && stateScript.active) stateScript.call('postCreate', []);
+	}
+
+	override public function update(elapsed:Float) {
+		if (_closed) return;
+		if (stateScript != null && stateScript.active) stateScript.call('update', [elapsed]);
+		super.update(elapsed);
+		if (!_closed && stateScript != null && stateScript.active) stateScript.call('postUpdate', [elapsed]);
+	}
+
+	override public function destroy() {
+		_closed = true;
+		if (stateScript != null) {
+			stateScript.call('destroy', []);
+			stateScript.destroy();
+			stateScript = null;
+		}
+		super.destroy();
 	}
 }
 
@@ -18705,8 +19163,15 @@ class CneSession {
 
 	public function finishSong() {
 		if (endingSong) return;
+		var preEndGen = CneModState._switchGen;
 		var ev = scripts.event('onSongEnd', new CneScriptEvent());
-		if (ev.cancelled && !online.OnlineManager.isInMatch()) {
+		if (!online.OnlineManager.isInMatch() && (ev.cancelled || CneModState._switchGen != preEndGen)) {
+			if (CneModState._switchGen != preEndGen) {
+				endingSong = true;
+				if (inst != null) inst.stop();
+				if (vocals != null) vocals.stop();
+				for (sl in strumLines.members) if (sl != null && sl.vocals != null) sl.vocals.stop();
+			}
 			backend.DebugTrace.code('CNE:SONG_END_CANCEL');
 			return;
 		}
@@ -18784,6 +19249,10 @@ class CneSession {
 		var exitCne = function():Void {
 			states.PlayState.chartingMode = false;
 			CNECompact.clearPendingSong();
+			if (CNECompact.inModMenuMode && !online.OnlineManager.isInMatch()) {
+				MusicBeatState.switchState(CNECompact.createModMenuReturnState());
+				return;
+			}
 			Paths.playMenuMusic();
 			if (states.PlayState.isStoryMode)
 				MusicBeatState.switchState(new states.StoryMenuState());
@@ -19135,9 +19604,303 @@ class CNECompact {
 	public static var opponentMode:Bool = false;
 	public static var coopMode:Bool = false;
 
+	public static var inModMenuMode:Bool = false;
+	public static var modMenuFolder:String = '';
+	public static var modMenuEntryState:String = '';
+	public static var modMenuMainState:String = '';
+	public static var modMenuLastState:String = '';
+	public static var modMenuRedirects:Map<String, String> = new Map();
+	public static var _modMenuMainFailed:Bool = false;
+
 	static var songRegistry:Map<String, CneSongEntry> = new Map();
 	static var packCache:Map<String, CnePackInfo> = new Map();
 	static var folderCneCache:Map<String, Bool> = new Map();
+	static var customMenuInfoCache:Map<String, {hasMenu:Bool, entryState:String, mainMenuState:String, redirects:Map<String, String>}> = new Map();
+
+	public static function clearCustomMenuCache() {
+		customMenuInfoCache.clear();
+	}
+
+	public static function isTransientModState(name:String):Bool {
+		if (name == null) return true;
+		var l = name.trim().toLowerCase();
+		return l.contains('warning') || l.contains('cutscene') || l.contains('startcredits')
+			|| l.contains('after') || l.contains('loading') || l.contains('haveyouplayed')
+			|| l.contains('versionhandler') || l.contains('premainmenu');
+	}
+
+	static function resolveStateScriptName(modDir:String, rawName:String):String {
+		#if sys
+		if (modDir == null || rawName == null) return null;
+		var clean = rawName.trim().replace('\\', '/');
+		while (clean.startsWith('/')) clean = clean.substr(1);
+		if (clean.toLowerCase().startsWith('data/states/')) clean = clean.substr('data/states/'.length);
+		if (clean.toLowerCase().endsWith('.hx')) clean = clean.substr(0, clean.length - 3);
+		if (clean.length == 0) return null;
+		var statesRoot = modDir + '/data/states';
+		if (!FileSystem.exists(statesRoot) || !FileSystem.isDirectory(statesRoot)) return null;
+		if (FileSystem.exists(statesRoot + '/' + clean + '.hx')) return clean;
+		// case-insensitive lookup up to 2 levels
+		var wantLow = (clean + '.hx').toLowerCase();
+		try {
+			for (e in FileSystem.readDirectory(statesRoot)) {
+				var p = statesRoot + '/' + e;
+				if (!FileSystem.isDirectory(p)) {
+					if (e.toLowerCase() == wantLow) return e.substr(0, e.length - 3);
+				} else {
+					for (sub in FileSystem.readDirectory(p)) {
+						var rel = e + '/' + sub;
+						if (!FileSystem.isDirectory(p + '/' + sub) && rel.toLowerCase() == wantLow)
+							return rel.substr(0, rel.length - 3);
+					}
+				}
+			}
+		} catch (_:Dynamic) {}
+		#end
+		return null;
+	}
+
+	public static function resolveCustomMenuInfo(modFolder:String):{hasMenu:Bool, entryState:String, mainMenuState:String, redirects:Map<String, String>} {
+		var empty = {hasMenu: false, entryState: '', mainMenuState: '', redirects: new Map<String, String>()};
+		#if sys
+		if (modFolder == null || modFolder.trim().length == 0) return empty;
+		var key = modFolder.trim().toLowerCase();
+		if (customMenuInfoCache.exists(key)) return customMenuInfoCache.get(key);
+
+		var modDir = Paths.mods(modFolder);
+		if (modDir == null || !isCodenameDiskDir(modDir)) {
+			customMenuInfoCache.set(key, empty);
+			return empty;
+		}
+		var statesRoot = modDir + '/data/states';
+		if (!FileSystem.exists(statesRoot) || !FileSystem.isDirectory(statesRoot)) {
+			customMenuInfoCache.set(key, empty);
+			return empty;
+		}
+
+		var redirects:Map<String, String> = new Map();
+		var globalPath = modDir + '/data/global.hx';
+		if (FileSystem.exists(globalPath) && !FileSystem.isDirectory(globalPath)) {
+			try {
+				var src = File.getContent(globalPath);
+				// 1) Flags.MOD_REDIRECT_STATES.set('TitleState', 'starry/TitleState')
+				var r1 = ~/MOD_REDIRECT_STATES\s*\.\s*set\s*\(\s*["']([A-Za-z0-9_]+)["']\s*,\s*["']([^"']+)["']\s*\)/g;
+				var pos = 0;
+				while (r1.matchSub(src, pos)) {
+					var k = r1.matched(1);
+					var v = resolveStateScriptName(modDir, r1.matched(2));
+					if (v != null && !redirects.exists(k)) redirects.set(k, v);
+					var mp = r1.matchedPos();
+					pos = mp.pos + mp.len;
+				}
+				// 2) redirectStates map: MainMenuState => "gorefield/MainMenuScreen"
+				var r2 = ~/(TitleState|MainMenuState|FreeplayState|StoryMenuState|CreditsMain|OptionsMenu)\s*=>\s*["']([^"']+)["']/g;
+				pos = 0;
+				while (r2.matchSub(src, pos)) {
+					var k = r2.matched(1);
+					var v = resolveStateScriptName(modDir, r2.matched(2));
+					if (v != null && !redirects.exists(k)) redirects.set(k, v);
+					var mp = r2.matchedPos();
+					pos = mp.pos + mp.len;
+				}
+				// 3) preStateSwitch: is MainMenuState ... new ModState("BHTitleState")
+				var r3 = ~/is\s+(TitleState|MainMenuState|FreeplayState|StoryMenuState)[^{;]*\{?[\s\r\n]*[^;]*new\s+ModState\s*\(\s*["']([^"']+)["']/g;
+				pos = 0;
+				while (r3.matchSub(src, pos)) {
+					var k = r3.matched(1);
+					var v = resolveStateScriptName(modDir, r3.matched(2));
+					if (v != null && !redirects.exists(k)) redirects.set(k, v);
+					var mp = r3.matchedPos();
+					pos = mp.pos + mp.len;
+				}
+				// 4) startModState / postGameStart ModState fallback for TitleState (e.g. BHWarningState)
+				if (!redirects.exists('TitleState')) {
+					var r4 = ~/function\s+startModState\s*\([\s\S]{0,450}?new\s+ModState\s*\(\s*["']([^"']+)["']/;
+					if (r4.match(src)) {
+						var v = resolveStateScriptName(modDir, r4.matched(1));
+						if (v != null) redirects.set('TitleState', v);
+					}
+				}
+			} catch (_:Dynamic) {}
+		}
+
+		var mainMenu:String = redirects.exists('MainMenuState') ? redirects.get('MainMenuState') : '';
+		var titleMenu:String = redirects.exists('TitleState') ? redirects.get('TitleState') : '';
+		var freeplayMenu:String = redirects.exists('FreeplayState') ? redirects.get('FreeplayState') : '';
+
+		// 5) Fallback: standalone custom menu files in data/states/ (never stock CNE patch hooks like MainMenuState.hx)
+		if (mainMenu.length == 0 && titleMenu.length == 0 && freeplayMenu.length == 0) {
+			var stockHooks:Array<String> = [
+				'mainmenustate', 'titlestate', 'freeplaystate', 'storymenustate',
+				'optionsmenu', 'pausesubstate', 'gameoversubstate', 'playstate',
+				'creditsmain', 'betawarningstate', 'charter', 'editorpicker',
+				'musicbeattransition', 'warningstate'
+			];
+			var foundMain:String = '';
+			var foundTitle:String = '';
+			var foundFreeplay:String = '';
+			try {
+				for (e in FileSystem.readDirectory(statesRoot)) {
+					var p = statesRoot + '/' + e;
+					if (FileSystem.isDirectory(p) || !e.toLowerCase().endsWith('.hx')) continue;
+					var base = e.substr(0, e.length - 3);
+					var bl = base.toLowerCase();
+					if (stockHooks.contains(bl) || bl.contains('substate') || bl.contains('editor') || bl.contains('pause')) continue;
+					var content = try File.getContent(p) catch (_:Dynamic) '';
+					if (content.indexOf('add(') < 0 || (content.indexOf('FlxSprite') < 0 && content.indexOf('FunkinSprite') < 0 && content.indexOf('FlxText') < 0))
+						continue;
+					if (foundMain.length == 0 && (bl.contains('mainmenu') || bl.contains('menuscreen'))) foundMain = base;
+					else if (foundTitle.length == 0 && (bl.contains('title'))) foundTitle = base;
+					else if (foundFreeplay.length == 0 && bl.contains('freeplay')) foundFreeplay = base;
+				}
+			} catch (_:Dynamic) {}
+			if (foundMain.length > 0) { mainMenu = foundMain; redirects.set('MainMenuState', foundMain); }
+			if (foundTitle.length > 0) { titleMenu = foundTitle; redirects.set('TitleState', foundTitle); }
+			if (foundFreeplay.length > 0) { freeplayMenu = foundFreeplay; redirects.set('FreeplayState', foundFreeplay); }
+		}
+
+		var entry:String = (titleMenu.length > 0) ? titleMenu : ((mainMenu.length > 0) ? mainMenu : freeplayMenu);
+		var mainFallback:String = (mainMenu.length > 0) ? mainMenu : ((entry.length > 0) ? entry : freeplayMenu);
+		var info = {
+			hasMenu: (entry.length > 0),
+			entryState: entry,
+			mainMenuState: mainFallback,
+			redirects: redirects
+		};
+		customMenuInfoCache.set(key, info);
+		return info;
+		#else
+		return empty;
+		#end
+	}
+
+	public static function hasCustomMenu(modFolder:String):Bool {
+		if (!isActive() || modFolder == null || modFolder.trim().length == 0) return false;
+		return resolveCustomMenuInfo(modFolder).hasMenu;
+	}
+
+	public static function resolveModMenuRedirect(stateClassName:String):String {
+		if (!inModMenuMode || stateClassName == null) return null;
+		if (CneFlags.MOD_REDIRECT_STATES != null && CneFlags.MOD_REDIRECT_STATES.exists(stateClassName)) {
+			var live = CneFlags.MOD_REDIRECT_STATES.get(stateClassName);
+			if (live != null && live.trim().length > 0) return live.trim();
+		}
+		if (modMenuRedirects != null && modMenuRedirects.exists(stateClassName)) {
+			var st = modMenuRedirects.get(stateClassName);
+			if (st != null && st.trim().length > 0) return st.trim();
+		}
+		return null;
+	}
+
+	public static function redirectStateInModMenu(target:flixel.FlxState):flixel.FlxState {
+		if (!inModMenuMode || target == null) return null;
+		var clsName:String = null;
+		if (Std.isOfType(target, states.TitleState)) clsName = 'TitleState';
+		else if (Std.isOfType(target, states.MainMenuState)) clsName = 'MainMenuState';
+		else if (Std.isOfType(target, states.FreeplayState)) clsName = 'FreeplayState';
+		else if (Std.isOfType(target, states.StoryMenuState)) clsName = 'StoryMenuState';
+		if (clsName == null) return null;
+		var red = resolveModMenuRedirect(clsName);
+		if (red == null || red.length == 0) {
+			if (modMenuMainState != null && modMenuMainState.length > 0) red = modMenuMainState;
+			else if (modMenuEntryState != null && modMenuEntryState.length > 0) red = modMenuEntryState;
+		}
+		if (red != null && red.length > 0) return new CneModState(red);
+		return null;
+	}
+
+	public static function createModMenuReturnState():flixel.FlxState {
+		if (!inModMenuMode || modMenuFolder.length == 0) return new states.FreeplayState();
+		Mods.currentModDirectory = modMenuFolder;
+		ensureModMounted(modMenuFolder);
+		var target:String = '';
+		if (modMenuLastState != null && modMenuLastState.length > 0 && !isTransientModState(modMenuLastState))
+			target = modMenuLastState;
+		else if (states.PlayState.isStoryMode && resolveModMenuRedirect('StoryMenuState') != null)
+			target = resolveModMenuRedirect('StoryMenuState');
+		else if (!states.PlayState.isStoryMode && resolveModMenuRedirect('FreeplayState') != null)
+			target = resolveModMenuRedirect('FreeplayState');
+		else if (modMenuMainState != null && modMenuMainState.length > 0)
+			target = modMenuMainState;
+		else
+			target = modMenuEntryState;
+		if (target == null || target.length == 0) return new states.ModsMenuState(modMenuFolder);
+		return new CneModState(target);
+	}
+
+	public static function launchModMenu(modFolder:String):Bool {
+		if (online.OnlineManager.isInMatch() || !isActive()) return false;
+		var info = resolveCustomMenuInfo(modFolder);
+		if (!info.hasMenu) return false;
+
+		clearPendingSong();
+		states.PlayState.chartingMode = false;
+		states.PlayState.isStoryMode = false;
+		Mods.currentModDirectory = modFolder;
+		ensureModMounted(modFolder);
+		CneAssets.clearCaches(true, true);
+
+		inModMenuMode = true;
+		modMenuFolder = modFolder;
+		modMenuEntryState = info.entryState;
+		modMenuMainState = info.mainMenuState;
+		modMenuLastState = info.mainMenuState;
+		modMenuRedirects = new Map();
+		for (k => v in info.redirects) modMenuRedirects.set(k, v);
+		_modMenuMainFailed = false;
+
+		CneFlags.MOD_REDIRECT_STATES.clear();
+		CneGlobalScript.init();
+		// Harvest any runtime Flags.MOD_REDIRECT_STATES registered in global.hx new()
+		if (CneFlags.MOD_REDIRECT_STATES != null) {
+			for (k => v in CneFlags.MOD_REDIRECT_STATES) {
+				if (v != null && v.trim().length > 0) modMenuRedirects.set(k, v.trim());
+			}
+		}
+		if (modMenuRedirects.exists('MainMenuState') && modMenuRedirects.get('MainMenuState').length > 0)
+			modMenuMainState = modMenuRedirects.get('MainMenuState');
+		if (modMenuRedirects.exists('TitleState') && modMenuRedirects.get('TitleState').length > 0)
+			modMenuEntryState = modMenuRedirects.get('TitleState');
+
+		if (FlxG.sound.music != null) FlxG.sound.music.stop();
+		MusicBeatState.switchState(new CneModState(modMenuEntryState));
+		return true;
+	}
+
+	public static function exitModMenuToModsState() {
+		var returnFolder:String = modMenuFolder;
+		inModMenuMode = false;
+		modMenuFolder = '';
+		modMenuEntryState = '';
+		modMenuMainState = '';
+		modMenuLastState = '';
+		modMenuRedirects.clear();
+		CneFlags.MOD_REDIRECT_STATES.clear();
+		_modMenuMainFailed = false;
+
+		states.PlayState.chartingMode = false;
+		clearPendingSong();
+		FlxTimer.globalManager.clear();
+		FlxTween.globalManager.clear();
+		CneGlobalScript.destroy();
+		CneAssets.clearCaches(true, true);
+		try { if (FlxG.game != null) FlxG.game.setFilters([]); } catch (_:Dynamic) {}
+		if (FlxG.cameras != null && FlxG.cameras.list != null) {
+			for (c in FlxG.cameras.list) {
+				if (c == null) continue;
+				c.filters = null;
+				backend.PsychCamera.disposeCameraFilterFBOs(c);
+			}
+		}
+		try {
+			if (lime.app.Application.current != null && lime.app.Application.current.window != null)
+				lime.app.Application.current.window.title = 'Uli Engine';
+		} catch (_:Dynamic) {}
+		if (FlxG.sound.music != null) FlxG.sound.music.stop();
+		Mods.loadTopMod();
+		Paths.playMenuMusic();
+		MusicBeatState.switchState(new states.ModsMenuState(returnFolder.length > 0 ? returnFolder : null));
+	}
 
 	// global toggle to enable/disable Codename engine mods
 	public static var TEMP_DISABLE_CNE_MODS:Bool = false;
@@ -19741,12 +20504,16 @@ class CNECompact {
 		states.PlayState.isVSliceSongSession = false;
 	}
 
-	public static function loadSong(songName:String, modFolder:String, diff:String = 'normal', ?oppMode:Bool = false, ?coop:Bool = false) {
+	public static function prepareSong(songName:String, modFolder:String, diff:String = 'normal', ?oppMode:Bool = false, ?coop:Bool = false) {
 		var c = loadChartForPlay(modFolder, songName, diff);
 		opponentMode = oppMode;
 		coopMode = coop;
 		states.PlayState.isStoryMode = false;
 		loadLoadedChart(c, modFolder, diff);
+	}
+
+	public static function loadSong(songName:String, modFolder:String, diff:String = 'normal', ?oppMode:Bool = false, ?coop:Bool = false) {
+		prepareSong(songName, modFolder, diff, oppMode, coop);
 		states.LoadingState.loadAndSwitchState(new states.PlayState(), true);
 	}
 
@@ -20299,11 +21066,15 @@ class CneGameOverSubState extends MusicBeatSubstate {
 				if (FlxG.sound.music != null) FlxG.sound.music.stop();
 				if (lossSFX != null) lossSFX.stop();
 				CNECompact.clearPendingSong();
-				Paths.playMenuMusic();
-				if (states.PlayState.isStoryMode)
-					MusicBeatState.switchState(new states.StoryMenuState());
-				else
-					MusicBeatState.switchState(new states.FreeplayState());
+				if (CNECompact.inModMenuMode && !online.OnlineManager.isInMatch()) {
+					MusicBeatState.switchState(CNECompact.createModMenuReturnState());
+				} else {
+					Paths.playMenuMusic();
+					if (states.PlayState.isStoryMode)
+						MusicBeatState.switchState(new states.StoryMenuState());
+					else
+						MusicBeatState.switchState(new states.FreeplayState());
+				}
 			} else if (controls.ACCEPT || screenTapped) {
 				isEnding = true;
 				if (lossSFX != null) lossSFX.stop();

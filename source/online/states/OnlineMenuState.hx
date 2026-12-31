@@ -38,6 +38,7 @@ import online.substates.OnlineRoomPasswordSubState;
 import online.substates.OnlineFriendsSubState;
 import online.substates.OnlineFullModConfirmSubState;
 import online.substates.OnlineOnboardingSubState;
+import online.substates.OnlineOnboardingSubState.OnlineNicknamePromptSubState;
 import states.MainMenuState;
 
 using StringTools;
@@ -643,7 +644,7 @@ class OnlineMenuState extends MusicBeatState
 							OnlineManager.requestRoomList();
 						});
 					}
-					maybePromptVoiceConsent();
+					maybePromptRequiredNickname(maybePromptVoiceConsent);
 				},
 				function()
 				{
@@ -669,8 +670,34 @@ class OnlineMenuState extends MusicBeatState
 					OnlineManager.requestRoomList();
 				});
 			}
-			maybePromptVoiceConsent();
+			maybePromptRequiredNickname(maybePromptVoiceConsent);
 		}
+	}
+
+	function maybePromptRequiredNickname(?afterDone:Void->Void):Bool
+	{
+		if (!exists || !alive || subState != null) return false;
+		if (!OnlineManager.needsCustomNickname())
+		{
+			if (afterDone != null) afterDone();
+			return false;
+		}
+		PsychUIInputText.focusOn = null;
+		openSubState(new OnlineNicknamePromptSubState(function(newNick:String)
+		{
+			if (!exists || !alive) return;
+			if (nickField != null && newNick != null && newNick.length > 0)
+				nickField.text = newNick;
+			if (roomNameField != null && newNick != null && newNick.length > 0)
+			{
+				var curR:String = roomNameField.text != null ? roomNameField.text.trim() : '';
+				if (curR.length == 0 || ~/^player[0-9]*'s room$/i.match(curR))
+					roomNameField.text = newNick + "'s Room";
+			}
+			refreshAccountAndFriendsButtons();
+			if (afterDone != null) afterDone();
+		}));
+		return true;
 	}
 
 	var _voicePromptOpenedOnce:Bool = false;
@@ -1591,6 +1618,7 @@ class OnlineMenuState extends MusicBeatState
 			refreshInviteBanner();
 			if (inv != null && inv.roomId != null && inv.roomId.length > 0)
 			{
+				if (OnlineManager.needsCustomNickname()) { maybePromptRequiredNickname(null); return; }
 				FlxG.sound.play(Paths.sound('confirmMenu'), 0.65);
 				OnlineManager.joinRoom(inv.roomId, inv.password != null ? inv.password : '');
 			}
@@ -2085,6 +2113,7 @@ class OnlineMenuState extends MusicBeatState
 			showNotice(tr('online_enter_code_first', 'Enter a Room Code or Local IP first.'), OnlineUiKit.ACCENT_AMBER_TXT);
 			return;
 		}
+		if (OnlineManager.needsCustomNickname()) { maybePromptRequiredNickname(null); return; }
 		_cloudAutoConnectSilent = false;
 		FlxG.sound.play(Paths.sound('confirmMenu'));
 		if (looksLikeLanTarget(target))
@@ -2344,6 +2373,7 @@ class OnlineMenuState extends MusicBeatState
 				passStr = Std.string(FlxG.random.int(1000, 9999));
 				if (roomPassField != null) roomPassField.text = passStr;
 			}
+			if (OnlineManager.needsCustomNickname()) { maybePromptRequiredNickname(null); return; }
 			OnlineManager.createRoom(
 				wantedName,
 				_createIsPrivate,
@@ -2611,11 +2641,12 @@ class OnlineMenuState extends MusicBeatState
 		nickField.maxLength = 24;
 		nickField.onChange = function(prev, cur)
 		{
-			if (cur.trim().length > 0)
+			var cleanCur:String = OnlineManager.stripNamePrefix(cur);
+			if (cleanCur.length >= 2 && !OnlineManager.isDefaultGuestNickname(cleanCur))
 			{
-				OnlineManager.setNickname(cur);
+				OnlineManager.setNickname(cleanCur);
 				if (roomNameField != null && (roomNameField.text == prev.trim() + "'s Room" || roomNameField.text.trim().length == 0))
-					roomNameField.text = cur.trim() + "'s Room";
+					roomNameField.text = cleanCur + "'s Room";
 			}
 		};
 		tabSettingsGroup.add(nickField);
@@ -3579,6 +3610,7 @@ class OnlineMenuState extends MusicBeatState
 				var jBtn = new MiuixButton(btnX, ry + 20, 96, 42, btnLabel, function()
 				{
 					PsychUIInputText.focusOn = null;
+					if (OnlineManager.needsCustomNickname()) { maybePromptRequiredNickname(null); return; }
 					_cloudAutoConnectSilent = false;
 					if (needsPass)
 					{
@@ -3678,6 +3710,10 @@ class OnlineMenuState extends MusicBeatState
 		else
 		{
 			_wasSubStateOpen = false;
+		}
+		if (subState == null && PsychUIInputText.focusOn == null && ClientPrefs.data.onlineCustomSkinsPromptSeen && ClientPrefs.data.onlineTermsAccepted && OnlineManager.needsCustomNickname())
+		{
+			maybePromptRequiredNickname(null);
 		}
 		if (OnlineManager.pendingServerUpdateVersion != null && OnlineManager.pendingServerUpdateVersion.length > 0 && subState == null)
 		{

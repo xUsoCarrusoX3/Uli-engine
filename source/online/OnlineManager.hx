@@ -823,6 +823,25 @@ class OnlineManager
 		return !isLanMode && account != null && account.username != null && account.username.length > 0;
 	}
 
+	public static function isDefaultGuestNickname(raw:String):Bool
+	{
+		var clean:String = stripNamePrefix(raw);
+		if (clean.length < 2) return true;
+		return ~/^player[0-9]*$/i.match(clean);
+	}
+
+	public static function needsCustomNickname():Bool
+	{
+		if (isLoggedIn()) return false;
+		if (!isLanMode && backend.ClientPrefs.data != null)
+		{
+			var tok:String = getSavedAuthToken();
+			if (tok != null && tok.length > 0) return false;
+		}
+		var raw:String = (backend.ClientPrefs.data != null) ? backend.ClientPrefs.data.onlineNickname : '';
+		return isDefaultGuestNickname(raw);
+	}
+
 	public static function getNickname():String
 	{
 		if (account != null && account.username != null && account.username.trim().length > 0)
@@ -1385,7 +1404,7 @@ class OnlineManager
 
 	public static function setNickname(name:String)
 	{
-		var clean = name != null ? name.trim().substr(0, 24) : '';
+		var clean = stripNamePrefix(name).substr(0, 24).trim();
 		if (clean.length == 0) return;
 		backend.ClientPrefs.data.onlineNickname = clean;
 		backend.ClientPrefs.saveSettings();
@@ -6611,6 +6630,7 @@ class OnlineManager
 					if (skinRec != null && skinRec.ownerId != null && skinRec.ownerId.length > 0 && skinRec.skinKey != null && skinRec.skinKey.length > 0)
 					{
 						_requestedPeerSkinKeys.remove(skinRec.ownerId + ':' + skinRec.skinKey);
+						_requestedSkinKeyInFlight.remove(skinRec.skinKey.toLowerCase());
 						if (cancelReason == 'song_changed' && connected && room != null && room.allowSkins && !inMatch)
 						{
 							var retryOwner = skinRec.ownerId;
@@ -8532,6 +8552,19 @@ class OnlineManager
 		done:Bool
 	}> = new Map();
 	static var _requestedPeerSkinKeys:Map<String, Float> = new Map();
+	static var _requestedSkinKeyInFlight:Map<String, Float> = new Map();
+
+	static function isSkinKeyDownloadInFlight(skinKeyLow:String):Bool
+	{
+		if (skinKeyLow == null || skinKeyLow.length == 0) return false;
+		for (rec in _activePeerSkinRecvs)
+		{
+			if (rec != null && !rec.done && rec.skinKey != null && rec.skinKey.toLowerCase() == skinKeyLow)
+				return true;
+		}
+		var ts = _requestedSkinKeyInFlight.get(skinKeyLow);
+		return (ts != null && (haxe.Timer.stamp() - ts) < 15.0);
+	}
 	static var _knownPeerSkinManifests:Map<String, Dynamic> = new Map();
 	static var _peerSkinUrls:Map<String, String> = new Map();
 	static var _failedSkinUrls:Map<String, Bool> = new Map();
@@ -8573,6 +8606,7 @@ class OnlineManager
 		_deferredPeerSkinP2PTids.clear();
 		_skinFallbackToP2P.clear();
 		_requestedPeerSkinKeys.clear();
+		_requestedSkinKeyInFlight.clear();
 		_knownPeerSkinManifests.clear();
 		_peerSkinUrls.clear();
 		_failedSkinUrls.clear();
@@ -8866,9 +8900,11 @@ class OnlineManager
 			_peerSkinUrls.set(reqKey, modUrl);
 			_peerSkinUrls.set(skinKey, modUrl);
 		}
+		var skinKeyLow:String = skinKey.toLowerCase();
 		var nowT:Float = haxe.Timer.stamp();
 		var prevReq = _requestedPeerSkinKeys.get(reqKey);
 		if (prevReq != null && (nowT - prevReq) < 12.0) return;
+		if (isSkinKeyDownloadInFlight(skinKeyLow)) return;
 		_requestedPeerSkinKeys.set(reqKey, nowT);
 
 		var filesSnap:Array<{p:String, s:Int, c:String}> = [];
@@ -8937,6 +8973,8 @@ class OnlineManager
 							new flixel.util.FlxTimer().start(2.0, function(_) dispatchSkinReq(retriesLeft - 1));
 							return;
 						}
+						if (isSkinKeyDownloadInFlight(skinKeyLow)) return;
+						_requestedSkinKeyInFlight.set(skinKeyLow, haxe.Timer.stamp());
 						backend.DebugTrace.code('ONL:SKIN_REQ', 'owner=' + ownerId + ' skin=' + skin + ' key=' + skinKey + ' files=' + filesSnap.length);
 						sendJson({
 							t: 'requestPeerSkin',
@@ -9217,6 +9255,8 @@ class OnlineManager
 			{
 				_activePeerSkinRecvs.remove(tid);
 				_deferredPeerSkinP2PTids.remove(tid);
+				if (rec.skinKey != null && rec.skinKey.length > 0)
+					_requestedSkinKeyInFlight.remove(rec.skinKey.toLowerCase());
 				OnlineP2PTransfer.cancelSession(tid);
 				OnlineCharPreviewUtil.invalidateSkinSourceCache();
 				if (rec.ownerId != null && rec.ownerId.length > 0)
@@ -9330,6 +9370,8 @@ class OnlineManager
 						{
 							_activePeerSkinRecvs.remove(tid);
 							_deferredPeerSkinP2PTids.remove(tid);
+							if (rec.skinKey != null && rec.skinKey.length > 0)
+								_requestedSkinKeyInFlight.remove(rec.skinKey.toLowerCase());
 							sendClientPresenceFlags(true);
 						}
 						else

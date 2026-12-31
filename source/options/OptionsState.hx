@@ -221,6 +221,10 @@ class OptionsState extends MusicBeatState
 				onOnlineRoom = false;
 				MusicBeatState.switchState(new online.states.OnlineRoomState());
 			}
+			else if (backend.CNECompact.inModMenuMode)
+			{
+				MusicBeatState.switchState(backend.CNECompact.createModMenuReturnState());
+			}
 			else MusicBeatState.switchState(new MainMenuState());
 		}
 		else if (controls.ACCEPT || tappedSelected) openSelectedSubstate(options[curSelected]);
