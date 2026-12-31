@@ -7558,7 +7558,7 @@ class OnlineManager
 						var dt = Math.max(0.05, Sys.time() - pStart);
 						var bps = readBytes / dt;
 						var pctPart = totalBytes > 0 ? Std.int(Math.min(99, Math.round((readBytes / totalBytes) * 100))) : 0;
-						var lbl = (job.stream ? 'Tablet Live' : 'Cloud: $pLabel') + (totalBytes > 0 ? ' ($pctPart%)' : '');
+						var lbl = (job.stream ? 'Server' : 'Cloud: $pLabel') + (totalBytes > 0 ? ' ($pctPart%)' : '');
 						OnlineModSync.updateGuestDownloadHttpProgress(job.tid, lbl, bps);
 					}, outErr, fedFramesRef);
 					if (okDl || isCloudDropCancelled(job.tid)) break;
@@ -8105,7 +8105,7 @@ class OnlineManager
 			if (opened == null || opened.id.length == 0)
 			{
 				var reason = openErr.err.length > 0 ? openErr.err : 'stream open failed';
-				if (!silent) OnlineModSync.addTransferLog('[Tablet Live] Open fallo ($reason)', true);
+				if (!silent) OnlineModSync.addTransferLog('[Server] Open fallo ($reason)', true);
 				runOnMain(function()
 				{
 					if (!connected || room == null)
@@ -8115,7 +8115,7 @@ class OnlineManager
 					}
 					if (OnlineCloudDrop.dynamicFallbackToStore)
 					{
-						if (!silent) OnlineModSync.addTransferLog('[Tablet Live] Fallback a envio por partes (store)...');
+						if (!silent) OnlineModSync.addTransferLog('[Server] Fallback a envio por partes (store)...');
 						startHostCloudDropFallback(tid, modF, manifestSnap, filesSnap, streamOpt, streamExt, silent, excludeHosts, retryNum, onlyKey, onEdgeOnlyFail, true);
 					}
 					else if (onEdgeOnlyFail != null)
@@ -8143,7 +8143,7 @@ class OnlineManager
 			catch (e:Dynamic)
 			{
 				var wErr = Std.string(e);
-				if (!silent) OnlineModSync.addTransferLog('[Tablet Live] Connect fallo ($wErr)', true);
+				if (!silent) OnlineModSync.addTransferLog('[Server] Connect fallo ($wErr)', true);
 				runOnMain(function()
 				{
 					if (!connected || room == null)
@@ -8184,7 +8184,7 @@ class OnlineManager
 				});
 				if (!silent)
 				{
-					OnlineModSync.addTransferLog('[Tablet Live] Stream abierto -> ${opened.url} (${OnlineModSync.formatBytes(expectedBytes)})');
+					OnlineModSync.addTransferLog('[Server] Stream abierto -> ${opened.url} (${OnlineModSync.formatBytes(expectedBytes)})');
 					OnlineModSync.setTransferTransport(tid, 'LIVE');
 				}
 				OnlineModSync.startHostUpload(tid, modF, manifestSnap, filesSnap, streamOpt, function(pkt:Bytes)
@@ -8204,7 +8204,7 @@ class OnlineManager
 							var rawP = Std.int(Math.min(99, Math.round((sent / tot) * 100)));
 							if (rawP > maxPct) maxPct = rawP;
 							var bps = sent / Math.max(0.05, nowT - startT);
-							OnlineModSync.setExternalUploadProgress(tid, modF, sent, expectedBytes, bps, 'Tablet Live', maxPct, 'LIVE');
+							OnlineModSync.setExternalUploadProgress(tid, modF, sent, expectedBytes, bps, 'Server', maxPct, 'LIVE');
 						}
 					}
 					return ok;
@@ -8222,17 +8222,17 @@ class OnlineManager
 						if (!finOk)
 						{
 							var eMsg = writer.lastError.length > 0 ? writer.lastError : 'stream write failed';
-							if (!silent) OnlineModSync.addTransferLog('[Tablet Live] Stream fallo: $eMsg', true);
+							if (!silent) OnlineModSync.addTransferLog('[Server] Stream fallo: $eMsg', true);
 							if (!emitted && onEdgeOnlyFail != null && connected && room != null)
 								onEdgeOnlyFail();
 							else if (connected)
 								sendJson({t: 'modCancel', transferId: doneTid, reason: 'drop_upload_failed'});
-							if (!silent) pushLocalSystemChat('[Net] Tablet Live fallo: $eMsg');
+							if (!silent) pushLocalSystemChat('[Net] Server fallo: $eMsg');
 						}
 						else
 						{
 							_usedCloudDropThisSession = true;
-							var summary = '[Net] Tablet Live OK (${OnlineModSync.formatBytes(sentBytes)} en ${Math.round(totSec * 10) / 10}s @ ${OnlineModSync.formatBytes(totBps)}/s)';
+							var summary = '[Net] Server OK (${OnlineModSync.formatBytes(sentBytes)} en ${Math.round(totSec * 10) / 10}s @ ${OnlineModSync.formatBytes(totBps)}/s)';
 							if (!silent) OnlineModSync.addTransferLog(summary);
 							if (connected) sendJson({t: 'modComplete', transferId: doneTid});
 							if (!silent) pushLocalSystemChat(summary);

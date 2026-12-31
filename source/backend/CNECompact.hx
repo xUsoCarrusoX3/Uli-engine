@@ -11594,7 +11594,7 @@ class CneStrumLine extends FlxTypedGroup<CneStrum> {
 		}
 		if (sess != null && sess.generatedMusic && CneOptions.middleScroll && !online.LocalCoopManager.isActiveInMatch() && visible) {
 			var isRemMidGen:Bool = online.OnlineManager.isInMatch()
-				? (cpu && data != null && data.type != ADDITIONAL)
+				? (cpu && data != null && (data.type != ADDITIONAL || (data.notes != null && data.notes.length > 0)))
 				: (cpu && data != null && (data.type == OPPONENT || (data.notes != null && data.notes.length > 0)));
 			if (isRemMidGen) {
 				var midHudW:Float = (sess.camHUD != null) ? sess.camHUD.width : FlxG.width;
@@ -11639,7 +11639,7 @@ class CneStrumLine extends FlxTypedGroup<CneStrum> {
 		var modLocked = (sess != null && sess.isOnlineModchartLocked());
 		var useMidScrollHere:Bool = CneOptions.middleScroll && !online.LocalCoopManager.isActiveInMatch();
 		var isRemoteMidHere:Bool = (sess != null && online.OnlineManager.isInMatch())
-			? (cpu && data != null && data.type != ADDITIONAL)
+			? (cpu && data != null && (data.type != ADDITIONAL || (data.notes != null && data.notes.length > 0)))
 			: (cpu && data != null && (data.type == OPPONENT || (data.notes != null && data.notes.length > 0)));
 		for (i => s in members) {
 			if (s == null) continue;
@@ -11944,7 +11944,12 @@ class CneSplashGroup extends FlxTypedGroup<CneSprite> {
 					if (framesCol != null) _cachedUsesPsychRgb = true;
 				} else {
 					var resSpPath:String = CneAssets.getPath(CnePaths.image(_spritePath));
-					if (resSpPath != null && resSpPath.indexOf('noteSplashes/noteSplashes') >= 0)
+					var resDefPath:String = CneAssets.getPath(CnePaths.image('game/splashes/default'));
+					var parentKey:String = (framesCol != null && framesCol.parent != null && framesCol.parent.key != null) ? framesCol.parent.key.toLowerCase() : '';
+					if ((resSpPath != null && resSpPath.toLowerCase().indexOf('notesplashes/notesplashes') >= 0)
+						|| (resDefPath != null && resDefPath.toLowerCase().indexOf('notesplashes/notesplashes') >= 0)
+						|| parentKey.indexOf('notesplashes/notesplashes') >= 0
+						|| parentKey.indexOf('notesplashes.png') >= 0)
 						_cachedUsesPsychRgb = true;
 				}
 				_cachedFrames = framesCol;
@@ -11958,7 +11963,8 @@ class CneSplashGroup extends FlxTypedGroup<CneSprite> {
 		}
 		var pat = (strum.strumLine != null) ? CneMultiKey.getPatternForCount(strum.strumLine.keyCount) : [0, 1, 2, 3];
 		var dir = pat[strum.ID % pat.length] % 4;
-		if (_cachedUsesPsychRgb && (ClientPrefs.data == null || !ClientPrefs.data.disableSplashRGB))
+		// Always shade Psych RGB-mask noteSplashes sheets so raw green/red mask pixels never leak.
+		if (_cachedUsesPsychRgb)
 			spr.shader = CneMultiKey.getPsychNoteRGBPalette(dir).shader;
 		else
 			spr.shader = null;
@@ -14423,7 +14429,7 @@ class CneSession {
 			for (sl in strumLines.members) {
 				if (sl == null) continue;
 				var isRem:Bool = isOnlineNow
-					? (sl.cpu && sl.data != null && sl.data.type != ADDITIONAL)
+					? (sl.cpu && sl.data != null && (sl.data.type != ADDITIONAL || (sl.data.notes != null && sl.data.notes.length > 0)))
 					: (sl.cpu && sl.data != null && (sl.data.type == OPPONENT || (sl.data.notes != null && sl.data.notes.length > 0)));
 				if (isRem) applyMiddleScrollOpponentLayout(sl, midHudW);
 			}
@@ -17183,7 +17189,7 @@ class CneSession {
 			}
 			if (!Math.isFinite(minX) || !Math.isFinite(maxX) || maxX <= minX) continue;
 			var rawScreenCenter:Float = (minX + maxX) * 0.5 + sc.x;
-			if (rawScreenCenter > hudW * 0.65 && rawScreenCenter < hudW * 0.92) {
+			if (rawScreenCenter > hudW * 0.55 && rawScreenCenter < hudW * 0.92) {
 				_midScrollAutoCam = sc;
 				_midScrollBaseCamX = sc.x;
 				_midScrollBaseScrollOffset = rawScreenCenter - (hudW * 0.5);
@@ -17219,7 +17225,7 @@ class CneSession {
 		for (sl in strumLines.members) {
 			if (sl == null || sl.members == null || sl.members.length == 0) continue;
 			var isRem:Bool = isOnlineNow
-				? (sl.cpu && sl.data != null && sl.data.type != ADDITIONAL)
+				? (sl.cpu && sl.data != null && (sl.data.type != ADDITIONAL || (sl.data.notes != null && sl.data.notes.length > 0)))
 				: (sl.cpu && sl.data != null && (sl.data.type == OPPONENT || (sl.data.notes != null && sl.data.notes.length > 0)));
 			if (isRem) {
 				var maxOppA:Float = (hideAllOppNow || sl.members.length >= 6) ? 0.0 : 0.35;
