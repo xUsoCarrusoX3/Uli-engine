@@ -1,3 +1,10 @@
+# Uli Engine v5.7
+
+- **Codename Mod Menus (Beta):** Launch custom Codename Engine mod menus from the Mods screen
+- **Native WebTransport:** Enabled across Windows, Linux, and Android for faster online sync
+- **Online Rooms:** Auto-start when everyone is ready, custom guest nickname prompt, and redesigned context menu icons
+- **Gameplay & Sync Fixes:** Dynamic multi-key support on both sides, teammate character swaps, skin dedup/hide-show fixes, and Codename/TexturePacker stage & alignment fixes
+
 # Uli Engine v5.6.2
 
 - new online rust server

@@ -718,7 +718,7 @@ mod tests {
         let (ws_client, mut ws_rx) = crate::register_client(&state, "127.0.0.1").unwrap();
         ws_client.verified.store(true, Ordering::Relaxed);
         *ws_client.name.lock() = "WsUser".into();
-        *ws_client.version.lock() = "v5.6.2".into();
+        *ws_client.version.lock() = "v5.7".into();
         crate::handlers::handle_json(
             state.clone(),
             ws_client.clone(),
@@ -770,7 +770,7 @@ mod tests {
             json!({
                 "t": "hello",
                 "name": "WtUser",
-                "version": "5.6.2",
+                "version": "5.7",
                 "platform": "Linux",
                 "protocol": 1
             }),

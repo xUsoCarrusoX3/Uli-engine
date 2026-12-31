@@ -164,7 +164,7 @@ pub fn is_supported_client_version(raw: &str) -> bool {
     if v.is_empty() {
         return false;
     }
-    version_tuple(&v) >= (5, 6, 1)
+    version_tuple(&v) >= (5, 7, 0)
 }
 
 // Operators can populate custom release hashes/commits here or configure REQUIRE_OFFICIAL_HASH=1.

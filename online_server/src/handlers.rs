@@ -180,14 +180,14 @@ async fn handle_hello(state: Arc<AppState>, client: Arc<Client>, msg: Value) {
             "t": "error",
             "code": "OUTDATED_VERSION",
             "message": format!(
-                "Update required! Only official Uli Engine v5.6.1 or newer builds can connect to Ulisegas Online (your build: {}). Please update from the Main Menu.",
+                "Update required! Only official Uli Engine v5.7 or newer builds can connect to Ulisegas Online (your build: {}). Please update from the Main Menu.",
                 if raw_version.is_empty() { "unknown".to_string() } else { raw_version.clone() }
             ),
         }));
         let c = client.clone();
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(800)).await;
-            c.close(4001, "Outdated build (requires official v5.6.1+)");
+            c.close(4001, "Outdated build (requires official v5.7+)");
         });
         return;
     }
