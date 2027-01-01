@@ -471,18 +471,12 @@ class WidescreenUtil
 			var rect = new Rectangle(0, 0, targetW, targetH);
 			var vec = out.getVector(rect);
 			var len = targetW * targetH;
-			var srcR = new Array<Int>();
-			var srcG = new Array<Int>();
-			var srcB = new Array<Int>();
-			var tmpR = new Array<Int>();
-			var tmpG = new Array<Int>();
-			var tmpB = new Array<Int>();
-			srcR.resize(len);
-			srcG.resize(len);
-			srcB.resize(len);
-			tmpR.resize(len);
-			tmpG.resize(len);
-			tmpB.resize(len);
+			var srcR = new lime.utils.Int32Array(len);
+			var srcG = new lime.utils.Int32Array(len);
+			var srcB = new lime.utils.Int32Array(len);
+			var tmpR = new lime.utils.Int32Array(len);
+			var tmpG = new lime.utils.Int32Array(len);
+			var tmpB = new lime.utils.Int32Array(len);
 
 			for (i in 0...len)
 			{

@@ -175,6 +175,7 @@ typedef AuxButtonConfig = {
 	public var onlineServerAuthUsers:Dynamic = {};
 	public var deviceId:String = '';
 	public var answeredSuggestionIds:Array<String> = [];
+	public var unlockedModSourceIds:Array<String> = [];
 }
 
 class ClientPrefs {
@@ -211,6 +212,26 @@ class ClientPrefs {
 			data.answeredSuggestionIds.push(id);
 			if (data.answeredSuggestionIds.length > 100)
 				data.answeredSuggestionIds.shift();
+			saveSettings();
+		}
+	}
+
+	public static function isModSourceUnlocked(id:String):Bool
+	{
+		if (id == null || id.length == 0 || data.unlockedModSourceIds == null) return false;
+		return data.unlockedModSourceIds.indexOf(id) >= 0;
+	}
+
+	public static function unlockModSource(id:String)
+	{
+		if (id == null || id.trim().length == 0) return;
+		var clean = id.trim();
+		if (data.unlockedModSourceIds == null) data.unlockedModSourceIds = [];
+		if (data.unlockedModSourceIds.indexOf(clean) < 0)
+		{
+			data.unlockedModSourceIds.push(clean);
+			if (data.unlockedModSourceIds.length > 64)
+				data.unlockedModSourceIds.shift();
 			saveSettings();
 		}
 	}

@@ -1244,7 +1244,9 @@ class PlayState extends MusicBeatState
 			// while still blocking fake remote 'dodge'/'attack'/'shoot' or Dad's local miss-check 'hurt' on BF.
 			if (char == dad && onlinePlaysAsBF() && low.indexOf('hurt') >= 0)
 				return true;
-			if (low.indexOf('dodge') >= 0 || low.indexOf('hurt') >= 0 || low.indexOf('attack') >= 0 || low.indexOf('shoot') >= 0)
+			var isMissAnim:Bool = low == 'miss' || low.endsWith('miss') || low.indexOf('-miss') >= 0 || low.indexOf('_miss') >= 0
+				|| low.indexOf('miss-') >= 0 || low.indexOf('miss_') >= 0 || (low.startsWith('sing') && low.indexOf('miss') >= 0);
+			if (isMissAnim || low.indexOf('dodge') >= 0 || low.indexOf('hurt') >= 0 || low.indexOf('attack') >= 0 || low.indexOf('shoot') >= 0)
 				return false;
 		}
 		return true;
@@ -2347,8 +2349,8 @@ class PlayState extends MusicBeatState
 								}
 								else if (gfIdLow == 'otis-speaker')
 								{
-									abotX = gf.x + 176.15 * sx;
-									abotY = gf.y + 322.9 * sy;
+									abotX = gf.x + 170.0 * sx;
+									abotY = gf.y + 455.0 * sy;
 								}
 								_autoABot = new states.stages.objects.ABotSpeaker(abotX + 65.0 * sx, abotY + 10.0 * sy);
 								if (Math.abs(sx - 1.0) > 0.0001 || Math.abs(sy - 1.0) > 0.0001)
@@ -2962,11 +2964,18 @@ class PlayState extends MusicBeatState
 			var helpers:Array<String> = backend.VSliceModCompat.getVSliceHelperScripts();
 			var _vsOkNames:Array<String> = [];
 			var _vsFailNames:Array<String> = [];
-			for (hScript in helpers)
+			var expandedHelpers:Array<String> = [];
+			for (rawHelper in helpers)
+			{
+				for (eh in backend.VSliceModCompat.expandVSliceHelperScript(rawHelper))
+					expandedHelpers.push(eh);
+			}
+			for (hScript in expandedHelpers)
 			{
 				if (isNotesOnlyMode() && !isNotesOnlyAllowedScript(hScript))
 					continue;
-				var className:String = haxe.io.Path.withoutDirectory(haxe.io.Path.withoutExtension(hScript));
+				var hHashIdx:Int = hScript.indexOf('#class_');
+				var className:String = (hHashIdx >= 0) ? hScript.substr(hHashIdx + 7) : haxe.io.Path.withoutDirectory(haxe.io.Path.withoutExtension(hScript));
 				var normHScript:String = hScript.replace('\\', '/');
 				var prevLen:Int = hscriptArray.length;
 				initHScript(hScript);
@@ -3478,6 +3487,17 @@ class PlayState extends MusicBeatState
 		#end
 
 		_psMark('song_scripts_done');
+		#if HSCRIPT_ALLOWED
+		_initialPsychHScripts = [];
+		if (hscriptArray != null)
+		{
+			for (hs in hscriptArray)
+			{
+				if (hs != null && !hs.isVSliceScript && !hs.isPassiveHelperClass && hs.filePath != null && hs.filePath.length > 0)
+					_initialPsychHScripts.push(hs.filePath.replace('\\', '/'));
+			}
+		}
+		#end
 		#if (cpp && android)
 		cpp.vm.Gc.run(true);
 		backend.Native.trimProcessMemory();
@@ -4600,6 +4620,43 @@ class PlayState extends MusicBeatState
 	var _initialModOverridesStage:Bool = false;
 	var _initialNoteTypes:Array<String> = [];
 	var _initialEventsPushed:Array<String> = [];
+	var _initialPsychHScripts:Array<String> = [];
+	public static var activePsychHScriptDepth:Int = 0;
+	var _psychHScriptOwnedBasics:Array<flixel.FlxBasic> = [];
+
+	function isCoreProtectedPlayStateBasic(obj:flixel.FlxBasic):Bool
+	{
+		return obj == null
+			|| obj == boyfriend || obj == dad || obj == gf
+			|| obj == boyfriendGroup || obj == dadGroup || obj == gfGroup
+			|| obj == playerStrums || obj == opponentStrums || obj == strumLineNotes
+			|| obj == notes || obj == grpNoteSplashes
+			|| obj == uiGroup || obj == noteGroup || obj == comboGroup || obj == vwooshNoteGroup
+			|| obj == healthBar || obj == iconP1 || obj == iconP2
+			|| obj == scoreTxt || obj == timeBar || obj == timeTxt || obj == botplayTxt
+			|| obj == _autoABot;
+	}
+
+	function trackPsychHScriptBasic(obj:flixel.FlxBasic):Void
+	{
+		if (activePsychHScriptDepth <= 0 || isCoreProtectedPlayStateBasic(obj)) return;
+		if (!_psychHScriptOwnedBasics.contains(obj))
+			_psychHScriptOwnedBasics.push(obj);
+	}
+
+	override public function add(Object:flixel.FlxBasic):flixel.FlxBasic
+	{
+		var res = super.add(Object);
+		trackPsychHScriptBasic(res);
+		return res;
+	}
+
+	override public function insert(Position:Int, Object:flixel.FlxBasic):flixel.FlxBasic
+	{
+		var res = super.insert(Position, Object);
+		trackPsychHScriptBasic(res);
+		return res;
+	}
 	var _stageJsonVarSnapshots:Map<String, {x:Float, y:Float, alpha:Float, visible:Bool, angle:Float, scaleX:Float, scaleY:Float, color:Int, shader:Dynamic}> = new Map();
 
 	public function startCountdown()
@@ -5958,73 +6015,12 @@ class PlayState extends MusicBeatState
 		eventNotes = [];
 		clearVSliceSustains();
 
-		var resolvedSongSkin:String = Note.resolveSongArrowSkin();
-		var usedLegacyModSkin = false;
-		var defaultSkin:String = resolvedSongSkin;
-		if (defaultSkin == null || defaultSkin.length < 1)
+		if (grpNoteSplashes != null)
 		{
-			var legacyMod:String = Note.resolveModLegacyDefaultSkin();
-			if (legacyMod != null)
-			{
-				defaultSkin = legacyMod;
-				usedLegacyModSkin = true;
-			}
-			else
-			{
-				defaultSkin = Note.defaultNoteSkin;
-			}
+			for (sp in grpNoteSplashes.members)
+				if (sp != null && sp.alive) sp.kill();
 		}
-		if (!usedLegacyModSkin)
-		{
-			var customSkinCheck:String = defaultSkin + Note.getNoteSkinPostfix();
-			var skinPref = isPixelStage ? 'images/pixelUI/' : 'images/';
-			if (Paths.fileExists('$skinPref$customSkinCheck.png', IMAGE)) defaultSkin = customSkinCheck;
-		}
-		var rgbDisabled:Bool = ClientPrefs.isNoteRGBDisabled() || (PlayState.SONG != null && PlayState.SONG.disableNoteRGB);
-
-		for (strum in playerStrums)
-		{
-			if (strum == null) continue;
-			FlxTween.cancelTweensOf(strum);
-			if (strum.texture != defaultSkin) strum.texture = defaultSkin;
-			if (usedLegacyModSkin || rgbDisabled)
-			{
-				strum.useRGBShader = false;
-				if (strum.rgbShader != null) strum.rgbShader.enabled = false;
-			}
-			strum.color = FlxColor.WHITE;
-			strum.playAnim('static');
-			strum.resetAnim = 0;
-			if (!isVSliceMobile())
-			{
-				strum.angle = 0;
-				strum.alpha = 1;
-				strum.visible = true;
-			}
-		}
-		for (strum in opponentStrums)
-		{
-			if (strum == null) continue;
-			FlxTween.cancelTweensOf(strum);
-			if (strum.texture != defaultSkin) strum.texture = defaultSkin;
-			if (usedLegacyModSkin || rgbDisabled)
-			{
-				strum.useRGBShader = false;
-				if (strum.rgbShader != null) strum.rgbShader.enabled = false;
-			}
-			strum.color = FlxColor.WHITE;
-			strum.playAnim('static');
-			strum.resetAnim = 0;
-			if (!isVSliceMobile())
-			{
-				strum.angle = 0;
-				var targetAlpha:Float = 1;
-				if (isBlazinForcedMiddleScroll() || !ClientPrefs.data.opponentStrums) targetAlpha = 0;
-				else if (isEffectiveMiddleScroll()) targetAlpha = 0.35;
-				strum.alpha = targetAlpha;
-				strum.visible = (targetAlpha > 0);
-			}
-		}
+		rebuildStrumsForVSliceRestart();
 		enforceVSliceStrumLock();
 
 		_vslicePlayerNotesAlpha = 1.0;
@@ -6131,6 +6127,7 @@ class PlayState extends MusicBeatState
 			applyInitialVSliceCameraEvents();
 		}
 
+		reloadPsychHScriptsForVSliceRestart();
 		reloadLuaScriptsForVSliceRestart();
 		comboPopUps = { offsets: [0.0, 0.0], noteStyle: null };
 		resetVSliceScriptsOnRestart();
@@ -6247,6 +6244,46 @@ class PlayState extends MusicBeatState
 			luaArray = [];
 		}
 		#end
+
+		#if HSCRIPT_ALLOWED
+		if (hscriptArray != null)
+		{
+			var keepHScripts:Array<HScript> = [];
+			for (script in hscriptArray)
+			{
+				if (script == null) continue;
+				if (!script.isVSliceScript && !script.isPassiveHelperClass && script.filePath != null && script.filePath.length > 0)
+				{
+					activePsychHScriptDepth++;
+					try { if (script.exists('onDestroy')) script.call('onDestroy'); } catch (_:Dynamic) {}
+					activePsychHScriptDepth--;
+					try { script.destroy(); } catch (_:Dynamic) {}
+				}
+				else
+				{
+					keepHScripts.push(script);
+				}
+			}
+			hscriptArray = keepHScripts;
+		}
+		#end
+
+		// remove & destroy sprites/texts added directly by Psych .hx scripts (even if script forgot onDestroy)
+		if (_psychHScriptOwnedBasics != null && _psychHScriptOwnedBasics.length > 0)
+		{
+			for (owned in _psychHScriptOwnedBasics)
+			{
+				if (isCoreProtectedPlayStateBasic(owned)) continue;
+				var wasPresent:Bool = (members != null && members.contains(owned));
+				if (wasPresent)
+				{
+					try { FlxTween.cancelTweensOf(owned); } catch (_:Dynamic) {}
+					try { remove(owned, true); } catch (_:Dynamic) {}
+					try { owned.destroy(); } catch (_:Dynamic) {}
+				}
+			}
+			_psychHScriptOwnedBasics = [];
+		}
 
 		// tear down script-created sprites, texts, timers, tweens & sounds while preserving StageData JSON props
 		if (variables != null)
@@ -6504,6 +6541,57 @@ class PlayState extends MusicBeatState
 			if (uiGroup != null) uiGroup.visible = false;
 			if (comboGroup != null) comboGroup.visible = false;
 		}
+	}
+
+	function rebuildStrumsForVSliceRestart()
+	{
+		if (playerStrums == null || opponentStrums == null || strumLineNotes == null) return;
+		var seenStrums:Array<flixel.FlxBasic> = [];
+		for (grp in [opponentStrums, playerStrums, strumLineNotes])
+		{
+			if (grp == null || grp.members == null) continue;
+			for (m in grp.members)
+			{
+				if (m == null || seenStrums.contains(m)) continue;
+				seenStrums.push(m);
+			}
+		}
+		for (st in seenStrums)
+		{
+			try { FlxTween.cancelTweensOf(st); } catch (_:Dynamic) {}
+			try {
+				if (Std.isOfType(st, FlxSprite))
+				{
+					var sp:FlxSprite = cast st;
+					if (sp.scale != null) FlxTween.cancelTweensOf(sp.scale);
+				}
+			} catch (_:Dynamic) {}
+			try { st.destroy(); } catch (_:Dynamic) {}
+		}
+		opponentStrums.clear();
+		playerStrums.clear();
+		strumLineNotes.clear();
+		if (vsliceCanonicalStrums != null) vsliceCanonicalStrums.clear();
+		playerStrums.visible = true;
+		opponentStrums.visible = true;
+		var prevSkip:Bool = skipArrowStartTween;
+		skipArrowStartTween = true;
+		generateStaticArrows(0);
+		generateStaticArrows(1);
+		skipArrowStartTween = prevSkip;
+		syncTouchHitboxColors(true);
+	}
+
+	function reloadPsychHScriptsForVSliceRestart()
+	{
+		#if HSCRIPT_ALLOWED
+		if (_initialPsychHScripts == null || _initialPsychHScripts.length == 0) return;
+		for (path in _initialPsychHScripts)
+		{
+			if (path != null && path.length > 0 && !isBlockedCustomPauseScript(path) && (!isNotesOnlyMode() || isNotesOnlyAllowedScript(path)))
+				initHScript(path);
+		}
+		#end
 	}
 
 	function reloadLuaScriptsForVSliceRestart()
@@ -6786,8 +6874,14 @@ class PlayState extends MusicBeatState
 
 			if (scheduledServerMs > 1000000000000.0 && online.OnlineManager.hasServerClockSync())
 			{
-				var deltaMs:Float = scheduledServerMs - online.OnlineManager.getServerTimeMs();
-				if (deltaMs < -1500.0) deltaMs = 0.0;
+				var rawDeltaMs:Float = scheduledServerMs - online.OnlineManager.getServerTimeMs();
+				var deltaMs:Float = rawDeltaMs;
+				if (rawDeltaMs < -1500.0)
+				{
+					if (_onlinePendingLateSeekMs <= 1200.0 && rawDeltaMs > -600000.0)
+						_onlinePendingLateSeekMs = -rawDeltaMs;
+					deltaMs = 0.0;
+				}
 				else if (deltaMs > 1800.0) deltaMs = 1800.0;
 				_onlineTargetStartLocalMs = nowLocal + deltaMs;
 			}
@@ -7912,6 +8006,7 @@ class PlayState extends MusicBeatState
 				startCharacterPos(origChar, gfCheck);
 				origChar.dance();
 				target.dance();
+				target.normalizeOnlineSkinBaseOffsets();
 
 				var origBounds = online.OnlineCharPreviewUtil.measureVisualBounds(origChar);
 				var targetBounds = online.OnlineCharPreviewUtil.measureVisualBounds(target);
@@ -7941,7 +8036,7 @@ class PlayState extends MusicBeatState
 					var isMicroStageChar = (origH < 320.0 * stScRef);
 					var saneFloorRef = Math.min(origH, 540.0 * stScRef);
 					if (curH < saneFloorRef * 0.68)
-						mult = (saneFloorRef * 0.85) / curH;
+						mult = (saneFloorRef * 0.95) / curH;
 					else if (isMicroStageChar && curH > origH * 1.25)
 						mult = Math.max(48.0, origH * 1.12) / curH;
 					else if (!isMicroStageChar && curH > origH * 1.25 && curH > 540.0 * stScRef)
@@ -8846,6 +8941,84 @@ class PlayState extends MusicBeatState
 		refreshOnlineOppHud();
 	}
 
+	public var _allowRemoteStrumAnim:Bool = false;
+
+	public function shouldBlockExternalRemoteStrumAnim(spr:StrumNote, anim:String, force:Bool):Bool
+	{
+		if (_allowRemoteStrumAnim || !isOnlineMatch() || onlineForcedSingleSide != 0) return false;
+		if (anim != 'pressed' && !(anim == 'static' && !force)) return false;
+		var rStrums = getRemoteStrums();
+		return (rStrums != null && rStrums.members != null && rStrums.members.indexOf(spr) >= 0);
+	}
+
+	public function shouldBlockExternalRemoteStrumReset(spr:StrumNote):Bool
+	{
+		if (_allowRemoteStrumAnim || !isOnlineMatch() || onlineForcedSingleSide != 0) return false;
+		var rStrums = getRemoteStrums();
+		return (rStrums != null && rStrums.members != null && rStrums.members.indexOf(spr) >= 0);
+	}
+
+	function syncOnlineModKeyHints()
+	{
+		if (!isOnlineMatch() || camFairNotes == null || noteGroup == null || playerStrums == null || playerStrums.length == 0) return;
+		var ngIdx:Int = members.indexOf(noteGroup);
+		if (ngIdx < 0) return;
+		var mirrorToOpp:Bool = (onlineForcedSingleSide == 0 && !onlinePlaysAsBF() && opponentStrums != null && opponentStrums.length > 0);
+		var mLen:Int = members.length;
+		var pLen:Int = playerStrums.length;
+		for (mi in (ngIdx + 1)...mLen)
+		{
+			var obj = members[mi];
+			if (obj == null || !obj.exists || !obj.visible || !Std.isOfType(obj, FlxText)) continue;
+			var t:FlxText = cast obj;
+			if (t == scoreTxt || t == timeTxt || t == botplayTxt || t == onlineWaitTxt) continue;
+			if (t.scrollFactor.x != 0 || t.scrollFactor.y != 0) continue;
+			if (t.text == null || t.text.length == 0 || t.text.length > 5) continue;
+			if (t.cameras == null || t.cameras.length != 1 || (t.cameras[0] != camHUD && t.cameras[0] != camFairNotes)) continue;
+			var tCX:Float = t.x + t.width * 0.5;
+			var tCY:Float = t.y + t.height * 0.5;
+			var matchedLane:Int = -1;
+			var bestDx:Float = 20.0;
+			for (si in 0...pLen)
+			{
+				var ps:StrumNote = playerStrums.members[si];
+				if (ps == null) continue;
+				var pCX:Float = ps.x - ps.offset.x + ps.origin.x;
+				var pCY:Float = ps.y - ps.offset.y + ps.origin.y;
+				var dx:Float = Math.abs(tCX - pCX);
+				var maxDy:Float = Math.max(95.0, ps.height * 0.85);
+				if (dx <= bestDx && Math.abs(tCY - pCY) <= maxDy)
+				{
+					bestDx = dx;
+					matchedLane = si;
+				}
+			}
+			if (matchedLane < 0) continue;
+			var srcStrum:StrumNote = playerStrums.members[matchedLane];
+			if (srcStrum == null) continue;
+			if (t.cameras[0] != camFairNotes)
+				t.cameras = [camFairNotes];
+			var dstStrum:StrumNote = (mirrorToOpp && matchedLane < opponentStrums.length && opponentStrums.members[matchedLane] != null)
+				? opponentStrums.members[matchedLane] : srcStrum;
+			if (dstStrum != srcStrum)
+			{
+				var dCX:Float = dstStrum.x - dstStrum.offset.x + dstStrum.origin.x;
+				t.x = dCX - t.width * 0.5;
+				t.y += (dstStrum.y - srcStrum.y);
+			}
+			if (dstStrum.downScroll)
+			{
+				var maxY:Float = dstStrum.y - t.height - 2.0;
+				if (t.y > maxY) t.y = maxY;
+			}
+			else
+			{
+				var minY:Float = dstStrum.y + dstStrum.height + 2.0;
+				if (t.y < minY) t.y = minY;
+			}
+		}
+	}
+
 	function handleRemoteStrumPlay(msg:Dynamic)
 	{
 		if (msg == null || msg.anim == null || msg.data == null) return;
@@ -8862,8 +9035,18 @@ class PlayState extends MusicBeatState
 			{
 				if (animName == 'pressed' && spr.animation.curAnim != null && spr.animation.curAnim.name == 'confirm' && !spr.animation.curAnim.finished)
 					return;
-				spr.playAnim(animName, true);
-				spr.resetAnim = msg.reset != null ? Std.parseFloat(Std.string(msg.reset)) : 0;
+				var prevAllow:Bool = _allowRemoteStrumAnim;
+				_allowRemoteStrumAnim = true;
+				try
+				{
+					spr.playAnim(animName, true);
+					var rVal:Float = msg.reset != null ? Std.parseFloat(Std.string(msg.reset)) : 0;
+					if (animName == 'pressed' && rVal <= 0) rVal = 0.30;
+					else if (animName == 'confirm' && rVal <= 0) rVal = Conductor.stepCrochet * 1.25 / 1000 / playbackRate;
+					spr.resetAnim = rVal;
+				}
+				catch (_:Dynamic) {}
+				_allowRemoteStrumAnim = prevAllow;
 			}
 		}
 	}
@@ -9430,6 +9613,37 @@ class PlayState extends MusicBeatState
 				isLocal: localIsBf
 			});
 		}
+		// Level nearly-flat rebuilt rows (e.g. partial multi-key slide-in lerp or 107-112px frame height drift)
+		// to the median vertical center so outer/kept lanes never stay offset a few pixels from new lanes.
+		inline function levelFlatRow(grp:FlxTypedGroup<StrumNote>)
+		{
+			var cys:Array<Float> = [];
+			var active:Array<StrumNote> = [];
+			for (st in grp.members)
+			{
+				if (st == null || !st.exists) continue;
+				active.push(st);
+				cys.push(st.y + st.height * 0.5);
+			}
+			if (cys.length >= 2)
+			{
+				cys.sort(function(a:Float, b:Float):Int return a < b ? -1 : (a > b ? 1 : 0));
+				var span:Float = cys[cys.length - 1] - cys[0];
+				if (span > 0.5 && span <= 40.0)
+				{
+					var medCY:Float = cys[Std.int(cys.length >> 1)];
+					for (st in active)
+					{
+						var alignedY:Float = medCY - st.height * 0.5;
+						st.y = alignedY;
+						var cfg = onlineCanonicalStrums.get(st);
+						if (cfg != null) cfg.y = alignedY;
+					}
+				}
+			}
+		}
+		levelFlatRow(opponentStrums);
+		levelFlatRow(playerStrums);
 	}
 
 	function swapOnlineOppMiddleScrollLayout():Bool
@@ -9531,7 +9745,7 @@ class PlayState extends MusicBeatState
 			}
 			trackGroup(opponentStrums, false);
 			trackGroup(playerStrums, true);
-			if (hasPrev && allPlrVis && allOppVis && maxDx < 0.35 && maxDy < 0.35 && maxDa < 0.005 && maxDsc < 0.002)
+			if (hasPrev && allPlrVis && allOppVis && maxDx < 0.15 && maxDy < 0.12 && maxDa < 0.005 && maxDsc < 0.002)
 				_onlineDynStrumQuietTime += elapsed;
 			else
 				_onlineDynStrumQuietTime = 0;
@@ -9618,8 +9832,8 @@ class PlayState extends MusicBeatState
 				{
 					spr.playAnim('pressed');
 					spr.resetAnim = 0;
+					online.OnlineManager.sendStrumPlay('pressed', i, 0);
 				}
-				online.OnlineManager.sendStrumPlay('pressed', i, 0);
 			}
 			if (pr && notes.length > 0)
 			{
@@ -10343,7 +10557,7 @@ class PlayState extends MusicBeatState
 			? FlxG.sound.music.time
 			: targetMs;
 		Conductor.songPosition = syncMs + Conductor.offset;
-		backend.DebugTrace.code('PS:RESYNC_OUT', 'play=' + FlxG.sound.music.playing + ' sync=' + Math.floor(syncMs) + ' mus=' + Math.floor(FlxG.sound.music.time) + ' vol=' + FlxG.sound.music.volume);
+		backend.DebugTrace.code('PS:RESYNC_OUT', 'play=' + FlxG.sound.music.playing + ' sync=' + Math.floor(syncMs) + ' mus=' + Math.floor(FlxG.sound.music.time) + ' vol=' + FlxG.sound.music.volume + ' ov=' + (opponentVocals != null ? (opponentVocals.playing + '@' + Math.floor(opponentVocals.time) + '/' + Math.floor(opponentVocals.length) + 'v' + opponentVocals.volume) : 'null'));
 
 		if (_autoABot != null && FlxG.sound.music != null)
 		{
@@ -10359,11 +10573,14 @@ class PlayState extends MusicBeatState
 			if (voc == null) continue;
 			if (voc.length > 0 && syncMs < voc.length)
 			{
-				voc.time = syncMs;
 				#if FLX_PITCH voc.pitch = playbackRate; #end
-				voc.play();
-				if (!voc.playing || (syncMs > 500 && voc.time < 50))
-					voc.play(true, syncMs);
+				if (!voc.playing || Math.abs(voc.time - syncMs) > 100)
+				{
+					voc.time = syncMs;
+					voc.play();
+					if (!voc.playing || (syncMs > 500 && voc.time < 50))
+						voc.play(true, syncMs);
+				}
 			}
 			else voc.pause();
 		}
@@ -11684,6 +11901,8 @@ class PlayState extends MusicBeatState
 			callOnScripts('onUpdatePost', _updateArgsScratch);
 			if (_portedDirtyStrumX) flushPortedStrumX();
 		}
+		if (!isDead && isOnlineMatch() && camFairNotes != null)
+			syncOnlineModKeyHints();
 		if (_onlineLockedBfChar != null || _onlineLockedDadChar != null)
 		{
 			enforceOnlineLockedSkins();
@@ -15557,6 +15776,7 @@ public var transitioning = false;
 	}
 
 	function noteMiss(daNote:Note) { //You didn't hit the key and let it go offscreen, also used by Hurt Notes
+		if (daNote != null && isOnlineMatch() && !isLocalNote(daNote)) return;
 		if (daNote != null && backend.VSliceModCompat.isActive())
 		{
 			var missEvt:Dynamic = backend.VSliceModCompat.makeNoteMissEvent(daNote);
@@ -15797,6 +16017,12 @@ public var transitioning = false;
 
 			if(char != null)
 			{
+				if (isVSliceSession() && (note.animSuffix == null || note.animSuffix.length == 0) && note.noteType != null && note.noteType.length > 0)
+				{
+					var mergedSfx:String = backend.VSliceModCompat.getMergedCharacterNoteAnimSuffix(char.curCharacter, note.noteType);
+					if (mergedSfx != null && mergedSfx.length > 0)
+						animToPlay += mergedSfx;
+				}
 				var resolvedAnim = resolveCharAnimFallback(char, animToPlay);
 				if (resolvedAnim.length > 0) animToPlay = resolvedAnim;
 				var canPlay = true;
@@ -15932,6 +16158,12 @@ public var transitioning = false;
 
 				if(char != null)
 				{
+					if (isVSliceSession() && (note.animSuffix == null || note.animSuffix.length == 0) && note.noteType != null && note.noteType.length > 0)
+					{
+						var mergedSfx:String = backend.VSliceModCompat.getMergedCharacterNoteAnimSuffix(char.curCharacter, note.noteType);
+						if (mergedSfx != null && mergedSfx.length > 0)
+							animToPlay += mergedSfx;
+					}
 					var rawAnimToSend = animToPlay;
 					var resolvedAnim = resolveCharAnimFallback(char, animToPlay);
 					if (resolvedAnim.length > 0) animToPlay = resolvedAnim;
@@ -16214,6 +16446,9 @@ public var transitioning = false;
 		}
 
 		hscriptArray = null;
+		activePsychHScriptDepth = 0;
+		_psychHScriptOwnedBasics = [];
+		_initialPsychHScripts = [];
 		psychlua.HScript.clearCustomStaticClassScripts();
 		psychlua.HScript.CustomInterp.shaderUniformMap.clear();
 		psychlua.HScript.CustomInterp.characterVarsMap.clear();
@@ -16795,6 +17030,15 @@ public var transitioning = false;
 				showOnlineInfoBanner('4K custom modchart disabled for ${getStrumKeyCount()}K port');
 			return;
 		}
+		if (isVSliceSession() && normFile.indexOf('#class_') < 0)
+		{
+			var expScripts:Array<String> = backend.VSliceModCompat.expandVSliceHelperScript(normFile);
+			if (expScripts.length > 1)
+			{
+				for (ef in expScripts) initHScript(ef);
+				return;
+			}
+		}
 		if (Iris.instances.exists(normFile)) return;
 		if (hscriptArray != null)
 		{
@@ -16806,15 +17050,21 @@ public var transitioning = false;
 		}
 
 		var newScript:HScript = null;
+		var trackedDepth:Bool = false;
 		try
 		{
+			activePsychHScriptDepth++;
+			trackedDepth = true;
 			newScript = new HScript(null, normFile);
+			if (newScript.isVSliceScript) { activePsychHScriptDepth--; trackedDepth = false; }
 			if (newScript.exists('onCreate')) newScript.call('onCreate');
+			if (trackedDepth) { activePsychHScriptDepth--; trackedDepth = false; }
 			trace('initialized hscript interp successfully: $normFile');
 			hscriptArray.push(newScript);
 		}
 		catch(e:IrisError)
 		{
+			if (trackedDepth) { activePsychHScriptDepth--; trackedDepth = false; }
 			var pos:HScriptInfos = cast {fileName: normFile, showLine: false};
 			var errStr:String = Printer.errorToString(e, false);
 			Iris.error(errStr, pos);
@@ -16825,6 +17075,7 @@ public var transitioning = false;
 		}
 		catch(e:Dynamic)
 		{
+			if (trackedDepth) { activePsychHScriptDepth--; trackedDepth = false; }
 			trace('[HScript] Failed to run $normFile: $e');
 			backend.DebugTrace.code('HS:INIT_ERR', normFile + ' -> ' + Std.string(e));
 		}
@@ -17024,7 +17275,10 @@ public var transitioning = false;
 				&& (script.vsliceExtendsClass == 'SongEvent' || script.vsliceExtendsClass == 'ScriptedSongEvent'))
 				continue;
 
-			var callValue = script.call(funcToCall, args);
+			var trackPsychCall:Bool = !script.isVSliceScript;
+			if (trackPsychCall) activePsychHScriptDepth++;
+			var callValue = try script.call(funcToCall, args) catch (eCall:Dynamic) { if (trackPsychCall) activePsychHScriptDepth--; throw eCall; };
+			if (trackPsychCall) activePsychHScriptDepth--;
 			if(callValue != null)
 			{
 				var myValue:Dynamic = callValue.returnValue;

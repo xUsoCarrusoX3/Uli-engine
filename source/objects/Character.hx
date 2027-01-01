@@ -552,6 +552,38 @@ class Character extends FlxSprite
 		_mirrorBasisReady = (idleW > 1.0);
 	}
 
+	public function normalizeOnlineSkinBaseOffsets(threshold:Float = 40.0):Bool
+	{
+		if (!onlineMirrorOffsets || isVSliceChar || isAnimateAtlas || !_mirrorBasisReady)
+			return false;
+		var baseOx:Float = _mirrorIdleOffX;
+		var baseOy:Float = _mirrorIdleOffY;
+		if (Math.abs(baseOx) <= threshold && Math.abs(baseOy) <= threshold)
+			return false;
+		var newOffsets:Map<String, Array<Dynamic>> = new Map();
+		for (k => arr in animOffsets)
+		{
+			if (arr != null && arr.length >= 2)
+				newOffsets.set(k, [Std.parseFloat(Std.string(arr[0])) - baseOx, Std.parseFloat(Std.string(arr[1])) - baseOy]);
+			else if (arr != null && arr.length == 1)
+				newOffsets.set(k, [Std.parseFloat(Std.string(arr[0])) - baseOx, -baseOy]);
+			else
+				newOffsets.set(k, arr);
+		}
+		animOffsets = newOffsets;
+		_mirrorIdleOffX = 0.0;
+		_mirrorIdleOffY = 0.0;
+		if (onlineEmoteHasCustomIdleOff)
+		{
+			onlineEmoteIdleOffX -= baseOx * onlineScaleRatio;
+			onlineEmoteIdleOffY -= baseOy * onlineScaleRatio;
+		}
+		var curAnim:String = getAnimationName();
+		if (curAnim != null && curAnim.length > 0 && hasAnimation(curAnim))
+			playAnim(curAnim, true);
+		return true;
+	}
+
 	public inline function shouldMirrorLeftRightAnims():Bool
 	{
 		return onlineMirrorOffsets && (flipX != _mirrorAuthoredFlipX);
@@ -988,7 +1020,10 @@ class Character extends FlxSprite
 
 		try
 		{
-			loadCharacterFile(vsliceCharJson != null ? vsliceCharJson : (_skinPsychJson != null ? _skinPsychJson : Json.parse(Paths.readText(path))));
+			var finalCharJson:Dynamic = vsliceCharJson != null ? vsliceCharJson : (_skinPsychJson != null ? _skinPsychJson : Json.parse(Paths.readText(path)));
+			if (vsliceCharJson == null && _skinPsychJson == null && backend.VSliceModCompat.isActive() && finalCharJson != null)
+				backend.VSliceModCompat.applyCharacterMergePatches(character, finalCharJson);
+			loadCharacterFile(finalCharJson);
 		}
 		catch(e:Dynamic)
 		{
@@ -1788,10 +1823,20 @@ class Character extends FlxSprite
 		}
 		if (vsliceNeneSpeaker != null)
 			vsliceNeneSpeaker.onDance();
+		if (debugMode || skipDance || (specialAnim && !force))
+			return;
 		if (vsliceScript != null && !_inVSliceDance)
 		{
 			var hs:Dynamic = vsliceScript;
-			if (Reflect.hasField(hs, 'exists') && hs.exists('dance'))
+			var hasDanceFn:Bool = false;
+			#if HSCRIPT_ALLOWED
+			if (Std.isOfType(vsliceScript, psychlua.HScript))
+				hasDanceFn = (cast vsliceScript : psychlua.HScript).exists('dance');
+			else
+			#end
+			if (Reflect.hasField(hs, 'exists'))
+				hasDanceFn = (hs.exists('dance') == true);
+			if (hasDanceFn)
 			{
 				_inVSliceDance = true;
 				try { hs.call('dance', [force == true]); } catch (_:Dynamic) {}
@@ -1799,20 +1844,17 @@ class Character extends FlxSprite
 				return;
 			}
 		}
-		if (!debugMode && !skipDance && (!specialAnim || force))
+		if (danceIdle)
 		{
-			if(danceIdle)
-			{
-				danced = !danced;
+			danced = !danced;
 
-				if (danced)
-					playAnim('danceRight' + idleSuffix, force);
-				else
-					playAnim('danceLeft' + idleSuffix, force);
-			}
-			else if(hasAnimation('idle' + idleSuffix))
-				playAnim('idle' + idleSuffix, force);
+			if (danced)
+				playAnim('danceRight' + idleSuffix, force);
+			else
+				playAnim('danceLeft' + idleSuffix, force);
 		}
+		else if (hasAnimation('idle' + idleSuffix))
+			playAnim('idle' + idleSuffix, force);
 	}
 
 	public function applyVSliceStageScale(stageScale:Float)
@@ -2258,30 +2300,56 @@ class Character extends FlxSprite
 		candidates.sort(function(a:String, b:String):Int return Reflect.compare(a, b));
 
 		var bestDance:String = null;
+		var bestDanceWithOff:String = null;
 		var bestIntro:String = null;
+		var bestIntroWithOff:String = null;
 		var bestNeutral:String = null;
+		var bestNeutralWithOff:String = null;
+		var bestHey:String = null;
+		var bestHeyWithOff:String = null;
 		var bestNonDeath:String = null;
 		for (animName in candidates)
 		{
 			var low = animName.toLowerCase();
 			if (low.startsWith('idle'))
 				return animName;
+			var off = animOffsets.get(animName);
+			var hasNonZeroOff:Bool = (off != null && off.length >= 2 && (off[0] != 0.0 || off[1] != 0.0));
 			var isDeath:Bool = low.contains('death');
 			var isEaster:Bool = low.contains('easter');
-			if (bestDance == null && !isDeath && !isEaster && low.contains('dance'))
-				bestDance = animName;
-			if (bestIntro == null && !isDeath && !isEaster && low.startsWith('intro'))
-				bestIntro = animName;
-			if (bestNeutral == null && !isDeath && !isEaster
-				&& !low.startsWith('hey') && !low.contains('burp') && !low.contains('cough')
+			if (!isDeath && !isEaster && low.contains('dance'))
+			{
+				if (bestDance == null) bestDance = animName;
+				if (bestDanceWithOff == null && hasNonZeroOff) bestDanceWithOff = animName;
+			}
+			if (!isDeath && !isEaster && low.startsWith('intro'))
+			{
+				if (bestIntro == null) bestIntro = animName;
+				if (bestIntroWithOff == null && hasNonZeroOff) bestIntroWithOff = animName;
+			}
+			if (!isDeath && !isEaster && low.startsWith('hey'))
+			{
+				if (bestHey == null) bestHey = animName;
+				if (bestHeyWithOff == null && hasNonZeroOff) bestHeyWithOff = animName;
+			}
+			if (!isDeath && !isEaster
+				&& !low.startsWith('hey') && !low.contains('cheer') && !low.contains('burp') && !low.contains('cough')
 				&& !low.contains('hurt') && !low.contains('miss') && !low.contains('hit') && !low.contains('dodge'))
-				bestNeutral = animName;
+			{
+				if (bestNeutral == null) bestNeutral = animName;
+				if (bestNeutralWithOff == null && hasNonZeroOff) bestNeutralWithOff = animName;
+			}
 			if (bestNonDeath == null && !isDeath)
 				bestNonDeath = animName;
 		}
+		if (bestDanceWithOff != null) return bestDanceWithOff;
+		if (bestIntroWithOff != null) return bestIntroWithOff;
+		if (bestNeutralWithOff != null) return bestNeutralWithOff;
+		if (bestHeyWithOff != null) return bestHeyWithOff;
 		if (bestDance != null) return bestDance;
 		if (bestIntro != null) return bestIntro;
 		if (bestNeutral != null) return bestNeutral;
+		if (bestHey != null) return bestHey;
 		return (bestNonDeath != null) ? bestNonDeath : candidates[0];
 	}
 
@@ -2452,8 +2520,14 @@ class Character extends FlxSprite
                 if (isAnimateAtlas) origin.set(0, 0);
                 @:privateAccess
                 {
-                        target.x = x;
-                        target.y = y;
+                        var padX:Float = (!isVSliceChar && !isAnimateAtlas && target == activeSecondaryAtlas)
+                                ? (vsliceProxyPadX * Math.abs(scale.x))
+                                : 0.0;
+                        var padY:Float = (!isVSliceChar && !isAnimateAtlas && target == activeSecondaryAtlas)
+                                ? (vsliceProxyPadY * Math.abs(scale.y))
+                                : 0.0;
+                        target.x = x + padX;
+                        target.y = y + padY;
                         target.cameras = cameras;
                         target.scrollFactor = scrollFactor;
                         target.scale = scale;

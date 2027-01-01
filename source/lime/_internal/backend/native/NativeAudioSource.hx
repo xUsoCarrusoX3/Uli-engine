@@ -41,6 +41,7 @@ class NativeAudioSource
 	private var position:Vector4;
 	private var samples:Int;
 	private var stream:Bool;
+	private var streamScratch:UInt8Array;
 	private var streamTimer:Timer;
 	private var timer:Timer;
 
@@ -82,6 +83,7 @@ class NativeAudioSource
 				}
 				buffers = null;
 			}
+			streamScratch = null;
 			handle = null;
 		}
 	}
@@ -204,7 +206,8 @@ class NativeAudioSource
 	{
 		#if lime_vorbis
 		if (vorbisFile == null || length <= 0) return null;
-		var buffer = new UInt8Array(length);
+		if (streamScratch == null || streamScratch.length < length)
+			streamScratch = new UInt8Array(length);
 		var read = 0;
 		var total = 0;
 		var readMax = 0;
@@ -215,7 +218,7 @@ class NativeAudioSource
 			if (readMax > length - total)
 				readMax = length - total;
 
-			read = vorbisFile.read(buffer.buffer, total, readMax);
+			read = vorbisFile.read(streamScratch.buffer, total, readMax);
 			if (read > 0)
 				total += read;
 			else if (read == 0)
@@ -225,7 +228,7 @@ class NativeAudioSource
 		}
 
 		if (total <= 0) return null;
-		return (total < length) ? buffer.subarray(0, total) : buffer;
+		return (total < streamScratch.length) ? streamScratch.subarray(0, total) : streamScratch;
 		#else
 		return null;
 		#end

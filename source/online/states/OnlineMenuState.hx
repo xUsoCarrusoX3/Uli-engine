@@ -539,14 +539,19 @@ class OnlineMenuState extends MusicBeatState
 		};
 		OnlineManager.onRoomJoined = function()
 		{
+			var _j0:Float = haxe.Timer.stamp();
 			_joiningLanAddr = '';
 			#if sys
 			LanDiscovery.stopScanning();
 			#end
+			var _j1:Float = haxe.Timer.stamp();
 			PsychUIInputText.focusOn = null;
 			flixel.addons.transition.FlxTransitionableState.skipNextTransIn = true;
 			flixel.addons.transition.FlxTransitionableState.skipNextTransOut = true;
 			MusicBeatState.switchState(new OnlineRoomState());
+			var _j2:Float = haxe.Timer.stamp();
+			if (Math.round((_j2 - _j0) * 1000) >= 15)
+				OnlineManager.logFreeze('ONL:JOIN_CB', 'stopScan=' + Math.round((_j1 - _j0) * 1000) + 'ms switch=' + Math.round((_j2 - _j1) * 1000) + 'ms');
 		};
 		OnlineManager.onErrorMessage = function(msg:String)
 		{
@@ -1171,10 +1176,11 @@ class OnlineMenuState extends MusicBeatState
 			0xAE141926, 0xCC222B3F, 0x46FFFFFF, 0x72FFFFFF, 0xFFF2F6FF, 14);
 		headerGroup.add(backBtn);
 
-		var titleOnline = makeHubText(leftSafeX + 114, _oy + 12, 220, 'Online Hub', 24, 0xFFF6F8FF, true, LEFT);
+		var titleOnline = makeHubText(leftSafeX + 114, _oy + 12, 220, tr('online_hub_title', 'Online Hub'), 24, 0xFFF6F8FF, true, LEFT);
 		headerGroup.add(titleOnline);
 
-		headerSubTxt = makeHubText(leftSafeX + 266, _oy + 19, 180, '', 13, 0xFF9AA7BD, true, LEFT);
+		var titleSubX:Float = leftSafeX + 114 + Math.min(220, Math.max(152, titleOnline.textField.textWidth + 14));
+		headerSubTxt = makeHubText(titleSubX, _oy + 19, 180, '', 13, 0xFF9AA7BD, true, LEFT);
 		headerSubTxt.visible = false;
 		headerGroup.add(headerSubTxt);
 
@@ -3689,8 +3695,12 @@ class OnlineMenuState extends MusicBeatState
 	var _lastBackdropW:Int = 0;
 	var _lastBackdropH:Int = 0;
 	var _statusTick:Float = 0;
+	var _dbgMenuLastEnd:Float = 0.0;
 	override function update(elapsed:Float)
 	{
+		var _dbgM0:Float = haxe.Timer.stamp();
+		var _dbgMOut:Int = (_dbgMenuLastEnd > 0.0) ? Math.round((_dbgM0 - _dbgMenuLastEnd) * 1000) : 0;
+		var _dbgMSup:Int = 0;
 		if (FlxG.width != _lastBackdropW || FlxG.height != _lastBackdropH)
 		{
 			_lastBackdropW = FlxG.width;
@@ -3747,6 +3757,7 @@ class OnlineMenuState extends MusicBeatState
 
 		if (subState == null && !backend.ui.GamepadUiCursor.isActive() && (FlxG.mouse.justMoved || FlxG.mouse.justPressed))
 			FlxG.mouse.visible = true;
+		var _dbgMSup0:Float = haxe.Timer.stamp();
 		var _prevUiBlocked:Bool = backend.ui.MiuixUI.inputBlocked;
 		if (subState != null) backend.ui.MiuixUI.inputBlocked = true;
 		try
@@ -3759,6 +3770,7 @@ class OnlineMenuState extends MusicBeatState
 			throw e;
 		}
 		backend.ui.MiuixUI.inputBlocked = _prevUiBlocked;
+		_dbgMSup = Math.round((haxe.Timer.stamp() - _dbgMSup0) * 1000);
 
 		// defer LAN scan, IP lookup and cache prune past frame 1 to avoid hitch
 		if (!_deferredNetStarted)
@@ -3911,6 +3923,11 @@ class OnlineMenuState extends MusicBeatState
 				MusicBeatState.switchState(new MainMenuState());
 			}
 		}
+		var _dbgMEnd:Float = haxe.Timer.stamp();
+		var _dbgMIn:Int = Math.round((_dbgMEnd - _dbgM0) * 1000);
+		if (_dbgMOut >= 80 || _dbgMIn >= 50)
+			OnlineManager.logFreeze('ONL:MENU_STALL', 'out=' + _dbgMOut + 'ms in=' + _dbgMIn + 'ms sup=' + _dbgMSup + ' sub=' + (subState != null) + ' tab=' + curTab);
+		_dbgMenuLastEnd = _dbgMEnd;
 	}
 
 	override function destroy()

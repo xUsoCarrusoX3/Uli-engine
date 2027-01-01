@@ -66,6 +66,18 @@ class ModsMenuState extends MusicBeatState
 	var filteredCenter:Int = 2;
 
 	var _lastControllerMode:Bool = false;
+	var _exiting:Bool = false;
+	#if mobile
+	var mobileBackBtn:mobile.TouchPillButton;
+	var _listScrollTrack:FlxSprite;
+	var _listScrollThumb:FlxSprite;
+	var _listSwipeActive:Bool = false;
+	var _listSwipeStartY:Float = 0;
+	var _listSwipeLastY:Float = 0;
+	var _listSwipeAccum:Float = 0;
+	var _listSwipeMoved:Bool = false;
+	var _listSwipeTapMod:Int = -1;
+	#end
 	var startMod:String = null;
 	var pendingExternalImport:Bool = false;
 	public function new(startMod:String = null, openExternalImport:Bool = false)
@@ -146,16 +158,8 @@ class ModsMenuState extends MusicBeatState
 		var mod:ModItem = modsGroup.members[curSelectedMod];
 		if(mod != null) bg.color = mod.bgColor;
 
-		// Keep Reload / Enable All / Disable All / Import Mod clear of mobile D-Pad and bottom edge
 		var buttonX:Float = bgList.x;
 		var buttonWidth = Std.int(bgList.width);
-		#if mobile
-		if (backend.WidescreenUtil.isWide() && bgList.x < 306)
-		{
-			buttonX = 306;
-			buttonWidth = Std.int(Math.max(200, (bgList.x + bgList.width) - buttonX));
-		}
-		#end
 		var buttonHeight = 44;
 
 		buttonReload = new MenuButton(buttonX, bgList.y + bgList.height + 10, buttonWidth, buttonHeight, Language.getPhrase('reload_button', 'RELOAD'), reload);
@@ -249,6 +253,11 @@ class ModsMenuState extends MusicBeatState
 			var txt = new FlxText(bgList.x + 15, bgList.y + 15, bgList.width - 30, Language.getPhrase('no_mods_found', "No Mods found."), 16);
 			txt.setFormat(Paths.font("vcr.ttf"), 16, FlxColor.WHITE);
 			add(txt);
+
+			#if mobile
+			mobileBackBtn = new mobile.TouchPillButton(FlxG.width - 144, 24, 120, 38, '← BACK', exitModsMenu, 0xFFE5484D, 15);
+			add(mobileBackBtn);
+			#end
 
 			FlxG.autoPause = false;
 			changeSelectedMod();
@@ -435,6 +444,22 @@ class ModsMenuState extends MusicBeatState
 		add(bgList);
 		add(modsGroup);
 
+		#if mobile
+		_listScrollTrack = new FlxSprite(bgList.x + bgList.width - 7, bgList.y + 8).makeGraphic(4, Std.int(bgList.height - 16), FlxColor.WHITE);
+		_listScrollTrack.alpha = 0.14;
+		_listScrollTrack.visible = false;
+		add(_listScrollTrack);
+
+		_listScrollThumb = new FlxSprite(bgList.x + bgList.width - 7, bgList.y + 8).makeGraphic(4, 1, 0xFFA9C2F5);
+		_listScrollThumb.origin.set(0, 0);
+		_listScrollThumb.alpha = 0.55;
+		_listScrollThumb.visible = false;
+		add(_listScrollThumb);
+
+		mobileBackBtn = new mobile.TouchPillButton(bgTitle.x + bgTitle.width - 136, bgTitle.y + 14, 120, 38, '← BACK', exitModsMenu, 0xFFE5484D, 15);
+		add(mobileBackBtn);
+		#end
+
 		// mod search bar tucked in the left area of bgButtons
 		var sbX:Float = bgButtons.x + 14;
 		var sbW = 250;
@@ -586,29 +611,17 @@ class ModsMenuState extends MusicBeatState
 			}
 		}
 
+		#if mobile
+		if (mobileBackBtn != null && mobileBackBtn.overlapsPointer())
+		{
+			super.update(elapsed);
+			return;
+		}
+		#end
+
 		if((controls.BACK #if android || FlxG.android.justReleased.BACK #end) && hoveringOnMods)
 		{
-			saveTxt();
-
-			FlxG.sound.play(Paths.sound('cancelMenu'));
-			if(waitingToRestart)
-			{
-				//MusicBeatState.switchState(new TitleState());
-				TitleState.initialized = false;
-				TitleState.closedState = false;
-				if (FlxG.sound.music != null) FlxG.sound.music.fadeOut(0.3);
-				if(FreeplayState.vocals != null)
-				{
-					FreeplayState.vocals.fadeOut(0.3);
-					FreeplayState.vocals = null;
-				}
-				FlxG.camera.fade(FlxColor.BLACK, 0.5, false, FlxG.resetGame, false);
-			}
-			else MusicBeatState.switchState(new MainMenuState());
-
-			persistentUpdate = false;
-			FlxG.autoPause = ClientPrefs.data.autoPause;
-			FlxG.mouse.visible = false;
+			exitModsMenu();
 			return;
 		}
 
@@ -638,7 +651,85 @@ class ModsMenuState extends MusicBeatState
 			var lastMode = hoveringOnMods;
 			if(modsList.all.length > 1)
 			{
-				if(FlxG.mouse.justPressed #if mobile && !mobile.TouchPad.isAnyPointerOver() #end)
+				#if mobile
+				if (FlxG.mouse.justPressed && bgList != null && FlxG.mouse.overlaps(bgList))
+				{
+					_listSwipeActive = true;
+					_listSwipeStartY = FlxG.mouse.y;
+					_listSwipeLastY = FlxG.mouse.y;
+					_listSwipeAccum = 0;
+					_listSwipeMoved = false;
+					_listSwipeTapMod = -1;
+					if (isSearchActive())
+					{
+						var fMin = Std.int(Math.max(0, filteredCenter - 2));
+						var fMax = Std.int(Math.min(filteredIndices.length - 1, Math.max(4, filteredCenter + 2)));
+						for (fi in fMin...(fMax + 1))
+						{
+							var realIdx:Int = filteredIndices[fi];
+							var mod = modsGroup.members[realIdx];
+							if (mod != null && mod.visible && FlxG.mouse.overlaps(mod))
+							{
+								_listSwipeTapMod = realIdx;
+								break;
+							}
+						}
+					}
+					else
+					{
+						for (i in centerMod-2...centerMod+3)
+						{
+							var mod = modsGroup.members[i];
+							if (mod != null && mod.visible && FlxG.mouse.overlaps(mod))
+							{
+								_listSwipeTapMod = i;
+								break;
+							}
+						}
+					}
+				}
+				if (_listSwipeActive)
+				{
+					if (FlxG.mouse.pressed)
+					{
+						var dy:Float = FlxG.mouse.y - _listSwipeLastY;
+						_listSwipeLastY = FlxG.mouse.y;
+						if (!_listSwipeMoved && Math.abs(FlxG.mouse.y - _listSwipeStartY) >= 16)
+							_listSwipeMoved = true;
+						if (_listSwipeMoved)
+						{
+							_listSwipeAccum += dy;
+							while (_listSwipeAccum <= -56)
+							{
+								_listSwipeAccum += 56;
+								scrollModList(1);
+							}
+							while (_listSwipeAccum >= 56)
+							{
+								_listSwipeAccum -= 56;
+								scrollModList(-1);
+							}
+						}
+					}
+					else
+					{
+						if (!_listSwipeMoved && _listSwipeTapMod >= 0 && _listSwipeTapMod < modsGroup.members.length)
+						{
+							hoveringOnMods = true;
+							var button = getButton();
+							button.ignoreCheck = button.onFocus = false;
+							curSelectedMod = _listSwipeTapMod;
+							changeSelectedMod();
+							gottaClickAgain = false;
+						}
+						_listSwipeActive = false;
+						_listSwipeMoved = false;
+						_listSwipeAccum = 0;
+						_listSwipeTapMod = -1;
+					}
+				}
+				#else
+				if(FlxG.mouse.justPressed)
 				{
 					var clickedMod = false;
 					if (isSearchActive())
@@ -688,6 +779,7 @@ class ModsMenuState extends MusicBeatState
 						gottaClickAgain = false;
 					}
 				}
+				#end
 
 				if(hoveringOnMods)
 				{
@@ -719,6 +811,7 @@ class ModsMenuState extends MusicBeatState
 						holdTime += elapsed;
 						if(holdTime > 0.5 && Math.floor(lastHoldTime * 8) != Math.floor(holdTime * 8)) changeSelectedMod(shiftMult * (controls.UI_UP ? -1 : 1));
 					}
+					#if !mobile
 					else if(!isSearchActive() && FlxG.mouse.pressed && !gottaClickAgain)
 					{
 						var curMod:ModItem = modsGroup.members[curSelectedMod];
@@ -773,6 +866,7 @@ class ModsMenuState extends MusicBeatState
 						holdingElapsed = 0;
 						updateItemPositions();
 					}
+					#end
 				}
 			}
 
@@ -1171,6 +1265,82 @@ class ModsMenuState extends MusicBeatState
 	}
 
 	var centerMod:Int = 2;
+	function exitModsMenu()
+	{
+		if (_exiting) return;
+		_exiting = true;
+		saveTxt();
+
+		FlxG.sound.play(Paths.sound('cancelMenu'));
+		if(waitingToRestart)
+		{
+			TitleState.initialized = false;
+			TitleState.closedState = false;
+			if (FlxG.sound.music != null) FlxG.sound.music.fadeOut(0.3);
+			if(FreeplayState.vocals != null)
+			{
+				FreeplayState.vocals.fadeOut(0.3);
+				FreeplayState.vocals = null;
+			}
+			FlxG.camera.fade(FlxColor.BLACK, 0.5, false, FlxG.resetGame, false);
+		}
+		else MusicBeatState.switchState(new MainMenuState());
+
+		persistentUpdate = false;
+		FlxG.autoPause = ClientPrefs.data.autoPause;
+		FlxG.mouse.visible = false;
+	}
+
+	#if mobile
+	function scrollModList(step:Int)
+	{
+		if (isSearchActive())
+		{
+			if (filteredIndices.length <= 5) return;
+			var maxC:Int = Std.int(Math.max(2, filteredIndices.length - 3));
+			var nextC:Int = Std.int(Math.max(2, Math.min(maxC, filteredCenter + step)));
+			if (nextC != filteredCenter)
+			{
+				filteredCenter = nextC;
+				updateItemPositions();
+			}
+		}
+		else
+		{
+			if (modsList.all.length <= 5) return;
+			var maxC:Int = Std.int(Math.max(2, modsList.all.length - 3));
+			var nextC:Int = Std.int(Math.max(2, Math.min(maxC, centerMod + step)));
+			if (nextC != centerMod)
+			{
+				centerMod = nextC;
+				updateItemPositions();
+			}
+		}
+	}
+
+	function updateListScrollbar()
+	{
+		if (_listScrollTrack == null || _listScrollThumb == null || bgList == null)
+			return;
+		var total:Int = isSearchActive() ? filteredIndices.length : modsList.all.length;
+		if (total <= 5)
+		{
+			_listScrollTrack.visible = false;
+			_listScrollThumb.visible = false;
+			return;
+		}
+		var curC:Int = isSearchActive() ? filteredCenter : centerMod;
+		var minVis:Float = Math.max(0, Math.min(curC - 2, total - 5));
+		var trackH:Float = bgList.height - 16;
+		var thumbH:Float = Math.max(32, Math.round(trackH * (5.0 / total)));
+		var ratio:Float = minVis / (total - 5);
+		_listScrollTrack.visible = true;
+		_listScrollThumb.visible = true;
+		_listScrollThumb.scale.set(1, thumbH);
+		_listScrollThumb.y = bgList.y + 8 + ratio * (trackH - thumbH);
+	}
+	#end
+
 	function updateItemPositions()
 	{
 		if (isSearchActive())
@@ -1178,7 +1348,11 @@ class ModsMenuState extends MusicBeatState
 			for (mod in modsGroup.members)
 				if (mod != null) { mod.visible = false; mod.selectBg.visible = false; }
 
-			if (filteredIndices.length == 0) return;
+			if (filteredIndices.length == 0)
+			{
+				#if mobile updateListScrollbar(); #end
+				return;
+			}
 			var maxVis = Std.int(Math.min(filteredIndices.length - 1, Math.max(4, filteredCenter + 2)));
 			var minVis = Std.int(Math.max(0, Math.min(filteredCenter - 2, maxVis - 4)));
 			for (fi in minVis...(maxVis + 1))
@@ -1192,6 +1366,7 @@ class ModsMenuState extends MusicBeatState
 				mod.alpha = (realIdx == curSelectedMod) ? 1.0 : 0.6;
 				mod.selectBg.visible = (realIdx == curSelectedMod && hoveringOnMods);
 			}
+			#if mobile updateListScrollbar(); #end
 			return;
 		}
 
@@ -1213,6 +1388,7 @@ class ModsMenuState extends MusicBeatState
 			if(i == curSelectedMod) mod.alpha = 1;
 			mod.selectBg.visible = (i == curSelectedMod && hoveringOnMods);
 		}
+		#if mobile updateListScrollbar(); #end
 	}
 
 	var waitingToRestart:Bool = false;

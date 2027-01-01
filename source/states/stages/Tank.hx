@@ -18,6 +18,7 @@ class Tank extends BaseStage
 	var erectRando:FlxAnimate;
 	var erectBricks:BGSprite;
 	var _playedStressPicoEnd:Bool = false;
+	var _endCutsceneSnd:FlxSound = null;
 
 	override function create()
 	{
@@ -204,17 +205,27 @@ class Tank extends BaseStage
 		bgFade.cameras = [camOther];
 		add(bgFade);
 
-		var tx:Float = (dad != null) ? (dad.getMidpoint().x + 320) : 640;
-		var ty:Float = (dad != null) ? (dad.getMidpoint().y - 70) : 360;
+		var tx:Float = (dad != null)
+			? (dad.x + (dad.vsliceHitboxWidth > 0 ? dad.vsliceHitboxWidth : dad.width) * 0.5 + (dad.cameraPosition != null && dad.cameraPosition.length > 0 ? dad.cameraPosition[0] : 0) + 320)
+			: 640;
+		var ty:Float = (dad != null)
+			? (dad.y + (dad.vsliceHitboxHeight > 0 ? dad.vsliceHitboxHeight : dad.height) * 0.5 + (dad.cameraPosition != null && dad.cameraPosition.length > 1 ? dad.cameraPosition[1] : 0) - 70)
+			: 360;
+		game.cameraSpeed = 10;
 		FlxTween.tween(camFollow, {x: tx, y: ty}, 2.8, {ease: FlxEase.expoOut});
 		FlxTween.tween(FlxG.camera, {zoom: 0.65}, 2.0, {ease: FlxEase.expoOut});
 
+		if (tankmanRim != null)
+			tankmanRim.useAltMask = false;
 		if (dad != null && dad.hasAnimation('stressPicoEnding'))
 			dad.playAnim('stressPicoEnding', true);
 		try
 		{
 			var endSnd = Paths.sound('erect/endCutscene');
-			if (endSnd != null) FlxG.sound.play(endSnd, 1.0);
+			if (endSnd != null)
+			{
+				_endCutsceneSnd = FlxG.sound.play(endSnd, 1.0);
+			}
 		}
 		catch (_:Dynamic) {}
 
@@ -230,6 +241,16 @@ class Tank extends BaseStage
 			inCutscene = false;
 			endSong();
 		});
+	}
+
+	override function destroy()
+	{
+		if (_endCutsceneSnd != null)
+		{
+			try { _endCutsceneSnd.stop(); } catch (_:Dynamic) {}
+			_endCutsceneSnd = null;
+		}
+		super.destroy();
 	}
 	override function createPost()
 	{

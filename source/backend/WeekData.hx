@@ -146,6 +146,8 @@ class WeekData {
 			{
 				buf.add(','); buf.add(fastStatStamp(mDir + 'data/levels'));
 				buf.add(','); buf.add(fastStatStamp(mDir + 'shared/data/levels'));
+				buf.add(','); buf.add(fastStatStamp(mDir + 'ui/story-mode/levels'));
+				buf.add(','); buf.add(fastStatStamp(mDir + 'gameplay/songs'));
 			}
 			if (ClientPrefs.data.codenameModsCompatible)
 			{

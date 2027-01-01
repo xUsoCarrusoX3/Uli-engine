@@ -324,7 +324,9 @@ class MusicBeatState extends FlxState
 			|| Std.isOfType(this, online.states.OnlineRoomState)
 			|| Std.isOfType(this, online.states.OnlineResultsState)
 			|| Std.isOfType(this, states.LoadingState)
-			|| Std.isOfType(this, states.MainMenuState);
+			|| Std.isOfType(this, states.MainMenuState)
+			|| Std.isOfType(this, states.ModsMenuState)
+			|| Std.isOfType(this, online.states.GameBananaBrowserState);
 		if (!Std.isOfType(this, states.PlayState) && !isEditorState)
 		{
 			touchPad = new mobile.TouchPad();

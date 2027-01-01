@@ -234,7 +234,7 @@ class OnlineConfirmSubState extends MusicBeatSubstate
 			FlxG.sound.play(Paths.sound('scrollMenu'), 0.5);
 			syncFocusVisuals();
 		}
-		else if (controls.BACK #if android || FlxG.android.justReleased.BACK #end)
+		else if (!Controls.isBackSuppressed() && (controls.BACK #if android || FlxG.android.justReleased.BACK #end))
 		{
 			finish(false);
 		}

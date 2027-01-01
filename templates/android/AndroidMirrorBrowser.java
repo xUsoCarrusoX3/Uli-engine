@@ -61,6 +61,8 @@ public class AndroidMirrorBrowser {
 	private static volatile String sFile = "";
 	private static volatile String sPath = "";
 	private static volatile String sError = "";
+	private static volatile String sDownloadUrl = "";
+	private static volatile String sSourceUrl = "";
 	private static volatile long sGot = 0L;
 	private static volatile long sTotal = 0L;
 	private static volatile int sSessionGen = 0;
@@ -116,6 +118,8 @@ public class AndroidMirrorBrowser {
 			}
 		});
 		setStatus("idle", "", "", "", 0L, 0L);
+		sDownloadUrl = "";
+		sSourceUrl = "";
 	}
 
 	public static String pollStatusJson() {
@@ -126,9 +130,13 @@ public class AndroidMirrorBrowser {
 			sb.append(",\"file\":\"").append(jsonEsc(sFile)).append("\"");
 			sb.append(",\"got\":").append(sGot);
 			sb.append(",\"total\":").append(sTotal);
+			sb.append(",\"downloadUrl\":\"").append(jsonEsc(sDownloadUrl)).append("\"");
+			sb.append(",\"sourceUrl\":\"").append(jsonEsc(sSourceUrl)).append("\"");
 		} else if ("done".equals(st)) {
 			sb.append(",\"file\":\"").append(jsonEsc(sFile)).append("\"");
 			sb.append(",\"path\":\"").append(jsonEsc(sPath)).append("\"");
+			sb.append(",\"downloadUrl\":\"").append(jsonEsc(sDownloadUrl)).append("\"");
+			sb.append(",\"sourceUrl\":\"").append(jsonEsc(sSourceUrl)).append("\"");
 		} else if ("error".equals(st)) {
 			sb.append(",\"msg\":\"").append(jsonEsc(sError)).append("\"");
 		}
@@ -365,6 +373,12 @@ public class AndroidMirrorBrowser {
 					Log.i(TAG, "nav blocked popunder host=" + safeHost(url));
 					return true;
 				}
+				if (isSameSite(url, startUrl)) {
+					String pathLow = url.toLowerCase(Locale.ROOT);
+					if (pathLow.contains("/dl/") || pathLow.contains("/download")) {
+						sSourceUrl = sanitizeHttpUrl(url);
+					}
+				}
 				return false;
 			}
 		});
@@ -396,6 +410,10 @@ public class AndroidMirrorBrowser {
 				if (referer == null) referer = startUrl;
 
 				// Close WebView immediately so the download continues natively inside Uli Engine.
+				sDownloadUrl = cleanDl;
+				if (sSourceUrl.isEmpty() && isSameSite(referer, startUrl)) {
+					sSourceUrl = sanitizeHttpUrl(referer);
+				}
 				setStatus("downloading", safeName, "", "", 0L, Math.max(0L, contentLength));
 				dismissDialogOnMain();
 				startStreamDownload(cleanDl, safeName, downloadDir, cookies, userAgent, referer, contentLength, gen);
@@ -729,8 +747,7 @@ public class AndroidMirrorBrowser {
 	private static boolean isSupportedArchive(String fileName) {
 		if (fileName == null) return false;
 		String low = fileName.toLowerCase(Locale.ROOT).trim();
-		if (low.endsWith(".7z")) return false;
-		return low.endsWith(".zip") || low.endsWith(".tar") || low.endsWith(".tgz") || low.endsWith(".tar.gz") || low.endsWith(".rar");
+		return low.endsWith(".zip") || low.endsWith(".7z") || low.endsWith(".tar") || low.endsWith(".tgz") || low.endsWith(".tar.gz") || low.endsWith(".rar");
 	}
 
 	private static String jsonEsc(String s) {

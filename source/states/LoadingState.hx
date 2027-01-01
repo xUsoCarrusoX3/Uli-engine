@@ -855,6 +855,7 @@ class LoadingState extends MusicBeatState
 	var cancelLoadHint:FlxText;
 	static inline final CANCEL_SHADOW_PAD:Int = 16;
 	var _cancelTriggered:Bool = false;
+	var _cancelConfirmOpen:Bool = false;
 	var _loadingBgSprite:FlxSprite = null;
 	var _loadingOverlaySprites:Array<FlxSprite> = [];
 	var _loadingAmbientSprite:FlxSprite = null;
@@ -1643,6 +1644,35 @@ class LoadingState extends MusicBeatState
 		add(cancelLoadBtn);
 	}
 
+	function requestCancelLoading()
+	{
+		if (transitioning || _cancelTriggered || _exitCurtainActive || _cancelConfirmOpen || subState != null) return;
+		if (!online.OnlineManager.isInMatch())
+		{
+			cancelLoading();
+			return;
+		}
+		if (_cancelBgHover != null) _cancelBgHover.alpha = 0;
+		if (_cancelBgNormal != null) _cancelBgNormal.alpha = 1.0;
+		_cancelHoverAlpha = 0.0;
+		_cancelWasHover = false;
+		FlxG.sound.play(Paths.sound('scrollMenu'), 0.55);
+		Controls.suppressBack(0.22);
+		_cancelConfirmOpen = true;
+		openSubState(new online.substates.OnlineConfirmSubState(
+			Language.getPhrase('loading_cancel_online_title', 'Cancel Match?'),
+			Language.getPhrase('loading_cancel_online_body', 'The multiplayer match is still loading. If you leave now, you will return to the lobby and miss this song.'),
+			Language.getPhrase('loading_cancel_online_confirm', 'Leave Match'),
+			function(leave:Bool)
+			{
+				_cancelConfirmOpen = false;
+				if (leave) cancelLoading();
+			},
+			Language.getPhrase('loading_cancel_online_stay', 'Keep Loading'),
+			true
+		));
+	}
+
 	function cancelLoading()
 	{
 		if (transitioning || _cancelTriggered || _exitCurtainActive) return;
@@ -1713,6 +1743,11 @@ class LoadingState extends MusicBeatState
 	function abortOnlineLoadingToLobby()
 	{
 		if (transitioning || _cancelTriggered) return;
+		if (_cancelConfirmOpen || subState != null)
+		{
+			_cancelConfirmOpen = false;
+			closeSubState();
+		}
 		_pendingDefaultExitFade = false;
 		_cancelTriggered = true;
 		transitioning = true;
@@ -1982,24 +2017,27 @@ class LoadingState extends MusicBeatState
 
 		if (!transitioning)
 		{
-			if (cancelLoadBtn != null && cancelLoadBtn.active && cancelLoadBtn.visible)
+			if (subState == null && !_cancelConfirmOpen)
 			{
-				var hovCancel:Bool = FlxG.mouse.overlaps(cancelLoadBtn);
-				var targetHovA:Float = hovCancel ? 1.0 : 0.0;
-				_cancelHoverAlpha += (targetHovA - _cancelHoverAlpha) * Math.min(1.0, elapsed * 14.0);
-				if (_cancelBgHover != null) _cancelBgHover.alpha = _cancelHoverAlpha;
-				if (_cancelBgNormal != null) _cancelBgNormal.alpha = 1.0 - _cancelHoverAlpha * 0.65;
-				if (hovCancel && FlxG.mouse.justPressed)
+				if (cancelLoadBtn != null && cancelLoadBtn.active && cancelLoadBtn.visible)
 				{
-					cancelLoading();
+					var hovCancel:Bool = FlxG.mouse.overlaps(cancelLoadBtn);
+					var targetHovA:Float = hovCancel ? 1.0 : 0.0;
+					_cancelHoverAlpha += (targetHovA - _cancelHoverAlpha) * Math.min(1.0, elapsed * 14.0);
+					if (_cancelBgHover != null) _cancelBgHover.alpha = _cancelHoverAlpha;
+					if (_cancelBgNormal != null) _cancelBgNormal.alpha = 1.0 - _cancelHoverAlpha * 0.65;
+					if (hovCancel && FlxG.mouse.justPressed)
+					{
+						requestCancelLoading();
+						return;
+					}
+					_cancelWasHover = hovCancel;
+				}
+				if (!Controls.isBackSuppressed() && (FlxG.keys.justPressed.ESCAPE || controls.BACK #if android || FlxG.android.justReleased.BACK #end))
+				{
+					requestCancelLoading();
 					return;
 				}
-				_cancelWasHover = hovCancel;
-			}
-			if (FlxG.keys.justPressed.ESCAPE || controls.BACK #if android || FlxG.android.justReleased.BACK #end)
-			{
-				cancelLoading();
-				return;
 			}
 			if (freeplayMode)
 			{
@@ -2104,6 +2142,11 @@ class LoadingState extends MusicBeatState
 								{
 									curPercent = 1;
 									_exitCurtainActive = true;
+									if (_cancelConfirmOpen || subState != null)
+									{
+										_cancelConfirmOpen = false;
+										closeSubState();
+									}
 									if (cancelLoadBtn != null) cancelLoadBtn.active = false;
 									if (_cancelShadow != null) _cancelShadow.visible = false;
 									if (uliExitCurtain != null)
@@ -2144,6 +2187,11 @@ class LoadingState extends MusicBeatState
 							_readyFramesRendered++;
 							if (_readyFramesRendered >= 3)
 							{
+								if (_cancelConfirmOpen || subState != null)
+								{
+									_cancelConfirmOpen = false;
+									closeSubState();
+								}
 								if (benchAutoExit && Sys.getEnv('ULI_BENCH_ENTER') != '1')
 								{
 									backend.DebugTrace.code('LD:BENCH_DONE', 'exit=0');

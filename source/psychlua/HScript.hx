@@ -1110,6 +1110,8 @@ class HScript extends Iris
 			set('Bopper', backend.VSliceModCompat.VSliceSprite);
 			set('FlxPoint', backend.VSliceModCompat.VSliceFlxPoint);
 			set('FlxTweenUtil', backend.VSliceModCompat.VSliceFlxTweenUtil);
+			set('FunkinTween', backend.VSliceModCompat.VSliceFunkinTween);
+			set('FunkinVarTween', flixel.tweens.FlxTween);
 			set('Scoring', backend.VSliceModCompat.VSliceScoring);
 			set('FullScreenScaleMode', backend.VSliceModCompat.VSliceFullScreenScaleMode);
 			set('FSSM', backend.VSliceModCompat.VSliceFullScreenScaleMode);
@@ -1227,7 +1229,8 @@ class HScript extends Iris
 			set('StoryMenuState', states.StoryMenuState);
 			set('Highscore', backend.VSliceModCompat.VSliceHighscore);
 			set('VideoCutscene', backend.VSliceModCompat.VSliceVideoCutscene);
-			set('CutsceneType', { STARTING: 0, ENDING: 1, MIDSONG: 2 });
+			set('CutsceneType', { STARTING: 0, ENDING: 1, MIDSONG: 2, VIDEO: 3, DIALOGUE: 4 });
+			set('CutsceneQueue', backend.VSliceModCompat.VSliceCutsceneQueue);
 			set('PlayStatePlaylist', {
 				isStoryMode: PlayState.isStoryMode,
 				campaignScore: PlayState.campaignScore,
@@ -1324,8 +1327,58 @@ class HScript extends Iris
 				vibrateByPreset: function(?p:Dynamic):Void {},
 				increasingVibrate: function(?a:Dynamic, ?b:Dynamic, ?c:Dynamic):Void {}
 			});
+			set('HapticsMode', { NONE: 0, NOTES_ONLY: 1, ALL: 2 });
 			set('TouchUtil', backend.VSliceModCompat.VSliceTouchUtil);
 			set('WindowUtil', backend.VSliceModCompat.VSliceWindowUtil);
+			set('PlatformUtil', {
+				detectHostPlatform: function():String {
+					#if android return 'ANDROID';
+					#elseif ios return 'IOS';
+					#elseif windows return 'WINDOWS';
+					#elseif mac return 'MACOS';
+					#elseif linux return 'LINUX';
+					#else return 'UNKNOWN';
+					#end
+				}
+			});
+			set('CharacterRegistry', backend.VSliceModCompat.VSliceCharacterRegistry);
+			set('MathUtil', {
+				lerp: function(base:Float, target:Float, progress:Float):Float return base + progress * (target - base),
+				coolLerp: function(base:Float, target:Float, ratio:Float):Float return base + (1 - Math.exp(-flixel.FlxG.elapsed * ratio * 60)) * (target - base),
+				smoothLerp: function(current:Float, target:Float, elapsed:Float, duration:Float, ?precision:Float = 0.01):Float {
+					if (duration <= 0) return target;
+					var p:Float = (precision != null && precision > 0) ? precision : 0.01;
+					return target + (current - target) * Math.exp(-elapsed * (-Math.log(p) / duration));
+				},
+				clamp: function(v:Float, minV:Float, maxV:Float):Float return (v < minV) ? minV : ((v > maxV) ? maxV : v),
+				snap: function(v:Float, grid:Float):Float return (grid == 0) ? v : Math.round(v / grid) * grid,
+				remapToRange: function(v:Float, start1:Float, stop1:Float, start2:Float, stop2:Float):Float return (stop1 == start1) ? start2 : (start2 + (stop2 - start2) * ((v - start1) / (stop1 - start1))),
+				floor: Math.floor,
+				round: Math.round,
+				ceil: Math.ceil,
+				abs: Math.abs,
+				sin: Math.sin,
+				cos: Math.cos,
+				min: Math.min,
+				max: Math.max
+			});
+			set('funkin', {
+				assets: {
+					Paths: backend.VSliceModCompat.VSlicePaths,
+					Assets: backend.VSliceModCompat.VSliceAssets
+				},
+				audio: {
+					FunkinSound: backend.VSliceModCompat.VSliceFunkinSound
+				},
+				data: {
+					character: {
+						CharacterRegistry: backend.VSliceModCompat.VSliceCharacterRegistry
+					}
+				},
+				util: {
+					WindowUtil: backend.VSliceModCompat.VSliceWindowUtil
+				}
+			});
 			set('ControlsHandler', {
 				usingExternalInputDevice: #if mobile false #else true #end
 			});
@@ -1336,16 +1389,32 @@ class HScript extends Iris
 				framerate: ClientPrefs.data.framerate,
 				naughtyness: true,
 				subtitles: true,
-				controlsScheme: 'Arrows'
+				controlsScheme: 'Arrows',
+				hapticsMode: 0
 			});
 			set('getNamedProp', function(name:String) {
-				return (PlayState.instance != null && PlayState.instance.variables != null) ? PlayState.instance.variables.get(name) : null;
+				var propRes:Dynamic = (PlayState.instance != null && PlayState.instance.variables != null) ? PlayState.instance.variables.get(name) : null;
+				if (propRes == null && name != null && name.length > 0)
+					backend.DebugTrace.code('VS:PROP_MISS', 'name=' + name);
+				return propRes;
 			});
 			set('getDad', function() return PlayState.instance != null ? PlayState.instance.dad : null);
 			set('getOpponent', function() return PlayState.instance != null ? PlayState.instance.dad : null);
 			set('getBoyfriend', function() return PlayState.instance != null ? PlayState.instance.boyfriend : null);
 			set('getPlayer', function() return PlayState.instance != null ? PlayState.instance.boyfriend : null);
 			set('getGirlfriend', function() return PlayState.instance != null ? PlayState.instance.gf : null);
+			set('addCharacter', function(charObj:Dynamic, ?charType:Int = 0) {
+				var stg = backend.VSliceModCompat.activeRawStageId != null ? backend.VSliceModCompat.activeRawStageId : states.PlayState.curStage;
+				var proxy = backend.VSliceModCompat.getStageProxy(stg);
+				if (proxy != null)
+					proxy.addCharacter(charObj, charType != null ? charType : 0);
+			});
+			set('__vsliceSuperAddCharacter', function(charObj:Dynamic, ?charType:Int = 0) {
+				var stg = backend.VSliceModCompat.activeRawStageId != null ? backend.VSliceModCompat.activeRawStageId : states.PlayState.curStage;
+				var proxy = backend.VSliceModCompat.getStageProxy(stg);
+				if (proxy != null)
+					proxy.addCharacter(charObj, charType != null ? charType : 0);
+			});
 			set('characters', backend.VSliceModCompat.getStageCharactersMap());
 			set('refresh', function() {
 				if (PlayState.instance != null)
@@ -1448,9 +1517,59 @@ class HScript extends Iris
 				vibrateByPreset: function(?p:Dynamic):Void {},
 				increasingVibrate: function(?a:Dynamic, ?b:Dynamic, ?c:Dynamic):Void {}
 			});
+			set('HapticsMode', { NONE: 0, NOTES_ONLY: 1, ALL: 2 });
 			set('TouchUtil', backend.VSliceModCompat.VSliceTouchUtil);
 			set('WindowUtil', backend.VSliceModCompat.VSliceWindowUtil);
-			set('Preferences', { zoomCamera: true });
+			set('PlatformUtil', {
+				detectHostPlatform: function():String {
+					#if android return 'ANDROID';
+					#elseif ios return 'IOS';
+					#elseif windows return 'WINDOWS';
+					#elseif mac return 'MACOS';
+					#elseif linux return 'LINUX';
+					#else return 'UNKNOWN';
+					#end
+				}
+			});
+			set('CharacterRegistry', backend.VSliceModCompat.VSliceCharacterRegistry);
+			set('MathUtil', {
+				lerp: function(base:Float, target:Float, progress:Float):Float return base + progress * (target - base),
+				coolLerp: function(base:Float, target:Float, ratio:Float):Float return base + (1 - Math.exp(-flixel.FlxG.elapsed * ratio * 60)) * (target - base),
+				smoothLerp: function(current:Float, target:Float, elapsed:Float, duration:Float, ?precision:Float = 0.01):Float {
+					if (duration <= 0) return target;
+					var p:Float = (precision != null && precision > 0) ? precision : 0.01;
+					return target + (current - target) * Math.exp(-elapsed * (-Math.log(p) / duration));
+				},
+				clamp: function(v:Float, minV:Float, maxV:Float):Float return (v < minV) ? minV : ((v > maxV) ? maxV : v),
+				snap: function(v:Float, grid:Float):Float return (grid == 0) ? v : Math.round(v / grid) * grid,
+				remapToRange: function(v:Float, start1:Float, stop1:Float, start2:Float, stop2:Float):Float return (stop1 == start1) ? start2 : (start2 + (stop2 - start2) * ((v - start1) / (stop1 - start1))),
+				floor: Math.floor,
+				round: Math.round,
+				ceil: Math.ceil,
+				abs: Math.abs,
+				sin: Math.sin,
+				cos: Math.cos,
+				min: Math.min,
+				max: Math.max
+			});
+			set('funkin', {
+				assets: {
+					Paths: backend.VSliceModCompat.VSlicePaths,
+					Assets: backend.VSliceModCompat.VSliceAssets
+				},
+				audio: {
+					FunkinSound: backend.VSliceModCompat.VSliceFunkinSound
+				},
+				data: {
+					character: {
+						CharacterRegistry: backend.VSliceModCompat.VSliceCharacterRegistry
+					}
+				},
+				util: {
+					WindowUtil: backend.VSliceModCompat.VSliceWindowUtil
+				}
+			});
+			set('Preferences', { zoomCamera: true, hapticsMode: 0 });
 		}
 		#if (!flash && sys)
 		set('FlxRuntimeShader', shaders.ErrorHandledShader.CompatRuntimeShader);
@@ -1798,7 +1917,8 @@ class HScript extends Iris
 		switch (libName)
 		{
 			case 'Reflect': if (isVSlice && backend.VSliceModCompat.isActive()) return backend.VSliceModCompat.VSliceReflect;
-			case 'CutsceneType': if (isVSlice && backend.VSliceModCompat.isActive()) return { STARTING: 0, ENDING: 1, MIDSONG: 2 };
+			case 'CutsceneType': if (isVSlice && backend.VSliceModCompat.isActive()) return { STARTING: 0, ENDING: 1, MIDSONG: 2, VIDEO: 3, DIALOGUE: 4 };
+			case 'CutsceneQueue': if (isVSlice && backend.VSliceModCompat.isActive()) return backend.VSliceModCompat.VSliceCutsceneQueue;
 			case 'ErrorHandledRuntimeShader': return shaders.ErrorHandledShader.ErrorHandledRuntimeShader;
 			case 'CompatRuntimeShader': return shaders.ErrorHandledShader.CompatRuntimeShader;
 			case 'ErrorHandledShader': return shaders.ErrorHandledShader;
@@ -2145,8 +2265,8 @@ class CustomFlxColor {
 	public static function fromInt(Value:Int):Int 
 		return cast FlxColor.fromInt(Value);
 
-	public static function fromRGB(Red:Int, Green:Int, Blue:Int, Alpha:Int = 255):Int
-		return cast FlxColor.fromRGB(Red, Green, Blue, Alpha);
+	public static function fromRGB(Red:Float, Green:Float, Blue:Float, Alpha:Float = 255):Int
+		return cast FlxColor.fromRGB(Std.int(Red), Std.int(Green), Std.int(Blue), Std.int(Alpha));
 
 	public static function fromRGBFloat(Red:Float, Green:Float, Blue:Float, Alpha:Float = 1):Int
 		return cast FlxColor.fromRGBFloat(Red, Green, Blue, Alpha);
@@ -3072,6 +3192,10 @@ class CustomInterp extends crowplexus.hscript.Interp
 			if (f == 'gamepadBinds') return ClientPrefs.gamepadBinds;
 		}
 
+		// hxcpp Reflect.field(String, 'fromCharCode') returns null; expose static helper directly
+		if (o == String && f == 'fromCharCode')
+			return function(code:Int):String return String.fromCharCode(code);
+
 		if (isVSliceInterp && f == 'isDownscroll') return ClientPrefs.data.downScroll;
 
 		if (!isVSliceInterp && f == 'noteData' && states.PlayState.instance != null && states.PlayState.instance.isPortedMultikey && Std.isOfType(o, objects.Note))
@@ -3411,6 +3535,7 @@ class CustomInterp extends crowplexus.hscript.Interp
 						return states.PlayState.instance.variables.exists('_vslice_isInCountdown') ? states.PlayState.instance.variables.get('_vslice_isInCountdown') : false;
 					return false;
 				}
+				if (f == 'cutscenePlayer') return backend.VSliceModCompat.VSliceCutscenePlayer.instance;
 				if (f == 'isInCutscene')
 					return states.PlayState.instance != null ? states.PlayState.instance.inCutscene : false;
 				if (f == 'currentChart')
@@ -3789,7 +3914,14 @@ class CustomInterp extends crowplexus.hscript.Interp
 						return p;
 					}
 				}
-				if (f == 'scrollSpeed') return states.PlayState.instance != null ? states.PlayState.instance.songSpeed : 1.0;
+				if (f == 'scrollSpeed')
+				{
+					var psSpd = states.PlayState.instance;
+					if (psSpd == null) return 1.0;
+					if (o == psSpd.opponentStrums) return psSpd.getSideSongSpeed(false);
+					if (o == psSpd.playerStrums) return psSpd.getSideSongSpeed(true);
+					return psSpd.songSpeed;
+				}
 				if (f == 'isPlayer' && states.PlayState.instance != null)
 				{
 					if (o == states.PlayState.instance.opponentStrums) return false;
@@ -4217,6 +4349,17 @@ class CustomInterp extends crowplexus.hscript.Interp
 					return chObj.danced;
 				if (f == 'characterId' || f == 'characterName')
 					return chObj.curCharacter;
+				if (f == 'characterType')
+				{
+					var ps = states.PlayState.instance;
+					if (ps != null)
+					{
+						if (chObj == ps.boyfriend) return 0;
+						if (chObj == ps.dad) return 1;
+						if (chObj == ps.gf) return 2;
+					}
+					return chObj.isPlayer ? 0 : 1;
+				}
 				if (f == 'library')
 					return new backend.VSliceModCompat.VSliceAnimateLibraryShim(chObj);
 				if (f == 'getHealthIconId')
@@ -4638,8 +4781,17 @@ class CustomInterp extends crowplexus.hscript.Interp
 				}
 				if (f == 'scrollSpeed')
 				{
-					if (states.PlayState.instance != null)
-						states.PlayState.instance.songSpeed = cast v;
+					var psSpd = states.PlayState.instance;
+					if (psSpd != null)
+					{
+						var spd:Float = Std.parseFloat(Std.string(v));
+						if (!Math.isNaN(spd) && spd > 0 && !psSpd.isOnlineModchartLocked())
+						{
+							if (o == psSpd.opponentStrums) psSpd._vsliceOppScrollSpeed = spd;
+							else if (o == psSpd.playerStrums) psSpd._vslicePlrScrollSpeed = spd;
+							else psSpd.songSpeed = spd;
+						}
+					}
 					return v;
 				}
 				if ((f == 'x' || f == 'y') && !hasObjectField(o, f))
@@ -5123,9 +5275,13 @@ class CustomInterp extends crowplexus.hscript.Interp
 		if (f == 'scrollSpeed' && Std.isOfType(o, flixel.group.FlxGroup.FlxTypedGroup) && states.PlayState.instance != null
 			&& (o == states.PlayState.instance.playerStrums || o == states.PlayState.instance.opponentStrums))
 		{
+			var psSpd = states.PlayState.instance;
 			var spd:Float = Std.parseFloat(Std.string(v));
-			if (!Math.isNaN(spd) && spd > 0)
-				states.PlayState.instance.songSpeed = spd;
+			if (!Math.isNaN(spd) && spd > 0 && !psSpd.isOnlineModchartLocked())
+			{
+				if (o == psSpd.opponentStrums) psSpd._vsliceOppScrollSpeed = spd;
+				else psSpd._vslicePlrScrollSpeed = spd;
+			}
 			return v;
 		}
 
@@ -5458,6 +5614,11 @@ class CustomInterp extends crowplexus.hscript.Interp
 			var pxY:Int = (args != null && args.length > 1 && args[1] != null) ? Std.int(args[1]) : 0;
 			return Paths.readBitmapPixel(bmpPx, pxX, pxY, funcToRun == 'getPixel32');
 		}
+		if (o == String && funcToRun == 'fromCharCode')
+		{
+			if (args == null || args.length < 1 || args[0] == null) return '';
+			return String.fromCharCode(Std.int(args[0]));
+		}
 		if (o == StringTools)
 		{
 			if (funcToRun == 'contains')
@@ -5668,13 +5829,61 @@ class CustomInterp extends crowplexus.hscript.Interp
 		}
 		if (isVSliceInterp && backend.VSliceModCompat.isActive() && o == flixel.util.FlxTimer && funcToRun == 'wait' && args != null && args.length >= 2)
 		{
+			var _vsRateW:Float = (states.PlayState.instance != null && !states.PlayState.instance.isOnlineMatch() && states.PlayState.instance.playbackRate > 0.01) ? states.PlayState.instance.playbackRate : 1.0;
 			var waitTime:Float = Std.parseFloat(Std.string(args[0]));
 			if (Math.isNaN(waitTime) || waitTime < 0) waitTime = 0.0;
+			else if (_vsRateW != 1.0) waitTime = waitTime / _vsRateW;
 			var waitCb:Dynamic = args[1];
 			return new flixel.util.FlxTimer().start(waitTime, function(_) {
 				if (waitCb != null && Reflect.isFunction(waitCb))
 					Reflect.callMethod(null, waitCb, []);
 			});
+		}
+		if (isVSliceInterp && backend.VSliceModCompat.isActive() && o != null && Std.isOfType(o, flixel.util.FlxTimer) && funcToRun == 'start' && args != null && args.length >= 1)
+		{
+			var _vsRateS:Float = (states.PlayState.instance != null && !states.PlayState.instance.isOnlineMatch() && states.PlayState.instance.playbackRate > 0.01) ? states.PlayState.instance.playbackRate : 1.0;
+			if (_vsRateS != 1.0)
+			{
+				var tmVal:Float = Std.parseFloat(Std.string(args[0]));
+				if (!Math.isNaN(tmVal) && tmVal > 0)
+				{
+					var _tmCb:Dynamic = (args.length >= 2) ? args[1] : null;
+					var _tmLoops:Null<Int> = (args.length >= 3 && args[2] != null) ? Std.parseInt(Std.string(args[2])) : 1;
+					if (_tmLoops == null) _tmLoops = 1;
+					return cast(o, flixel.util.FlxTimer).start(tmVal / _vsRateS, function(t:flixel.util.FlxTimer) {
+						if (_tmCb != null && Reflect.isFunction(_tmCb))
+							Reflect.callMethod(null, _tmCb, [t]);
+					}, _tmLoops);
+				}
+			}
+		}
+		if (isVSliceInterp && backend.VSliceModCompat.isActive() && o == flixel.tweens.FlxTween && funcToRun == 'num' && args != null && args.length >= 3)
+		{
+			var _vsRateN:Float = (states.PlayState.instance != null && !states.PlayState.instance.isOnlineMatch() && states.PlayState.instance.playbackRate > 0.01) ? states.PlayState.instance.playbackRate : 1.0;
+			if (_vsRateN != 1.0)
+			{
+				var nDur:Float = Std.parseFloat(Std.string(args[2]));
+				var nArgs = args.copy();
+				if (!Math.isNaN(nDur) && nDur > 0) nArgs[2] = nDur / _vsRateN;
+				if (nArgs.length >= 4 && nArgs[3] != null && Reflect.isObject(nArgs[3]))
+				{
+					var nOpts:Dynamic = {};
+					for (k in Reflect.fields(nArgs[3]))
+						Reflect.setField(nOpts, k, Reflect.field(nArgs[3], k));
+					var nsdObj:Dynamic = Reflect.field(nOpts, 'startDelay');
+					var nsdVal:Float = (nsdObj != null) ? Std.parseFloat(Std.string(nsdObj)) : 0.0;
+					if (!Math.isNaN(nsdVal) && nsdVal > 0) Reflect.setField(nOpts, 'startDelay', nsdVal / _vsRateN);
+					nArgs[3] = nOpts;
+				}
+				var _nFrom:Float = Std.parseFloat(Std.string(nArgs[0]));
+				var _nTo:Float = Std.parseFloat(Std.string(nArgs[1]));
+				var _nDur:Float = Std.parseFloat(Std.string(nArgs[2]));
+				var _nOpts:Dynamic = (nArgs.length >= 4) ? nArgs[3] : null;
+				var _nFn:Dynamic = (nArgs.length >= 5) ? nArgs[4] : null;
+				return flixel.tweens.FlxTween.num(_nFrom, _nTo, _nDur, cast _nOpts, _nFn != null ? function(v:Float) {
+					if (Reflect.isFunction(_nFn)) Reflect.callMethod(null, _nFn, [v]);
+				} : null);
+			}
 		}
 		if (isVSliceInterp && backend.VSliceModCompat.isActive() && o == flixel.tweens.FlxTween && funcToRun == 'cancelTweensOf' && args != null && args.length >= 1)
 		{
@@ -5847,7 +6056,16 @@ class CustomInterp extends crowplexus.hscript.Interp
 						try { Reflect.callMethod(null, userOnUpdate, [tw]); } catch (_:Dynamic) {}
 					}
 				});
-				var groupTw:flixel.tweens.FlxTween = flixel.tweens.FlxTween.tween(proxy, targetVals, args[2], wrappedOpts);
+				var _vsRateG:Float = (states.PlayState.instance != null && !states.PlayState.instance.isOnlineMatch() && states.PlayState.instance.playbackRate > 0.01) ? states.PlayState.instance.playbackRate : 1.0;
+				var _twDurG:Float = Std.parseFloat(Std.string(args[2]));
+				if (Math.isNaN(_twDurG) || _twDurG < 0) _twDurG = 0.0;
+				else if (_vsRateG != 1.0) _twDurG = _twDurG / _vsRateG;
+				if (_vsRateG != 1.0 && wrappedOpts != null && Reflect.hasField(wrappedOpts, 'startDelay'))
+				{
+					var _gsd:Float = Std.parseFloat(Std.string(Reflect.field(wrappedOpts, 'startDelay')));
+					if (!Math.isNaN(_gsd) && _gsd > 0) Reflect.setField(wrappedOpts, 'startDelay', _gsd / _vsRateG);
+				}
+				var groupTw:flixel.tweens.FlxTween = flixel.tweens.FlxTween.tween(proxy, targetVals, _twDurG, wrappedOpts);
 				if (hasAlpha)
 					backend.VSliceModCompat.VSliceFlxTweenUtil.registerGroupAlphaTween(grp, groupTw);
 				else
@@ -5878,7 +6096,23 @@ class CustomInterp extends crowplexus.hscript.Interp
 						flixel.tweens.FlxTween.cancelTweensOf(args[0], tweenFields);
 				}
 			}
-			return flixel.tweens.FlxTween.tween(args[0], tweenProps, args[2], opts);
+			var _vsRateT:Float = (states.PlayState.instance != null && !states.PlayState.instance.isOnlineMatch() && states.PlayState.instance.playbackRate > 0.01) ? states.PlayState.instance.playbackRate : 1.0;
+			var _twDurT:Float = Std.parseFloat(Std.string(args[2]));
+			if (Math.isNaN(_twDurT) || _twDurT < 0) _twDurT = 0.0;
+			else if (_vsRateT != 1.0) _twDurT = _twDurT / _vsRateT;
+			var _twOptsT:Dynamic = opts;
+			if (_vsRateT != 1.0 && opts != null && Reflect.isObject(opts) && Reflect.hasField(opts, 'startDelay'))
+			{
+				var _tsd:Float = Std.parseFloat(Std.string(Reflect.field(opts, 'startDelay')));
+				if (!Math.isNaN(_tsd) && _tsd > 0)
+				{
+					_twOptsT = {};
+					for (k in Reflect.fields(opts))
+						Reflect.setField(_twOptsT, k, Reflect.field(opts, k));
+					Reflect.setField(_twOptsT, 'startDelay', _tsd / _vsRateT);
+				}
+			}
+			return flixel.tweens.FlxTween.tween(args[0], tweenProps, _twDurT, _twOptsT);
 		}
 		if (isVSliceInterp && backend.VSliceModCompat.isActive() && funcToRun == 'screenCenter' && Std.isOfType(o, backend.VSliceModCompat.VSliceSprite))
 		{
@@ -6205,7 +6439,21 @@ class CustomInterp extends crowplexus.hscript.Interp
 		if (args == null) args = [];
 
 		try {
-			return Reflect.callMethod(o, f, args);
+			var fcallRet:Dynamic = Reflect.callMethod(o, f, args);
+			if (isVSliceInterp && (funcToRun == 'revive' || funcToRun == 'kill') && Std.isOfType(o, psychlua.ModchartSprite))
+			{
+				var ms:psychlua.ModchartSprite = cast o;
+				var psDbg = states.PlayState.instance;
+				var inMem:Bool = (psDbg != null && psDbg.members != null && psDbg.members.indexOf(ms) >= 0);
+				var memIdx:Int = (psDbg != null && psDbg.members != null) ? psDbg.members.indexOf(ms) : -1;
+				var zVal:String = backend.VSliceModCompat.vsliceZIndexMap.exists(ms) ? Std.string(backend.VSliceModCompat.vsliceZIndexMap.get(ms)) : 'none';
+				var camCount:Int = (ms.cameras != null) ? ms.cameras.length : -1;
+				var onGame:Bool = (psDbg != null && ms.cameras != null && ms.cameras.contains(psDbg.camGame));
+				var fltCount:Int = (psDbg != null && psDbg.camGame != null && psDbg.camGame.filters != null) ? psDbg.camGame.filters.length : 0;
+				var tSec:String = (psDbg != null) ? Std.string(Math.round(backend.Conductor.songPosition / 100.0) / 10.0) : '?';
+				backend.DebugTrace.code('VS:PROP', funcToRun + ' t=' + tSec + ' key=' + ms._luaImageKey + ' ex=' + ms.exists + ' al=' + ms.alive + ' vis=' + ms.visible + ' a=' + ms.alpha + ' gfx=' + (ms.graphic != null) + ' mem=' + inMem + '@' + memIdx + ' z=' + zVal + ' sh=' + (ms.shader != null) + ' cam=' + camCount + '/g=' + onGame + ' flt=' + fltCount + ' xy=' + Math.round(ms.x) + ',' + Math.round(ms.y) + ' sz=' + Math.round(ms.width) + 'x' + Math.round(ms.height));
+			}
+			return fcallRet;
 		} catch (e:Dynamic) {
 			var padded:Array<Dynamic> = args.copy();
 			while (padded.length < 8)

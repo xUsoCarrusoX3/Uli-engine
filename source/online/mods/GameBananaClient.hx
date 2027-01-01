@@ -86,6 +86,7 @@ class GBDownloadTask
 	public var folderName:String = '';
 	public var cancelled:Bool = false;
 	public var dismissed:Bool = false;
+	public var saveExternalUrl:Bool = false;
 	public var finishStamp:Float = 0;
 
 	public var onInstalled:String->Void = null;
@@ -960,17 +961,117 @@ class GameBananaClient
 	 * Copies a downloaded archive from the isolated mirror folder into .gb_tmp, cleans up the session
 	 * folder afterwards, and runs standard ModImporter inspection/extraction.
 	 */
+	#if sys
+	static function extractPathFromUrl(cleanUrl:String):String
+	{
+		var re = ~/^https?:\/\/[^\/]+(\/.*)?$/i;
+		if (re.match(cleanUrl))
+		{
+			var p = re.matched(1);
+			return p != null ? p : '/';
+		}
+		return '/';
+	}
+
+	/**
+	 * Scans an isolated Chromium session's History DB (after browser close) for the actual clicked
+	 * download URL matching `targetHostUrl` and optional `containsFilter` (e.g. "/dl/").
+	 * Pure Haxe byte scan — works identically on Linux and Windows with zero external tools.
+	 */
+	public static function detectChromiumDownloadSourceUrl(sessionDir:String, targetHostUrl:String, ?containsFilter:String = ''):String
+	{
+		if (sessionDir == null || sessionDir.length == 0 || targetHostUrl == null || targetHostUrl.length == 0) return '';
+		var targetHost = getUrlHost(targetHostUrl);
+		if (targetHost.length == 0) return '';
+		var filt = (containsFilter != null) ? containsFilter.trim().toLowerCase() : '';
+		var bestPrimary = '';
+		var bestSecondary = '';
+		var files = [
+			haxe.io.Path.join([sessionDir, 'profile', 'Default', 'History']),
+			haxe.io.Path.join([sessionDir, 'profile', 'Default', 'History-wal'])
+		];
+		for (fp in files)
+		{
+			try
+			{
+				if (!FileSystem.exists(fp) || FileSystem.isDirectory(fp)) continue;
+				var st = FileSystem.stat(fp);
+				if (st.size <= 0 || st.size > 16 * 1024 * 1024) continue;
+				var bytes = File.getBytes(fp);
+				var len = bytes.length;
+				var i = 0;
+				while (i < len - 12)
+				{
+					var b = bytes.get(i);
+					// 'h' == 104, 't' == 116
+					if (b == 104 && bytes.get(i + 1) == 116 && bytes.get(i + 2) == 116 && bytes.get(i + 3) == 112)
+					{
+						var isHttp = (bytes.get(i + 4) == 58 && bytes.get(i + 5) == 47 && bytes.get(i + 6) == 47);
+						var isHttps = (bytes.get(i + 4) == 115 && bytes.get(i + 5) == 58 && bytes.get(i + 6) == 47 && bytes.get(i + 7) == 47);
+						if (isHttp || isHttps)
+						{
+							var j = i + (isHttps ? 8 : 7);
+							var sb = new StringBuf();
+							sb.add(isHttps ? 'https://' : 'http://');
+							var steps = 0;
+							while (j < len && steps < 512)
+							{
+								var c = bytes.get(j);
+								if (c <= 32 || c >= 127 || c == 34 || c == 39 || c == 60 || c == 62 || c == 92 || c == 96 || c == 124)
+									break;
+								if (c == 104 && j + 7 < len && bytes.get(j + 1) == 116 && bytes.get(j + 2) == 116 && bytes.get(j + 3) == 112
+									&& ((bytes.get(j + 4) == 58 && bytes.get(j + 5) == 47) || (bytes.get(j + 4) == 115 && bytes.get(j + 5) == 58)))
+									break;
+								sb.addChar(c);
+								j++;
+								steps++;
+							}
+							var cand = sb.toString();
+							while (cand.length > 0 && (cand.endsWith(',') || cand.endsWith(';') || cand.endsWith(')') || cand.endsWith(']')))
+								cand = cand.substr(0, cand.length - 1);
+							var clean = sanitizeExternalMirrorUrl(cand);
+							if (clean.length > 0 && getUrlHost(clean) == targetHost)
+							{
+								var low = clean.toLowerCase();
+								var pathLow = extractPathFromUrl(clean).toLowerCase();
+								if (!pathLow.startsWith('/api/'))
+								{
+									if (filt.length > 0 && low.indexOf(filt) >= 0)
+										bestPrimary = clean;
+									else if (filt.length == 0 && (pathLow.indexOf('/dl/') >= 0 || pathLow.indexOf('/download') >= 0))
+										bestPrimary = clean;
+									else if (filt.length == 0 && pathLow.length > 1 && clean != targetHostUrl)
+										bestSecondary = clean;
+								}
+							}
+							i = j;
+							continue;
+						}
+					}
+					i++;
+				}
+			}
+			catch (_:Dynamic) {}
+		}
+		return bestPrimary.length > 0 ? bestPrimary : bestSecondary;
+	}
+	#end
+
 	public static function startLocalArchiveImport(
 		sourcePath:String,
 		modTitle:String,
 		modUrl:String,
 		?onInstalled:String->Void,
 		?onFailed:String->Void,
-		?cleanupDir:String = ''
+		?cleanupDir:String = '',
+		?saveHostUrl:String = '',
+		?saveUrlContains:String = '',
+		?saveExternalDirect:Bool = false
 	):GBDownloadTask
 	{
 		var fileName = (sourcePath != null) ? haxe.io.Path.withoutDirectory(sourcePath) : 'mod.zip';
 		var task = new GBDownloadTask(modUrl != null ? modUrl : '', fileName, modTitle, modUrl, onInstalled, onFailed);
+		task.saveExternalUrl = saveExternalDirect;
 		task.phase = 'Preparing $fileName...';
 		task.progress = 1.0;
 		activeDownloads.push(task);
@@ -982,6 +1083,8 @@ class GameBananaClient
 		#if sys
 		var srcCopy = sourcePath;
 		var sessionCleanup = (cleanupDir != null) ? cleanupDir : '';
+		var hostUrlCopy = (saveHostUrl != null) ? saveHostUrl.trim() : '';
+		var containsCopy = (saveUrlContains != null) ? saveUrlContains.trim() : '';
 		Thread.create(function() {
 			var tmpDir = mobile.StorageUtil.getModsDirectory() + '.gb_tmp';
 			try
@@ -1002,6 +1105,17 @@ class GameBananaClient
 					termProc = terminateMirrorProcess(sessionCleanup);
 					Sys.sleep(0.25);
 					reapMirrorProcess(termProc);
+					#if !mobile
+					if (hostUrlCopy.length > 0 && !task.saveExternalUrl)
+					{
+						var detectedUrl = detectChromiumDownloadSourceUrl(sessionCleanup, hostUrlCopy, containsCopy);
+						if (detectedUrl.length > 0)
+						{
+							task.modUrl = detectedUrl;
+							task.saveExternalUrl = true;
+						}
+					}
+					#end
 				}
 				if (srcCopy == null || !FileSystem.exists(srcCopy))
 				{
@@ -1199,6 +1313,23 @@ class GameBananaClient
 	{
 		#if sys
 		var clean = sanitizeMirrorUrl(url);
+		if (clean.length == 0 || modFolder == null || modFolder.trim().length == 0) return false;
+		try
+		{
+			var dir = mobile.StorageUtil.getModsDirectory() + modFolder;
+			if (!FileSystem.exists(dir) || !FileSystem.isDirectory(dir)) return false;
+			File.saveContent(dir + '/mod_url.txt', clean);
+			return true;
+		}
+		catch (_:Dynamic) {}
+		#end
+		return false;
+	}
+
+	public static function saveLocalExternalModUrl(modFolder:String, url:String):Bool
+	{
+		#if sys
+		var clean = sanitizeExternalMirrorUrl(url);
 		if (clean.length == 0 || modFolder == null || modFolder.trim().length == 0) return false;
 		try
 		{
@@ -1788,17 +1919,22 @@ class GameBananaClient
 				{
 					var installedFolders = backend.ModImporter.getInstalledFolders(info);
 					if (installedFolders.length == 0) installedFolders = [targetFolder];
-					var cleanPage = sanitizeMirrorUrl(task.modUrl);
+					var cleanPage = task.saveExternalUrl ? sanitizeExternalMirrorUrl(task.modUrl) : sanitizeMirrorUrl(task.modUrl);
 					var cleanDl = sanitizeDlUrl(task.url);
 					for (instFolder in installedFolders)
 					{
 						if (cleanPage.length > 0)
-							saveLocalModUrl(instFolder, cleanPage);
+						{
+							if (task.saveExternalUrl)
+								saveLocalExternalModUrl(instFolder, cleanPage);
+							else
+								saveLocalModUrl(instFolder, cleanPage);
+						}
 						if (cleanDl.length > 0)
 							saveLocalModDlUrl(instFolder, cleanDl);
 						online.OnlineModSync.ensureModRegisteredAndEnabled(instFolder);
 					}
-					if (cleanPage.length > 0 && online.competitive.CompetitiveClient.getAuthToken().length > 0)
+					if (cleanPage.length > 0 && !task.saveExternalUrl && online.competitive.CompetitiveClient.getAuthToken().length > 0)
 					{
 						var idxFolders = installedFolders.copy();
 						var idxUrl = cleanPage;

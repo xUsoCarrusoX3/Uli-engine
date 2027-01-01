@@ -354,6 +354,7 @@ class OnlineManager
 		_deferredPeerSkinP2PTids.clear();
 		_skinFallbackToP2P.clear();
 		OnlineCloudDrop.clearServerPolicy();
+		OnlineServerInfo.liveModSources = null;
 		OnlineWtClient.disconnect();
 	}
 
@@ -361,6 +362,11 @@ class OnlineManager
 	{
 		if (msg == null) return;
 		var dropTok:String = (msg.dropUploadToken != null) ? Std.string(msg.dropUploadToken).trim() : '';
+		if (msg.modSources != null && Std.isOfType(msg.modSources, Array))
+		{
+			OnlineServerInfo.liveModSources = OnlineServerInfo.parseModSources(msg.modSources);
+			if (OnlineServerInfo.onUpdated != null) OnlineServerInfo.onUpdated();
+		}
 		if (msg.netPolicy != null)
 		{
 			var np = OnlineServerInfo.parseNetPolicy(msg.netPolicy);
@@ -398,7 +404,12 @@ class OnlineManager
 		};
 		OnlineWtClient.onJsonDatagram = handleWtGameplayDatagram;
 		if (wtEndpoint.length > 0 && OnlineWtClient.isSupported())
+		{
+			var _wtT0:Float = haxe.Timer.stamp();
 			OnlineWtClient.connect(wtEndpoint, wtTicket, wtCertSha256);
+			var _wtDt:Int = Math.round((haxe.Timer.stamp() - _wtT0) * 1000);
+			if (_wtDt >= 10) logFreeze('ONL:WT_CONN', 'dt=' + _wtDt + 'ms ep=' + wtEndpoint);
+		}
 	}
 
 	static var _wtRecentEvents:Array<{k:String, at:Float}> = [];
@@ -816,7 +827,7 @@ class OnlineManager
 	#if sys
 	static var _mainQueueMutex:Mutex = new Mutex();
 	#end
-	static var _mainQueue:Array<Void->Void> = [];
+	static var _mainQueue:Array<{fn:Void->Void, pos:haxe.PosInfos}> = [];
 
 	public static function isLoggedIn():Bool
 	{
@@ -2128,14 +2139,14 @@ class OnlineManager
 	}
 	#end
 
-	public static function runOnMain(fn:Void->Void)
+	public static function runOnMain(fn:Void->Void, ?pos:haxe.PosInfos)
 	{
 		if (fn == null) return;
 		#if sys
 		_mainQueueMutex.acquire();
 		if (_mainQueue.length >= 4096)
 			_mainQueue.shift();
-		_mainQueue.push(fn);
+		_mainQueue.push({fn: fn, pos: pos});
 		_mainQueueMutex.release();
 		#else
 		fn();
@@ -2556,8 +2567,11 @@ class OnlineManager
 			if (_lastPolledSeq == _pollFrameSeq) return;
 			_lastPolledSeq = _pollFrameSeq;
 		}
+		var _plT0:Float = haxe.Timer.stamp();
 		OnlineAvatarManager.poll();
+		var _plT1:Float = haxe.Timer.stamp();
 		OnlineWtClient.update(FlxG.elapsed);
+		var _plT2:Float = haxe.Timer.stamp();
 		edgePingMs = OnlineWtClient.rttMs;
 		var curSt = flixel.FlxG.state;
 		if (curSt != _lastPollStateRef)
@@ -2579,14 +2593,16 @@ class OnlineManager
 			FlxG.autoPause = backend.ClientPrefs.data.autoPause;
 		}
 
+		var _plT3:Float = haxe.Timer.stamp();
 		if (ws != null)
 		{
 			var modSyncActive:Bool = #if sys OnlineModSync.progress.active #else false #end;
 			ws.lowLatencyMode = inMatch || modSyncActive;
 			ws.poll();
 		}
+		var _plT4:Float = haxe.Timer.stamp();
 
-		var queued:Array<Void->Void> = null;
+		var queued:Array<{fn:Void->Void, pos:haxe.PosInfos}> = null;
 		#if sys
 		_mainQueueMutex.acquire();
 		if (_mainQueue.length > 0)
@@ -2602,13 +2618,25 @@ class OnlineManager
 			_mainQueue = [];
 		}
 		#end
+		var _qCount:Int = queued != null ? queued.length : 0;
 		if (queued != null)
 		{
-			for (fn in queued)
+			for (item in queued)
 			{
-				try { fn(); } catch (e:Dynamic) { trace('[OnlineManager] Callback error: $e'); }
+				var _cb0:Float = haxe.Timer.stamp();
+				try { item.fn(); } catch (e:Dynamic) { trace('[OnlineManager] Callback error: $e'); }
+				var _cbMs:Int = Math.round((haxe.Timer.stamp() - _cb0) * 1000);
+				if (_cbMs >= 15)
+				{
+					var _src:String = item.pos != null ? (item.pos.className + '.' + item.pos.methodName + ':' + item.pos.lineNumber) : '?';
+					logFreeze('ONL:QCB', 'dt=' + _cbMs + 'ms src=' + _src);
+				}
 			}
 		}
+		var _plT5:Float = haxe.Timer.stamp();
+		var _plTotMs:Int = Math.round((_plT5 - _plT0) * 1000);
+		if (_plTotMs >= 15)
+			logFreeze('ONL:POLL', 'tot=' + _plTotMs + 'ms av=' + Math.round((_plT1 - _plT0) * 1000) + ' wt=' + Math.round((_plT2 - _plT1) * 1000) + ' ws=' + Math.round((_plT4 - _plT3) * 1000) + ' q=' + Math.round((_plT5 - _plT4) * 1000) + ' qn=' + _qCount);
 
 		if (connected)
 		{
@@ -5366,11 +5394,28 @@ class OnlineManager
 			onServerStatsUpdated();
 	}
 
+	public static function logFreeze(tag:String, detail:String):Void
+	{
+		backend.DebugTrace.code(tag, detail);
+		#if sys
+		OnlineModSync.addTechLog('FREEZE', tag + ' ' + detail, true);
+		#end
+	}
+
 	static function handleTextMessage(raw:String)
 	{
+		var _pT0:Float = haxe.Timer.stamp();
 		var msg:Dynamic = null;
 		try { msg = Json.parse(raw); } catch (_:Dynamic) { return; }
+		var _pT1:Float = haxe.Timer.stamp();
 		handleDecodedMessage(msg);
+		var _pT2:Float = haxe.Timer.stamp();
+		var _mTot:Int = Math.round((_pT2 - _pT0) * 1000);
+		if (_mTot >= 15)
+		{
+			var _mType:String = (msg != null && msg.t != null) ? Std.string(msg.t) : '?';
+			logFreeze('ONL:MSG', 't=' + _mType + ' tot=' + _mTot + 'ms parse=' + Math.round((_pT1 - _pT0) * 1000) + ' handle=' + Math.round((_pT2 - _pT1) * 1000) + ' len=' + (raw != null ? raw.length : 0));
+		}
 	}
 
 	static function handleDecodedMessage(msg:Dynamic)
@@ -5700,7 +5745,10 @@ class OnlineManager
 				if (room != null)
 				{
 					_pendingRoomJoinedNotify = false;
+					var _rj0:Float = haxe.Timer.stamp();
 					if (onRoomJoined != null) onRoomJoined();
+					var _rjDt:Int = Math.round((haxe.Timer.stamp() - _rj0) * 1000);
+					if (_rjDt >= 15) logFreeze('ONL:ROOM_JOINED_CB', 'dt=' + _rjDt + 'ms');
 				}
 				else
 				{
@@ -7368,9 +7416,20 @@ class OnlineManager
 	static var _dropDlMutex:sys.thread.Mutex = new sys.thread.Mutex();
 	static var _dropDlQueue:Array<{tid:String, url:String, partIdx:Int, totalParts:Int, stream:Bool}> = [];
 	static var _dropCancelledTids:Map<String, Bool> = new Map();
-	static var _dropDlWorkerRunning:Bool = false;
+	static var _dropDlWorkersActive:Int = 0;
+	static inline final MAX_DROP_DL_WORKERS:Int = 3;
 	static var _cloudDropWatchdogGraceUntil:Float = 0.0;
-	static var _dropInFlightParts:Map<String, {expected:Int, done:Int, uploadDoneSeen:Bool}> = new Map();
+	static var _dropInFlightParts:Map<String, {
+		expected:Int,
+		done:Int,
+		uploadDoneSeen:Bool,
+		nextFeedIdx:Int,
+		feeding:Bool,
+		ready:Map<Int, Array<Bytes>>,
+		activeBytes:Map<Int, Int>,
+		doneBytes:Float,
+		startedAt:Float
+	}> = new Map();
 
 	static function completeGuestUploadNoticeNow(doneTidNotice:String)
 	{
@@ -7453,7 +7512,7 @@ class OnlineManager
 	static function hasActiveCloudDropDownloads():Bool
 	{
 		_dropDlMutex.acquire();
-		var active = _dropDlWorkerRunning || _dropDlQueue.length > 0;
+		var active = (_dropDlWorkersActive > 0) || _dropDlQueue.length > 0;
 		_dropDlMutex.release();
 		return active;
 	}
@@ -7489,7 +7548,9 @@ class OnlineManager
 			st.uploadDoneSeen = true;
 			var hasQueued = false;
 			for (q in _dropDlQueue) if (q.tid == tid) { hasQueued = true; break; }
-			if (!hasQueued && st.expected > 0 && st.done >= st.expected)
+			var hasBuffered = false;
+			for (_ in st.ready.keys()) { hasBuffered = true; break; }
+			if (!hasQueued && !hasBuffered && !st.feeding && st.expected > 0 && st.done >= st.expected)
 			{
 				_dropInFlightParts.remove(tid);
 				readyToFinalize = true;
@@ -7533,30 +7594,68 @@ class OnlineManager
 		return c;
 	}
 
-	static function enqueueCloudDropDownload(tid:String, dropUrl:String, partIdx:Int = 0, totalParts:Int = 0, isStream:Bool = false)
+	static function flushReadyDropParts(tid:String)
 	{
-		_dropDlMutex.acquire();
-		_dropCancelledTids.remove(tid);
-		var st = _dropInFlightParts.get(tid);
-		if (st == null)
+		var shouldFinalize = false;
+		while (true)
 		{
-			st = {expected: totalParts > 0 ? totalParts : 0, done: 0, uploadDoneSeen: false};
-			_dropInFlightParts.set(tid, st);
-		}
-		else if (totalParts > 0 && totalParts > st.expected)
-		{
-			st.expected = totalParts;
-		}
-		_dropDlQueue.push({tid: tid, url: dropUrl, partIdx: partIdx, totalParts: totalParts, stream: isStream});
-		_dropDlQueue.sort(function(a, b) return a.partIdx - b.partIdx);
-		if (_dropDlWorkerRunning)
-		{
+			if (isCloudDropCancelled(tid)) return;
+			_dropDlMutex.acquire();
+			var st = _dropInFlightParts.get(tid);
+			if (st == null || st.feeding)
+			{
+				_dropDlMutex.release();
+				return;
+			}
+			var frames = st.ready.get(st.nextFeedIdx);
+			if (frames == null)
+			{
+				_dropDlMutex.release();
+				return;
+			}
+			st.ready.remove(st.nextFeedIdx);
+			st.feeding = true;
 			_dropDlMutex.release();
-			return;
-		}
-		_dropDlWorkerRunning = true;
-		_dropDlMutex.release();
 
+			for (pkt in frames)
+			{
+				if (isCloudDropCancelled(tid)) break;
+				handleBinaryMessage(pkt);
+			}
+
+			_dropDlMutex.acquire();
+			var stAfter = _dropInFlightParts.get(tid);
+			if (stAfter != null)
+			{
+				stAfter.feeding = false;
+				stAfter.nextFeedIdx++;
+				stAfter.done++;
+				var moreQueued = false;
+				for (q in _dropDlQueue) if (q.tid == tid) { moreQueued = true; break; }
+				var moreReady = false;
+				for (_ in stAfter.ready.keys()) { moreReady = true; break; }
+				if (!moreQueued && !moreReady && stAfter.expected > 0 && stAfter.done >= stAfter.expected)
+				{
+					shouldFinalize = stAfter.uploadDoneSeen;
+					_dropInFlightParts.remove(tid);
+					_dropDlMutex.release();
+					break;
+				}
+			}
+			_dropDlMutex.release();
+		}
+		if (shouldFinalize)
+		{
+			var finTid = tid;
+			runOnMain(function()
+			{
+				if (connected) completeGuestUploadNoticeNow(finTid);
+			});
+		}
+	}
+
+	static function spawnCloudDropWorker()
+	{
 		sys.thread.Thread.create(function()
 		{
 			while (true)
@@ -7565,35 +7664,85 @@ class OnlineManager
 				var job = _dropDlQueue.length > 0 ? _dropDlQueue.shift() : null;
 				if (job == null)
 				{
-					_dropDlWorkerRunning = false;
+					_dropDlWorkersActive--;
 					_dropDlMutex.release();
 					return;
 				}
+				var stInit = _dropInFlightParts.get(job.tid);
+				var readyCount = 0;
+				if (stInit != null)
+				{
+					for (_ in stInit.ready.keys()) readyCount++;
+				}
+				var needThrottle = (!job.stream && stInit != null && job.partIdx != stInit.nextFeedIdx && readyCount >= 4);
+				if (needThrottle)
+				{
+					_dropDlQueue.unshift(job);
+					_dropDlMutex.release();
+					Sys.sleep(0.06);
+					continue;
+				}
+				var streamDirect = false;
+				if (stInit != null && !stInit.feeding && (job.stream || job.partIdx == stInit.nextFeedIdx))
+				{
+					stInit.feeding = true;
+					streamDirect = true;
+				}
 				_dropDlMutex.release();
 
-				if (isCloudDropCancelled(job.tid)) continue;
+				if (isCloudDropCancelled(job.tid))
+				{
+					if (streamDirect)
+					{
+						_dropDlMutex.acquire();
+						var stC = _dropInFlightParts.get(job.tid);
+						if (stC != null) stC.feeding = false;
+						_dropDlMutex.release();
+					}
+					continue;
+				}
 
 				var pLabel = 'Part ${job.partIdx + 1}' + (job.totalParts > 0 ? '/${job.totalParts}' : '');
 				var pStart = Sys.time();
 				var dlBytes = 0;
 				var outErr = {err: ''};
 				var okDl = false;
-
+				var bufferedFrames:Array<Bytes> = streamDirect ? null : [];
 				var fedFramesRef = {count: 0};
+
 				for (attempt in 0...4)
 				{
 					if (isCloudDropCancelled(job.tid)) break;
 					outErr.err = '';
+					if (!streamDirect && bufferedFrames != null)
+					{
+						bufferedFrames = [];
+						fedFramesRef.count = 0;
+					}
 					okDl = OnlineCloudDrop.downloadAndFeed(job.url, function(pkt:Bytes)
 					{
-						handleBinaryMessage(pkt);
+						if (streamDirect)
+							handleBinaryMessage(pkt);
+						else
+							bufferedFrames.push(pkt);
 					}, function() return isCloudDropCancelled(job.tid),
 					function(readBytes:Int, totalBytes:Int)
 					{
 						dlBytes = readBytes;
 						_cloudDropWatchdogGraceUntil = (localMonotonicMs() / 1000.0) + 90.0;
+						var aggBytes:Float = readBytes;
 						var dt = Math.max(0.05, Sys.time() - pStart);
-						var bps = readBytes / dt;
+						_dropDlMutex.acquire();
+						var stP = _dropInFlightParts.get(job.tid);
+						if (stP != null)
+						{
+							stP.activeBytes.set(job.partIdx, readBytes);
+							aggBytes = stP.doneBytes;
+							for (v in stP.activeBytes) aggBytes += v;
+							dt = Math.max(0.05, Sys.time() - stP.startedAt);
+						}
+						_dropDlMutex.release();
+						var bps = aggBytes / dt;
 						var pctPart = totalBytes > 0 ? Std.int(Math.min(99, Math.round((readBytes / totalBytes) * 100))) : 0;
 						var lbl = (job.stream ? 'Server' : 'Cloud: $pLabel') + (totalBytes > 0 ? ' ($pctPart%)' : '');
 						OnlineModSync.updateGuestDownloadHttpProgress(job.tid, lbl, bps);
@@ -7613,15 +7762,28 @@ class OnlineManager
 					var stDone = _dropInFlightParts.get(job.tid);
 					if (stDone != null)
 					{
-						stDone.done++;
+						stDone.activeBytes.remove(job.partIdx);
+						stDone.doneBytes += dlBytes;
 						if (job.totalParts > 0 && job.totalParts > stDone.expected)
 							stDone.expected = job.totalParts;
-						var moreQueued = false;
-						for (q in _dropDlQueue) if (q.tid == job.tid) { moreQueued = true; break; }
-						if (!moreQueued && stDone.expected > 0 && stDone.done >= stDone.expected)
+						if (streamDirect)
 						{
-							shouldFinalize = stDone.uploadDoneSeen;
-							_dropInFlightParts.remove(job.tid);
+							stDone.feeding = false;
+							stDone.nextFeedIdx++;
+							stDone.done++;
+							var moreQueued = false;
+							for (q in _dropDlQueue) if (q.tid == job.tid) { moreQueued = true; break; }
+							var moreReady = false;
+							for (_ in stDone.ready.keys()) { moreReady = true; break; }
+							if (!moreQueued && !moreReady && stDone.expected > 0 && stDone.done >= stDone.expected)
+							{
+								shouldFinalize = stDone.uploadDoneSeen;
+								_dropInFlightParts.remove(job.tid);
+							}
+						}
+						else
+						{
+							stDone.ready.set(job.partIdx, bufferedFrames);
 						}
 					}
 					_dropDlMutex.release();
@@ -7633,31 +7795,85 @@ class OnlineManager
 							if (connected) completeGuestUploadNoticeNow(finTid);
 						});
 					}
-				}
-				else if (!isCloudDropCancelled(job.tid))
-				{
-					var failedTid = job.tid;
-					var failedHost = OnlineCloudDrop.extractHostKey(job.url);
-					var errDetail = outErr.err.length > 0 ? outErr.err : OnlineCloudDrop.lastError;
-					if (errDetail.length == 0) errDetail = 'unknown network error';
-					OnlineModSync.addTransferLog('Cloud Drop descarga fallo ($pLabel): $errDetail', true);
-					clearCloudDropQueue(failedTid);
-					runOnMain(function()
+					else
 					{
-						recordNetMetric('cloud_failed', {
-							role: 'guest',
-							mod: room != null ? room.modFolder : '',
-							song: room != null ? room.song : '',
-							reason: '$pLabel: $errDetail'
+						flushReadyDropParts(job.tid);
+					}
+				}
+				else
+				{
+					_dropDlMutex.acquire();
+					var stFail = _dropInFlightParts.get(job.tid);
+					if (stFail != null)
+					{
+						stFail.activeBytes.remove(job.partIdx);
+						if (streamDirect) stFail.feeding = false;
+					}
+					_dropDlMutex.release();
+					if (!isCloudDropCancelled(job.tid))
+					{
+						var failedTid = job.tid;
+						var failedHost = OnlineCloudDrop.extractHostKey(job.url);
+						var errDetail = outErr.err.length > 0 ? outErr.err : OnlineCloudDrop.lastError;
+						if (errDetail.length == 0) errDetail = 'unknown network error';
+						OnlineModSync.addTransferLog('Cloud Drop descarga fallo ($pLabel): $errDetail', true);
+						clearCloudDropQueue(failedTid);
+						runOnMain(function()
+						{
+							recordNetMetric('cloud_failed', {
+								role: 'guest',
+								mod: room != null ? room.modFolder : '',
+								song: room != null ? room.song : '',
+								reason: '$pLabel: $errDetail'
+							});
+							var reasonTag = (failedHost.length > 0) ? ('drop_failed:' + failedHost) : 'drop_failed';
+							if (connected) sendJson({t: 'modCancel', transferId: failedTid, reason: reasonTag});
+							pushLocalSystemChat('[Net] Cloud Drop fallo ($pLabel): $errDetail');
+							if (onRoomUpdated != null) onRoomUpdated();
 						});
-						var reasonTag = (failedHost.length > 0) ? ('drop_failed:' + failedHost) : 'drop_failed';
-						if (connected) sendJson({t: 'modCancel', transferId: failedTid, reason: reasonTag});
-						pushLocalSystemChat('[Net] Cloud Drop fallo ($pLabel): $errDetail');
-						if (onRoomUpdated != null) onRoomUpdated();
-					});
+					}
 				}
 			}
 		});
+	}
+
+	static function enqueueCloudDropDownload(tid:String, dropUrl:String, partIdx:Int = 0, totalParts:Int = 0, isStream:Bool = false)
+	{
+		_dropDlMutex.acquire();
+		_dropCancelledTids.remove(tid);
+		var st = _dropInFlightParts.get(tid);
+		if (st == null)
+		{
+			st = {
+				expected: totalParts > 0 ? totalParts : 0,
+				done: 0,
+				uploadDoneSeen: false,
+				nextFeedIdx: partIdx,
+				feeding: false,
+				ready: new Map(),
+				activeBytes: new Map(),
+				doneBytes: 0.0,
+				startedAt: Sys.time()
+			};
+			_dropInFlightParts.set(tid, st);
+		}
+		else
+		{
+			if (totalParts > 0 && totalParts > st.expected)
+				st.expected = totalParts;
+			if (st.done == 0 && !st.feeding && partIdx < st.nextFeedIdx)
+				st.nextFeedIdx = partIdx;
+		}
+		_dropDlQueue.push({tid: tid, url: dropUrl, partIdx: partIdx, totalParts: totalParts, stream: isStream});
+		_dropDlQueue.sort(function(a, b) return a.partIdx - b.partIdx);
+		var maxWorkers = isStream ? 1 : MAX_DROP_DL_WORKERS;
+		var toSpawn = 0;
+		while ((_dropDlWorkersActive + toSpawn) < maxWorkers && (toSpawn < _dropDlQueue.length))
+			toSpawn++;
+		_dropDlWorkersActive += toSpawn;
+		_dropDlMutex.release();
+		for (_ in 0...toSpawn)
+			spawnCloudDropWorker();
 	}
 
 	static function startGuestP2PSession(tid:String, dlIsGuestSeed:Bool, ?initialPeerEps:Array<OnlineP2PTransfer.P2PEndpoint>)
@@ -7747,10 +7963,35 @@ class OnlineManager
 		forceStore:Bool = false
 	)
 	{
+		_dropDlMutex.acquire();
+		_dropCancelledTids.remove(tid);
+		_dropDlMutex.release();
+		var estBytes:Float = 0.0;
+		if (manifestSnap != null && filesSnap != null)
+		{
+			for (fi in filesSnap)
+			{
+				if (fi >= 0 && fi < manifestSnap.length && manifestSnap[fi] != null)
+				{
+					var sz = manifestSnap[fi].s;
+					if (sz > 0) estBytes += sz;
+					estBytes += 64.0;
+				}
+			}
+		}
+		// Cloudflare Free caps a single POST/PUT request body at 100 MB (100,000,000 bytes).
+		// Keep progressive single-stream only up to 85 MiB (~89 MB); larger transfers use parted store uploads.
+		var exceedsCfStreamCap:Bool = estBytes > (85.0 * 1024.0 * 1024.0);
 		var wantProgressive:Bool = !forceStore
+			&& !exceedsCfStreamCap
 			&& onlyKey == 'server_edge'
 			&& (OnlineCloudDrop.dynamicDropMode == 'progressive' || OnlineCloudDrop.dynamicDropMode == 'auto')
 			&& OnlineCloudDrop.getRelayOrigin().length > 0;
+		if (exceedsCfStreamCap && !forceStore && !silent && onlyKey == 'server_edge'
+			&& (OnlineCloudDrop.dynamicDropMode == 'progressive' || OnlineCloudDrop.dynamicDropMode == 'auto'))
+		{
+			OnlineModSync.addTransferLog('[Server] Bundle estimado ${OnlineModSync.formatBytes(estBytes)} > 85 MiB -> usando partes (store) para evitar HTTP 413 de Cloudflare');
+		}
 		if (wantProgressive)
 		{
 			startHostProgressiveRelay(tid, modF, manifestSnap, filesSnap, streamOpt, streamExt, silent, excludeHosts, retryNum, onlyKey, onEdgeOnlyFail);
@@ -7805,7 +8046,7 @@ class OnlineManager
 			{
 				runOnMain(function()
 				{
-					if (!connected || room == null) return;
+					if (!connected || room == null || isCloudDropCancelled(tid)) return;
 					for (item in toEmit)
 					{
 						sendJson({
@@ -7852,7 +8093,7 @@ class OnlineManager
 					while (true)
 					{
 						uploadLock.acquire();
-						if (uploadFailed || !connected || room == null || uploadQueue.length == 0)
+						if (uploadFailed || !connected || room == null || isCloudDropCancelled(tid) || uploadQueue.length == 0)
 						{
 							uploadWorkersRunning--;
 							uploadLock.release();
@@ -8017,7 +8258,7 @@ class OnlineManager
 				while ((Sys.time() - lastProgressAt) < idleDeadlineSec)
 				{
 					uploadLock.acquire();
-					var doneAll = (partsUploaded >= partPaths.length) || uploadFailed || !connected || room == null;
+					var doneAll = (partsUploaded >= partPaths.length) || uploadFailed || !connected || room == null || isCloudDropCancelled(tid);
 					var curParts = partsUploaded;
 					var curBytesDone = 0.0;
 					for (b in partDoneBytes) curBytesDone += b;
@@ -8042,6 +8283,15 @@ class OnlineManager
 				cleanupParts();
 				if (!silent) OnlineModSync.clearProgressIf(doneTid);
 
+				if (isCloudDropCancelled(doneTid))
+				{
+					runOnMain(function()
+					{
+						_hostDropMeta.remove(doneTid);
+						if (silent) _silentHostTids.remove(doneTid);
+					});
+					return;
+				}
 				if (hadErr)
 				{
 					if (onEdgeOnlyFail != null && emittedCount == 0)

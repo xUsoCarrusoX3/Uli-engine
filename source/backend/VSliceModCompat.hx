@@ -51,6 +51,95 @@ class VSliceModCompat
 		return _virtualScriptCode.get(path);
 	}
 
+	/**
+	 * Official Polymod/V-Slice allows multiple Module/SongEvent/NoteKind classes inside a single .hxc file.
+	 * HScript flattens one class per script instance, so expand multi-listener files into virtual paths
+	 * sharing top-level imports and helper classes.
+	 */
+	public static function expandVSliceHelperScript(filePath:String):Array<String>
+	{
+		if (filePath == null || filePath.length == 0 || !isActive())
+			return [filePath];
+		#if sys
+		try
+		{
+			if (!FileSystem.exists(filePath) || FileSystem.isDirectory(filePath))
+				return [filePath];
+			var raw:String = File.getContent(filePath);
+			if (raw == null || raw.length == 0)
+				return [filePath];
+			var norm:String = raw.replace('\r', '');
+			var clean:String = stripCommentsAndStringsSameLength(norm);
+			var clsRe = ~/(?:^|\n)[ \t]*(?:public[ \t]+|private[ \t]+|final[ \t]+|abstract[ \t]+)*class[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]+extends[ \t]+(?:[A-Za-z0-9_]+\.)*(?:Module|SongEvent|NoteKind)\b/g;
+			var blocks:Array<{name:String, start:Int, end:Int}> = [];
+			var pos:Int = 0;
+			var len:Int = clean.length;
+			while (clsRe.matchSub(clean, pos))
+			{
+				var mp = clsRe.matchedPos();
+				var cStart:Int = mp.pos;
+				if (cStart < len && clean.charAt(cStart) == '\n') cStart++;
+				var cName:String = clsRe.matched(1);
+				// ensure top-level declaration (brace depth 0 before class start)
+				var preDepth:Int = 0;
+				for (bi in 0...cStart)
+				{
+					var ch = clean.charCodeAt(bi);
+					if (ch == 123) preDepth++;
+					else if (ch == 125 && preDepth > 0) preDepth--;
+				}
+				var openIdx:Int = clean.indexOf('{', mp.pos + mp.len);
+				if (preDepth == 0 && openIdx >= 0)
+				{
+					var depth:Int = 0;
+					var closeIdx:Int = -1;
+					for (bi in openIdx...len)
+					{
+						var ch = clean.charCodeAt(bi);
+						if (ch == 123) depth++;
+						else if (ch == 125)
+						{
+							depth--;
+							if (depth == 0) { closeIdx = bi + 1; break; }
+						}
+					}
+					if (closeIdx > openIdx)
+					{
+						blocks.push({name: cName, start: cStart, end: closeIdx});
+						pos = closeIdx;
+						continue;
+					}
+				}
+				pos = mp.pos + mp.len;
+			}
+			if (blocks.length < 2)
+				return [filePath];
+			var shared = new StringBuf();
+			var cur:Int = 0;
+			for (b in blocks)
+			{
+				if (b.start > cur)
+					shared.add(norm.substring(cur, b.start));
+				shared.add('\n');
+				cur = b.end;
+			}
+			if (cur < norm.length)
+				shared.add(norm.substring(cur));
+			var sharedStr:String = shared.toString();
+			var expanded:Array<String> = [];
+			for (b in blocks)
+			{
+				var vPath:String = filePath + '#class_' + b.name;
+				_virtualScriptCode.set(vPath, sharedStr + '\n' + norm.substring(b.start, b.end) + '\n');
+				expanded.push(vPath);
+			}
+			return expanded;
+		}
+		catch (_:Dynamic) {}
+		#end
+		return [filePath];
+	}
+
 	public static var activeStageChars:Map<String, {
 		bfPos:Array<Float>,
 		dadPos:Array<Float>,
@@ -172,22 +261,27 @@ class VSliceModCompat
 
 		for (sp in ['', 'shared/', 'preload/'])
 		{
-			var levelsDir = base + sp + 'data/levels/';
-			if (FileSystem.exists(levelsDir) && FileSystem.isDirectory(levelsDir))
+			for (lvlRel in ['data/levels/', 'ui/story-mode/levels/'])
 			{
-				try
+				var levelsDir = base + sp + lvlRel;
+				if (FileSystem.exists(levelsDir) && FileSystem.isDirectory(levelsDir))
 				{
-					for (f in FileSystem.readDirectory(levelsDir))
-						if (f.toLowerCase().endsWith('.json') && !FileSystem.isDirectory(levelsDir + f))
-						{
-							if (!isDynCache) _vsliceDiskDirCache.set(base, true);
-							return true;
-						}
+					try
+					{
+						for (f in FileSystem.readDirectory(levelsDir))
+							if (f.toLowerCase().endsWith('.json') && !FileSystem.isDirectory(levelsDir + f))
+							{
+								if (!isDynCache) _vsliceDiskDirCache.set(base, true);
+								return true;
+							}
+					}
+					catch (_:Dynamic) {}
 				}
-				catch (_:Dynamic) {}
 			}
 
-			var songsDir = base + sp + 'data/songs/';
+			for (sngRel in ['data/songs/', 'gameplay/songs/'])
+			{
+			var songsDir = base + sp + sngRel;
 			if (FileSystem.exists(songsDir) && FileSystem.isDirectory(songsDir))
 			{
 				try
@@ -208,6 +302,7 @@ class VSliceModCompat
 					}
 				}
 				catch (_:Dynamic) {}
+			}
 			}
 		}
 		if (!isDynCache) _vsliceDiskDirCache.set(base, false);
@@ -260,13 +355,12 @@ class VSliceModCompat
 			var hasOwnContent = false;
 			for (sp in ['', 'shared/', 'preload/'])
 			{
-				if (FileSystem.exists(base + sp + 'data/levels') && FileSystem.isDirectory(base + sp + 'data/levels'))
+				for (rel in ['data/levels', 'ui/story-mode/levels', 'data/songs', 'gameplay/songs'])
 				{
-					try { if (FileSystem.readDirectory(base + sp + 'data/levels').length > 0) hasOwnContent = true; } catch (_:Dynamic) {}
-				}
-				if (FileSystem.exists(base + sp + 'data/songs') && FileSystem.isDirectory(base + sp + 'data/songs'))
-				{
-					try { if (FileSystem.readDirectory(base + sp + 'data/songs').length > 0) hasOwnContent = true; } catch (_:Dynamic) {}
+					if (FileSystem.exists(base + sp + rel) && FileSystem.isDirectory(base + sp + rel))
+					{
+						try { if (FileSystem.readDirectory(base + sp + rel).length > 0) hasOwnContent = true; } catch (_:Dynamic) {}
+					}
 				}
 			}
 			if (!hasOwnContent)
@@ -594,9 +688,12 @@ class VSliceModCompat
 		if (slug == null || slug.trim().length == 0) slug = Paths.formatToSongPath(songName);
 
 		var metaCands:Array<String> = [];
-		if (lowVar.length > 0 && lowVar != 'default')
-			metaCands.push('data/songs/' + slug + '/' + slug + '-metadata-' + lowVar + '.json');
-		metaCands.push('data/songs/' + slug + '/' + slug + '-metadata.json');
+		for (sRoot in ['data/songs/', 'gameplay/songs/'])
+		{
+			if (lowVar.length > 0 && lowVar != 'default')
+				metaCands.push(sRoot + slug + '/' + slug + '-metadata-' + lowVar + '.json');
+			metaCands.push(sRoot + slug + '/' + slug + '-metadata.json');
+		}
 
 		var albumId:String = null;
 		for (sp in ['', 'shared/', 'preload/'])
@@ -627,9 +724,13 @@ class VSliceModCompat
 		var albumData:Dynamic = null;
 		for (sp in ['', 'shared/', 'preload/'])
 		{
-			var ap = modRoot + sp + 'data/ui/freeplay/albums/' + albumId + '.json';
-			if (!FileSystem.exists(ap)) continue;
-			try { albumData = haxe.Json.parse(File.getContent(ap)); break; } catch (_:Dynamic) {}
+			for (aRoot in ['data/ui/freeplay/albums/', 'ui/freeplay/albums/'])
+			{
+				var ap = modRoot + sp + aRoot + albumId + '.json';
+				if (!FileSystem.exists(ap)) continue;
+				try { albumData = haxe.Json.parse(File.getContent(ap)); break; } catch (_:Dynamic) {}
+			}
+			if (albumData != null) break;
 		}
 		if (albumData == null || albumData.albumArtAsset == null)
 		{
@@ -647,6 +748,8 @@ class VSliceModCompat
 			{
 				var p = modRoot + sp + 'images/' + k + '.png';
 				if (FileSystem.exists(p)) return p;
+				var pDirect = modRoot + sp + k + '.png';
+				if (FileSystem.exists(pDirect)) return pDirect;
 			}
 			return null;
 		}
@@ -787,6 +890,7 @@ class VSliceModCompat
 		if (!isActive() || activeNoteStyle == null || activeNoteStyle.length == 0) return null;
 		var p:String = findInActiveMods('data/notestyles/' + activeNoteStyle + '.json');
 		if (p == null) p = findInActiveMods('data/ui/noteStyles/' + activeNoteStyle + '.json');
+		if (p == null) p = findInActiveMods('gameplay/notestyles/' + activeNoteStyle + '/' + activeNoteStyle + '.json');
 		if (p == null) return null;
 		try
 		{
@@ -853,7 +957,9 @@ class VSliceModCompat
 			{
 				for (sp in ['', 'shared/', 'preload/'])
 				{
-					var dir = root + sp + 'scripts/notekinds';
+					for (nkRel in ['scripts/notekinds', 'gameplay/notekinds'])
+					{
+					var dir = root + sp + nkRel;
 					if (!FileSystem.exists(dir) || !FileSystem.isDirectory(dir)) continue;
 					try
 					{
@@ -918,10 +1024,104 @@ class VSliceModCompat
 						}
 					}
 					catch (_:Dynamic) {}
+					}
 				}
 			}
 		}
 		return _noteKindMetaCache.get(kindId);
+		#else
+		return null;
+		#end
+	}
+
+	static var _mergedCharNoteSuffixCache:Map<String, Map<String, String>> = null;
+	static var _mergedCharNoteSuffixCacheKey:String = '';
+
+	public static function getMergedCharacterNoteAnimSuffix(charName:String, noteKind:String):Null<String>
+	{
+		if (charName == null || charName.length == 0 || noteKind == null || noteKind.length == 0 || !isActive())
+			return null;
+		#if (MODS_ALLOWED && sys)
+		var key:String = ((Mods.currentModDirectory != null) ? Mods.currentModDirectory : '') + '|' + activeVoiceTrackOverlayMod;
+		if (_mergedCharNoteSuffixCache == null || _mergedCharNoteSuffixCacheKey != key)
+		{
+			_mergedCharNoteSuffixCache = new Map();
+			_mergedCharNoteSuffixCacheKey = key;
+		}
+		var charMap:Map<String, String> = _mergedCharNoteSuffixCache.get(charName);
+		if (charMap == null)
+		{
+			charMap = new Map();
+			var caseRe = ~/\bcase\s+(['"][^'"]+['"](?:\s*,\s*['"][^'"]+['"])*)\s*:/g;
+			var playSingRe = ~/\bplaySingAnimation\s*\([^;{}]*,\s*['"]([A-Za-z0-9_-]+)['"]\s*\)/;
+			var quoteRe = ~/['"]([^'"]+)['"]/g;
+			var onNoteHitRe = ~/\bfunction\s+onNoteHit\s*\(/;
+			for (root in getActiveModRoots())
+			{
+				for (sp in ['', 'shared/', 'preload/'])
+				{
+					for (rel in ['_merge/gameplay/characters/' + charName + '/' + charName + '.hxc', '_merge/scripts/characters/' + charName + '.hxc', '_merge/scripts/characters/' + charName + '.hx'])
+					{
+						var cand:String = root + sp + rel;
+						if (!FileSystem.exists(cand) || FileSystem.isDirectory(cand)) continue;
+						try
+						{
+							var code:String = File.getContent(cand);
+							if (code == null || !onNoteHitRe.match(code)) continue;
+							var startPos:Int = onNoteHitRe.matchedPos().pos;
+							var braceOpen:Int = code.indexOf('{', startPos);
+							if (braceOpen < 0) continue;
+							var depth:Int = 0;
+							var braceClose:Int = -1;
+							for (ci in braceOpen...code.length)
+							{
+								var ch:Int = code.charCodeAt(ci);
+								if (ch == 123) depth++;
+								else if (ch == 125)
+								{
+									depth--;
+									if (depth == 0) { braceClose = ci; break; }
+								}
+							}
+							if (braceClose <= braceOpen) continue;
+							var body:String = code.substr(braceOpen + 1, braceClose - braceOpen - 1);
+							var hits:Array<{pos:Int, end:Int, rawKinds:String}> = [];
+							var scanPos:Int = 0;
+							while (caseRe.matchSub(body, scanPos))
+							{
+								var mp = caseRe.matchedPos();
+								hits.push({pos: mp.pos, end: mp.pos + mp.len, rawKinds: caseRe.matched(1)});
+								scanPos = mp.pos + mp.len;
+							}
+							for (hi in 0...hits.length)
+							{
+								var sliceEnd:Int = (hi + 1 < hits.length) ? hits[hi + 1].pos : body.length;
+								var chunk:String = body.substr(hits[hi].end, sliceEnd - hits[hi].end);
+								var defIdx:Int = chunk.indexOf('default:');
+								if (defIdx >= 0) chunk = chunk.substr(0, defIdx);
+								if (!playSingRe.match(chunk)) continue;
+								var sfx:String = playSingRe.matched(1).trim();
+								if (sfx.length == 0) continue;
+								if (!sfx.startsWith('-')) sfx = '-' + sfx;
+								var qPos:Int = 0;
+								var rawK:String = hits[hi].rawKinds;
+								while (quoteRe.matchSub(rawK, qPos))
+								{
+									var kStr:String = quoteRe.matched(1);
+									if (kStr.length > 0 && !charMap.exists(kStr))
+										charMap.set(kStr, sfx);
+									var qmp = quoteRe.matchedPos();
+									qPos = qmp.pos + qmp.len;
+								}
+							}
+						}
+						catch (_:Dynamic) {}
+					}
+				}
+			}
+			_mergedCharNoteSuffixCache.set(charName, charMap);
+		}
+		return charMap.get(noteKind);
 		#else
 		return null;
 		#end
@@ -944,6 +1144,7 @@ class VSliceModCompat
 
 		var p:String = findInActiveMods('data/notestyles/' + styleId + '.json');
 		if (p == null) p = findInActiveMods('data/ui/noteStyles/' + styleId + '.json');
+		if (p == null) p = findInActiveMods('gameplay/notestyles/' + styleId + '/' + styleId + '.json');
 		if (p == null) { _noteStyleAssetsCache.set(styleId, null); return null; }
 		try
 		{
@@ -982,8 +1183,8 @@ class VSliceModCompat
 			var holdPath:String = (hObj != null && hObj.assetPath != null) ? stripLibraryPrefix(Std.string(hObj.assetPath)) : null;
 			var splashPath:String = (spObj != null && spObj.assetPath != null) ? stripLibraryPrefix(Std.string(spObj.assetPath)) : null;
 			inline function hasModImg(relNoExt:String):Bool {
-				return findInActiveMods('images/' + relNoExt + '.png') != null
-					|| findInActiveMods('images/' + relNoExt + '.astc') != null;
+				return findImageInActiveMods(relNoExt + '.png') != null
+					|| findImageInActiveMods(relNoExt + '.astc') != null;
 			}
 			if (notePath != null && !hasModImg(notePath)) notePath = null;
 			if (strumPath != null && !hasModImg(strumPath)) strumPath = null;
@@ -1452,12 +1653,15 @@ class VSliceModCompat
 		var base:String = Paths.mods(folder + '/');
 		for (sub in ['', 'shared/', 'preload/'])
 		{
-			var levelsDir = base + sub + 'data/levels/';
-			if (FileSystem.exists(levelsDir) && FileSystem.isDirectory(levelsDir))
+			for (lvlRel in ['data/levels/', 'ui/story-mode/levels/'])
 			{
-				for (f in FileSystem.readDirectory(levelsDir))
-					if (f.toLowerCase().endsWith('.json') && !FileSystem.isDirectory(levelsDir + f))
-						return true;
+				var levelsDir = base + sub + lvlRel;
+				if (FileSystem.exists(levelsDir) && FileSystem.isDirectory(levelsDir))
+				{
+					for (f in FileSystem.readDirectory(levelsDir))
+						if (f.toLowerCase().endsWith('.json') && !FileSystem.isDirectory(levelsDir + f))
+							return true;
+				}
 			}
 		}
 		#end
@@ -1852,6 +2056,80 @@ class VSliceModCompat
 		VSliceStageCharactersMap.clearLockedReplacements();
 	}
 
+	public static function restoreSongContextIfMissing(songName:String, ?diff:String = 'normal'):Bool
+	{
+		#if (MODS_ALLOWED && sys)
+		if (!isActive()) return false;
+		if (activeSongSlug != null && activeSongSlug.length > 0 && activeSongMeta != null && activeNoteStyle != null)
+			return true;
+		var folderSlug:String = null;
+		if (activeSongSlug != null && activeSongSlug.length > 0)
+			folderSlug = activeSongSlug;
+		if (folderSlug == null && songName != null && songName.trim().length > 0)
+			folderSlug = resolveSongSlug(songName);
+		if (folderSlug == null && Song.loadedSongName != null && Song.loadedSongName.trim().length > 0)
+			folderSlug = resolveSongSlug(Song.loadedSongName);
+		if (folderSlug == null || folderSlug.length == 0) return false;
+
+		var diffKey:String = (diff != null) ? Paths.formatToSongPath(diff) : 'normal';
+		var varKey:String = (diffKey == 'erect' || diffKey == 'nightmare') ? 'erect'
+			: ((diffKey != '' && diffKey != 'easy' && diffKey != 'normal' && diffKey != 'hard') ? diffKey : '');
+		var vtLow:String = (activeVoiceTrack != null) ? activeVoiceTrack.trim().toLowerCase() : '';
+		if (vtLow == 'default') vtLow = '';
+
+		var metaPath:String = null;
+		if (varKey.length > 0) metaPath = findSongInActiveMods('$folderSlug/$folderSlug-metadata-$varKey.json');
+		if (metaPath == null && vtLow.length > 0) metaPath = findSongInActiveMods('$folderSlug/$folderSlug-metadata-$vtLow.json');
+		if (metaPath == null) metaPath = findSongInActiveMods('$folderSlug/$folderSlug-metadata.json');
+		if (metaPath == null) return false;
+
+		try
+		{
+			var metaJson:Dynamic = Json.parse(File.getContent(metaPath));
+			if (metaJson == null) return false;
+			var pd:Dynamic = metaJson.playData != null ? metaJson.playData : {};
+			var hasCharsObj:Bool = (pd.characters != null);
+			var chars:Dynamic = hasCharsObj ? pd.characters : {};
+			inline function isMissingChar(raw:Dynamic):Bool
+			{
+				if (raw == null) return true;
+				var s:String = Std.string(raw).trim();
+				return s.length == 0 || s == 'null';
+			}
+			var p1Raw:Dynamic = Reflect.field(chars, 'player');
+			var p2Raw:Dynamic = Reflect.field(chars, 'opponent');
+			var gfRaw:Dynamic = Reflect.field(chars, 'girlfriend');
+			var hideBf = hasCharsObj && isMissingChar(p1Raw);
+			var hideDad = hasCharsObj && isMissingChar(p2Raw);
+			var hideGf = hasCharsObj && isMissingChar(gfRaw);
+			var p1:String = !hideBf ? Std.string(p1Raw).trim() : 'bf';
+			var p2:String = !hideDad ? Std.string(p2Raw).trim() : 'dad';
+
+			activeSongSlug = folderSlug;
+			activeSongVariation = (varKey.length > 0) ? varKey : ((vtLow.length > 0) ? vtLow : 'default');
+			activeSongMeta = metaJson;
+			activeBoyfriendId = p1;
+			activeOpponentId = p2;
+			activeHideBoyfriend = hideBf;
+			activeHideOpponent = hideDad;
+			activeHideGirlfriend = hideGf;
+			activeNoteStyle = pd.noteStyle != null ? Std.string(pd.noteStyle) : null;
+			activeStickerPack = (pd.stickerPack != null && Std.string(pd.stickerPack).trim().length > 0)
+				? Std.string(pd.stickerPack).trim() : null;
+			activePlayerVocals = (chars.playerVocals != null && Std.isOfType(chars.playerVocals, Array) && chars.playerVocals.length > 0)
+				? Std.string(chars.playerVocals[0]) : p1;
+			activeOpponentVocals = (chars.opponentVocals != null && Std.isOfType(chars.opponentVocals, Array) && chars.opponentVocals.length > 0)
+				? Std.string(chars.opponentVocals[0]) : p2;
+			if (pd.stage != null) activeRawStageId = Std.string(pd.stage);
+			_cachedNoteStyleId = null;
+			_cachedNoteStyleAssets = null;
+			return true;
+		}
+		catch (_:Dynamic) {}
+		#end
+		return false;
+	}
+
 	static var _stageCharsMap:VSliceStageCharactersMap = null;
 	public static function getStageCharactersMap():VSliceStageCharactersMap
 	{
@@ -1951,7 +2229,9 @@ class VSliceModCompat
 		{
 			for (prefix in ['', 'shared/', 'preload/'])
 			{
-				var songsRoot = base + prefix + 'data/songs/';
+				for (sRoot in ['data/songs/', 'gameplay/songs/'])
+				{
+				var songsRoot = base + prefix + sRoot;
 				if (!FileSystem.exists(songsRoot) || !FileSystem.isDirectory(songsRoot))
 					continue;
 				for (songDir in FileSystem.readDirectory(songsRoot))
@@ -1973,6 +2253,7 @@ class VSliceModCompat
 							catch (_:Dynamic) {}
 						}
 					}
+				}
 				}
 			}
 		}
@@ -2031,8 +2312,8 @@ class VSliceModCompat
 		}
 
 		// direct check if slug folder exists in active mods
-		var fmtHit:Bool = (findInActiveMods('data/songs/$fmt/$fmt-chart.json') != null);
-		if (fmtHit || findInActiveMods('data/songs/$low/$low-chart.json') != null)
+		var fmtHit:Bool = (findSongInActiveMods('$fmt/$fmt-chart.json') != null);
+		if (fmtHit || findSongInActiveMods('$low/$low-chart.json') != null)
 		{
 			var directRes:String = fmtHit ? fmt : low;
 			#if (MODS_ALLOWED && sys)
@@ -2289,6 +2570,29 @@ class VSliceModCompat
 		return null;
 	}
 
+	static function findSongInActiveMods(relPath:String):String
+	{
+		var hit:String = findInActiveMods('data/songs/' + relPath);
+		if (hit != null) return hit;
+		return findInActiveMods('gameplay/songs/' + relPath);
+	}
+
+	static function findAudioInActiveMods(relPath:String):String
+	{
+		var hit:String = findInActiveMods('songs/' + relPath);
+		if (hit != null) return hit;
+		return findInActiveMods('gameplay/songs/' + relPath);
+	}
+
+	static function findImageInActiveMods(relNoImages:String):String
+	{
+		var hit:String = findInActiveMods('images/' + relNoImages);
+		if (hit != null) return hit;
+		if (relNoImages != null && (relNoImages.startsWith('gameplay/') || relNoImages.startsWith('ui/')))
+			return findInActiveMods(relNoImages);
+		return null;
+	}
+
 	public static function getPolymodPack(folder:String):Dynamic
 	{
 		#if (MODS_ALLOWED && sys)
@@ -2362,7 +2666,9 @@ class VSliceModCompat
 				continue;
 			for (subPrefix in ['', 'shared/', 'preload/'])
 			{
-				var levelsDir = entry.baseDir + subPrefix + 'data/levels/';
+				for (lvlRel in ['data/levels/', 'ui/story-mode/levels/'])
+				{
+				var levelsDir = entry.baseDir + subPrefix + lvlRel;
 				if (!FileSystem.exists(levelsDir) || !FileSystem.isDirectory(levelsDir))
 					continue;
 
@@ -2392,6 +2698,7 @@ class VSliceModCompat
 						trace('[VSliceModCompat] Failed to convert level $fullPath: $e');
 					}
 				}
+				}
 			}
 		}
 		#end
@@ -2407,6 +2714,8 @@ class VSliceModCompat
 			for (sub in ['', 'shared/', 'preload/'])
 			{
 				var charPath = modBaseDir + sub + 'data/characters/' + cleanId + '.json';
+				if (!FileSystem.exists(charPath))
+					charPath = modBaseDir + sub + 'gameplay/characters/' + cleanId + '/' + cleanId + '.json';
 				if (FileSystem.exists(charPath) && !FileSystem.isDirectory(charPath))
 				{
 					try
@@ -2454,7 +2763,8 @@ class VSliceModCompat
 			for (sub in ['', 'shared/', 'preload/'])
 			{
 				if (FileSystem.exists(modBaseDir + sub + 'images/icons/icon-' + cleanId + '.png')
-					|| FileSystem.exists(modBaseDir + sub + 'images/icons/' + cleanId + '.png'))
+					|| FileSystem.exists(modBaseDir + sub + 'images/icons/' + cleanId + '.png')
+					|| FileSystem.exists(modBaseDir + sub + 'gameplay/characters/' + cleanId + '/icon-' + cleanId + '.png'))
 					return true;
 			}
 		}
@@ -2631,7 +2941,9 @@ class VSliceModCompat
 			for (sp in ['', 'shared/', 'preload/'])
 			{
 				var slug = Paths.formatToSongPath(songId);
-				var sDir = modBaseDir + sp + 'data/songs/' + slug;
+				for (sRoot in ['data/songs/', 'gameplay/songs/'])
+				{
+				var sDir = modBaseDir + sp + sRoot + slug;
 				if (FileSystem.exists(sDir) && FileSystem.isDirectory(sDir))
 				{
 					var prefix = slug + '-chart-';
@@ -2655,6 +2967,7 @@ class VSliceModCompat
 						}
 					}
 					catch (_:Dynamic) {}
+				}
 				}
 			}
 			#end
@@ -2708,8 +3021,11 @@ class VSliceModCompat
 		{
 			for (c in candidates)
 			{
-				var p = modBaseDir + sp + 'data/songs/' + c + '/' + c + suffix;
-				if (FileSystem.exists(p)) return p;
+				for (sRoot in ['data/songs/', 'gameplay/songs/'])
+				{
+					var p = modBaseDir + sp + sRoot + c + '/' + c + suffix;
+					if (FileSystem.exists(p)) return p;
+				}
 			}
 		}
 		#end
@@ -2760,7 +3076,7 @@ class VSliceModCompat
 		{
 			for (sc in slugCands)
 			{
-				var vtChartPath:String = findInActiveMods('data/songs/$sc/$sc-chart-$vtLow.json');
+				var vtChartPath:String = findSongInActiveMods('$sc/$sc-chart-$vtLow.json');
 				if (vtChartPath != null)
 				{
 					chartPath = vtChartPath;
@@ -2774,7 +3090,7 @@ class VSliceModCompat
 		{
 			for (sc in slugCands)
 			{
-				var hit:String = findInActiveMods('data/songs/$sc/$sc-chart$varSuffix.json');
+				var hit:String = findSongInActiveMods('$sc/$sc-chart$varSuffix.json');
 				if (hit != null) { chartPath = hit; folderSlug = sc; break; }
 			}
 		}
@@ -2782,7 +3098,7 @@ class VSliceModCompat
 		{
 			for (sc in slugCands)
 			{
-				var hit:String = findInActiveMods('data/songs/$sc/$sc-chart-$diffKey.json');
+				var hit:String = findSongInActiveMods('$sc/$sc-chart-$diffKey.json');
 				if (hit != null) { chartPath = hit; folderSlug = sc; usedVar = '-$diffKey'; break; }
 			}
 		}
@@ -2790,7 +3106,7 @@ class VSliceModCompat
 		{
 			for (sc in slugCands)
 			{
-				var hit:String = findInActiveMods('data/songs/$sc/$sc-chart.json');
+				var hit:String = findSongInActiveMods('$sc/$sc-chart.json');
 				if (hit != null) { chartPath = hit; folderSlug = sc; usedVar = ''; break; }
 			}
 		}
@@ -2798,9 +3114,9 @@ class VSliceModCompat
 
 		var metaPath:String = null;
 		if (usedVar.length > 0)
-			metaPath = findInActiveMods('data/songs/$folderSlug/$folderSlug-metadata$usedVar.json');
+			metaPath = findSongInActiveMods('$folderSlug/$folderSlug-metadata$usedVar.json');
 		if (metaPath == null)
-			metaPath = findInActiveMods('data/songs/$folderSlug/$folderSlug-metadata.json');
+			metaPath = findSongInActiveMods('$folderSlug/$folderSlug-metadata.json');
 
 		try
 		{
@@ -2994,7 +3310,7 @@ class VSliceModCompat
 			var secRanges:Array<{start:Float, end:Float, sec:SwagSection}> = [];
 
 			var camIdx = 0;
-			var curCamTarget = 0;
+			var curCamTarget = 1; // V-Slice starts camera on dad (char 1) before first FocusCamera event
 			var safety = 0;
 			while (curTime < maxTimeMs && safety < 2000)
 			{
@@ -3144,7 +3460,7 @@ class VSliceModCompat
 		{
 			var varMetaPath:String = (modBaseDir != null && modBaseDir.length > 0)
 				? resolveSongFileInMod(modBaseDir, slug, '-metadata-$varLow.json')
-				: findInActiveMods('data/songs/$slug/$slug-metadata-$varLow.json');
+				: findSongInActiveMods('$slug/$slug-metadata-$varLow.json');
 			if (varMetaPath != null && FileSystem.exists(varMetaPath))
 			{
 				try
@@ -3234,7 +3550,9 @@ class VSliceModCompat
 		#if (MODS_ALLOWED && sys)
 		for (baseDir in getActiveModRoots())
 		{
-			var audioDir = baseDir + 'songs/$slug';
+			for (aRoot in ['songs/', 'gameplay/songs/'])
+			{
+			var audioDir = baseDir + aRoot + slug;
 			if (FileSystem.exists(audioDir) && FileSystem.isDirectory(audioDir))
 			{
 				try
@@ -3247,6 +3565,7 @@ class VSliceModCompat
 					}
 				}
 				catch (_:Dynamic) {}
+			}
 			}
 		}
 		#end
@@ -3261,8 +3580,8 @@ class VSliceModCompat
 		var tweaks = detectModFreeplayVoiceTweaks(folder);
 		if (tweaks != null && tweaks.songs != null && tweaks.songs.exists(slug))
 		{
-			var hasLegacyFiles:Bool = (findInActiveMods('songs/$slug/Inst-legacy.ogg') != null
-				|| findInActiveMods('data/songs/$slug/$slug-chart-legacy.json') != null
+			var hasLegacyFiles:Bool = (findAudioInActiveMods('$slug/Inst-legacy.ogg') != null
+				|| findSongInActiveMods('$slug/$slug-chart-legacy.json') != null
 				|| hasAnyVoicesPostfixInSong(slug, '-legacy.ogg'));
 			if (hasLegacyFiles)
 				return tweaks.songs.get(slug);
@@ -3520,7 +3839,9 @@ class VSliceModCompat
 				{
 					for (sa in slugAliases)
 					{
-						var dataDir = sm.baseDir + sp + 'data/songs/' + sa;
+						for (sRoot in ['data/songs/', 'gameplay/songs/'])
+						{
+						var dataDir = sm.baseDir + sp + sRoot + sa;
 						if (!FileSystem.exists(dataDir) || !FileSystem.isDirectory(dataDir)) continue;
 						try
 						{
@@ -3607,6 +3928,7 @@ class VSliceModCompat
 							}
 						}
 						catch (_:Dynamic) {}
+						}
 					}
 				}
 			}
@@ -3651,7 +3973,9 @@ class VSliceModCompat
 			{
 				for (sa in slugAliases)
 				{
-					var dataDir = mb + sp + 'data/songs/' + sa;
+					for (sRoot in ['data/songs/', 'gameplay/songs/'])
+					{
+					var dataDir = mb + sp + sRoot + sa;
 					if (!FileSystem.exists(dataDir) || !FileSystem.isDirectory(dataDir)) continue;
 					var baseMeta = dataDir + '/' + sa + '-metadata.json';
 					var baseChart = dataDir + '/' + sa + '-chart.json';
@@ -3666,6 +3990,7 @@ class VSliceModCompat
 						var erectMeta = dataDir + '/' + sa + '-metadata-erect.json';
 						for (d in readVariationDifficultiesFromJson(FileSystem.exists(erectMeta) ? erectMeta : null, erectChart))
 							if (!extra.contains(d)) extra.push(d);
+					}
 					}
 				}
 			}
@@ -3701,7 +4026,7 @@ class VSliceModCompat
 		if (resolvedS != null && resolvedS.length > 0 && !cands.contains(resolvedS)) cands.push(resolvedS);
 		for (s in cands)
 		{
-			var hit:String = findInActiveMods('songs/$s/Inst-$vt.ogg');
+			var hit:String = findAudioInActiveMods('$s/Inst-$vt.ogg');
 			if (hit != null && FileSystem.exists(hit)) return hit;
 		}
 		#end
@@ -3761,7 +4086,7 @@ class VSliceModCompat
 		var d = Paths.formatToSongPath(diffSlug);
 		if (d == 'erect' || d == 'nightmare')
 		{
-			var p:String = findInActiveMods('data/songs/$cleanSlug/$cleanSlug-chart-erect.json');
+			var p:String = findSongInActiveMods('$cleanSlug/$cleanSlug-chart-erect.json');
 			if (p != null)
 			{
 				try
@@ -3778,9 +4103,9 @@ class VSliceModCompat
 			return false;
 		if (d != 'easy' && d != 'normal' && d != 'hard' && d.length > 0)
 		{
-			if (findInActiveMods('data/songs/$cleanSlug/$cleanSlug-chart-$d.json') != null)
+			if (findSongInActiveMods('$cleanSlug/$cleanSlug-chart-$d.json') != null)
 				return true;
-			var basePath:String = findInActiveMods('data/songs/$cleanSlug/$cleanSlug-chart.json');
+			var basePath:String = findSongInActiveMods('$cleanSlug/$cleanSlug-chart.json');
 			if (basePath != null)
 			{
 				try
@@ -3792,7 +4117,7 @@ class VSliceModCompat
 			}
 			return false;
 		}
-		return findInActiveMods('data/songs/$cleanSlug/$cleanSlug-chart.json') != null;
+		return findSongInActiveMods('$cleanSlug/$cleanSlug-chart.json') != null;
 		#else
 		return false;
 		#end
@@ -3870,10 +4195,11 @@ class VSliceModCompat
 		}
 		else
 		{
-			var mf:String = findInActiveMods('data/songs/$slug/$slug-metadata.json');
+			var mf:String = findSongInActiveMods('$slug/$slug-metadata.json');
 			if (mf != null)
 			{
 				var idx:Int = mf.indexOf('data/songs/');
+				if (idx < 0) idx = mf.indexOf('gameplay/songs/');
 				if (idx > 0) addModDir(mf.substr(0, idx));
 			}
 		}
@@ -3881,7 +4207,9 @@ class VSliceModCompat
 		// register non-alt song variations so their Voices-<char>-<var>.ogg don't leak into base difficulties
 		for (baseDir in modDirs)
 		{
-			var dataDir = baseDir + 'data/songs/$slug';
+			for (sRoot in ['data/songs/', 'gameplay/songs/'])
+			{
+			var dataDir = baseDir + sRoot + slug;
 			if (FileSystem.exists(dataDir) && FileSystem.isDirectory(dataDir))
 			{
 				try
@@ -3901,11 +4229,17 @@ class VSliceModCompat
 				}
 				catch (_:Dynamic) {}
 			}
+			}
 		}
 
 		var metaCandidates:Array<String> = [];
-		if (variation.length > 0) metaCandidates.push('data/songs/$slug/$slug-metadata-$variation.json');
+		if (variation.length > 0)
+		{
+			metaCandidates.push('data/songs/$slug/$slug-metadata-$variation.json');
+			metaCandidates.push('gameplay/songs/$slug/$slug-metadata-$variation.json');
+		}
 		metaCandidates.push('data/songs/$slug/$slug-metadata.json');
+		metaCandidates.push('gameplay/songs/$slug/$slug-metadata.json');
 		for (mc in metaCandidates)
 		{
 			var mp:String = findInActiveMods(mc);
@@ -3991,7 +4325,9 @@ class VSliceModCompat
 
 		for (baseDir in modDirs)
 		{
-			var audioDir = baseDir + 'songs/$slug';
+			for (aRoot in ['songs/', 'gameplay/songs/'])
+			{
+			var audioDir = baseDir + aRoot + slug;
 			if (FileSystem.exists(audioDir) && FileSystem.isDirectory(audioDir))
 			{
 				try
@@ -4036,6 +4372,7 @@ class VSliceModCompat
 					}
 				}
 				catch (_:Dynamic) {}
+			}
 			}
 		}
 
@@ -4123,33 +4460,66 @@ class VSliceModCompat
 				}
 				addPf(postfix);
 
+				var effBoyfriendId:String = activeBoyfriendId;
+				var effOpponentId:String = activeOpponentId;
+				var effPlayerVocals:String = activePlayerVocals;
+				var effOpponentVocals:String = activeOpponentVocals;
+				if (effBoyfriendId == null || effOpponentId == null || effPlayerVocals == null || effOpponentVocals == null)
+				{
+					var metaPathRa:String = null;
+					if (variation.length > 0) metaPathRa = findSongInActiveMods('$slug/$slug-metadata-$variation.json');
+					if (metaPathRa == null && voiceTrackLow.length > 0) metaPathRa = findSongInActiveMods('$slug/$slug-metadata-$voiceTrackLow.json');
+					if (metaPathRa == null) metaPathRa = findSongInActiveMods('$slug/$slug-metadata.json');
+					if (metaPathRa != null)
+					{
+						try
+						{
+							var metaObjRa:Dynamic = Json.parse(File.getContent(metaPathRa));
+							var pdRa:Dynamic = (metaObjRa != null && metaObjRa.playData != null) ? metaObjRa.playData : null;
+							var charsRa:Dynamic = (pdRa != null) ? pdRa.characters : null;
+							if (charsRa != null)
+							{
+								if (effBoyfriendId == null && charsRa.player != null)
+									effBoyfriendId = Std.string(charsRa.player).trim();
+								if (effOpponentId == null && charsRa.opponent != null)
+									effOpponentId = Std.string(charsRa.opponent).trim();
+								if (effPlayerVocals == null && charsRa.playerVocals != null && Std.isOfType(charsRa.playerVocals, Array) && charsRa.playerVocals.length > 0)
+									effPlayerVocals = Std.string(charsRa.playerVocals[0]).trim();
+								if (effOpponentVocals == null && charsRa.opponentVocals != null && Std.isOfType(charsRa.opponentVocals, Array) && charsRa.opponentVocals.length > 0)
+									effOpponentVocals = Std.string(charsRa.opponentVocals[0]).trim();
+							}
+						}
+						catch (_:Dynamic) {}
+					}
+				}
+
 				var pfLow:String = (postfix != null) ? postfix.toLowerCase().trim() : '';
 				var isPlayerRole:Bool = (
 					pfLow == 'player'
-					|| (activeBoyfriendId != null && pfLow == activeBoyfriendId.toLowerCase())
-					|| (activePlayerVocals != null && pfLow == activePlayerVocals.toLowerCase())
+					|| (effBoyfriendId != null && pfLow == effBoyfriendId.toLowerCase())
+					|| (effPlayerVocals != null && pfLow == effPlayerVocals.toLowerCase())
 				);
 				var isOpponentRole:Bool = (
 					pfLow == 'opponent'
-					|| (activeOpponentId != null && pfLow == activeOpponentId.toLowerCase())
-					|| (activeOpponentVocals != null && pfLow == activeOpponentVocals.toLowerCase())
+					|| (effOpponentId != null && pfLow == effOpponentId.toLowerCase())
+					|| (effOpponentVocals != null && pfLow == effOpponentVocals.toLowerCase())
 				);
 
 				if (isPlayerRole)
 				{
-					addPf(activePlayerVocals);
-					addPf(activeBoyfriendId);
-					addBasePf(activePlayerVocals);
-					addBasePf(activeBoyfriendId);
+					addPf(effPlayerVocals);
+					addPf(effBoyfriendId);
+					addBasePf(effPlayerVocals);
+					addBasePf(effBoyfriendId);
 					addPf('player');
 					addPf('Player');
 				}
 				if (isOpponentRole)
 				{
-					addPf(activeOpponentVocals);
-					addPf(activeOpponentId);
-					addBasePf(activeOpponentVocals);
-					addBasePf(activeOpponentId);
+					addPf(effOpponentVocals);
+					addPf(effOpponentId);
+					addBasePf(effOpponentVocals);
+					addBasePf(effOpponentId);
 					addPf('opponent');
 					addPf('Opponent');
 				}
@@ -4177,7 +4547,7 @@ class VSliceModCompat
 				// Only resolve unpostfixed Voices.ogg when the caller explicitly requested unpostfixed vocals;
 				// fall back to postfix = null, preventing another slug's Voices.ogg from hijacking split lookups
 				var blockBaseVoicesForMix:Bool = (voiceTrackLow.length > 0 && voiceTrackLow != 'erect' && voiceTrackLow != 'nightmare'
-					&& findInActiveMods('songs/$slug/Inst-$voiceTrackLow.ogg') != null);
+					&& findAudioInActiveMods('$slug/Inst-$voiceTrackLow.ogg') != null);
 				if (wantsUnpostfixedVoices && !blockBaseVoicesForMix)
 				{
 					if (variation.length > 0) addCand('songs/$slug/Voices-$variation.ogg');
@@ -4189,6 +4559,8 @@ class VSliceModCompat
 		for (rel in candidates)
 		{
 			var full:String = findInActiveMods(rel);
+			if (full == null && rel.startsWith('songs/'))
+				full = findInActiveMods('gameplay/' + rel);
 			if (full != null)
 			{
 				if (Paths.isAudioStreamingEnabled())
@@ -4224,6 +4596,8 @@ class VSliceModCompat
 		{
 			var sd = findInActiveMods('songs/$slug');
 			if (sd != null && !candidateDirs.contains(sd)) candidateDirs.push(sd);
+			var sd2 = findInActiveMods('gameplay/songs/$slug');
+			if (sd2 != null && !candidateDirs.contains(sd2)) candidateDirs.push(sd2);
 		}
 		var targetAlnum:String = normalizeAlnumKey(activeSongSlug != null && activeSongSlug.length > 0 ? activeSongSlug : song);
 		var normCacheRoot:String = (Mods.onlineModCacheRoot != null && Mods.onlineModCacheRoot.length > 0) ? Mods.onlineModCacheRoot.replace('\\', '/') : '';
@@ -4358,17 +4732,230 @@ class VSliceModCompat
 		return null;
 	}
 
+	public static function applyCharacterMergePatches(charName:String, baseJson:Dynamic):Void
+	{
+		#if (MODS_ALLOWED && sys)
+		if (!isActive() || charName == null || charName.length == 0 || baseJson == null) return;
+		if (baseJson.isVSliceChar == true) return;
+		if (baseJson.animations == null || !Std.isOfType(baseJson.animations, Array)) return;
+		var baseAnims:Array<Dynamic> = cast baseJson.animations;
+
+		function readSubMetrics(xmlTxt:String, prefix:String, wantLast:Bool):{w:Int, h:Int, fx:Int, fy:Int}
+		{
+			var found:{w:Int, h:Int, fx:Int, fy:Int} = null;
+			if (xmlTxt == null || xmlTxt.length == 0 || prefix == null || prefix.length == 0) return null;
+			try
+			{
+				var doc = Xml.parse(xmlTxt).firstElement();
+				if (doc == null) return null;
+				for (node in doc.elementsNamed('SubTexture'))
+				{
+					var n:String = node.get('name');
+					if (n != null && n.startsWith(prefix))
+					{
+						var sw:Null<Int> = Std.parseInt(node.get('width'));
+						var sh:Null<Int> = Std.parseInt(node.get('height'));
+						var sfx:Null<Int> = node.exists('frameX') ? Std.parseInt(node.get('frameX')) : 0;
+						var sfy:Null<Int> = node.exists('frameY') ? Std.parseInt(node.get('frameY')) : 0;
+						found = {w: sw != null ? sw : 0, h: sh != null ? sh : 0, fx: sfx != null ? sfx : 0, fy: sfy != null ? sfy : 0};
+						if (!wantLast) return found;
+					}
+				}
+			}
+			catch (_:Dynamic) {}
+			return found;
+		}
+
+		var baseIdleM:{w:Int, h:Int, fx:Int, fy:Int} = null;
+		var baseIdleOx:Float = 0.0;
+		var baseIdleOy:Float = 0.0;
+		var baseImgs:Array<String> = (baseJson.image != null) ? [for (s in Std.string(baseJson.image).split(',')) s.trim()] : [];
+		if (baseImgs.length > 0 && baseImgs[0].length > 0)
+		{
+			var baseXmlPath:String = Paths.getPath('images/' + baseImgs[0] + '.xml', TEXT);
+			if (Paths.anyExists(baseXmlPath, TEXT))
+			{
+				var baseIdlePref:String = null;
+				for (ba in baseAnims)
+				{
+					if (ba != null && ba.anim != null && Std.string(ba.anim) == 'idle')
+					{
+						baseIdlePref = ba.name != null ? Std.string(ba.name) : null;
+						if (ba.offsets != null && Std.isOfType(ba.offsets, Array) && ba.offsets.length >= 2)
+						{
+							var bx:Float = Std.parseFloat(Std.string(ba.offsets[0]));
+							var by:Float = Std.parseFloat(Std.string(ba.offsets[1]));
+							if (!Math.isNaN(bx)) baseIdleOx = bx;
+							if (!Math.isNaN(by)) baseIdleOy = by;
+						}
+						break;
+					}
+				}
+				if (baseIdlePref != null && baseIdlePref.length > 0)
+					baseIdleM = readSubMetrics(Paths.readText(baseXmlPath), baseIdlePref, true);
+			}
+		}
+
+		var patchPaths:Array<String> = [];
+		for (root in getActiveModRoots())
+		{
+			for (sp in ['', 'shared/', 'preload/'])
+			{
+				for (rel in ['_merge/gameplay/characters/$charName/$charName.json', '_merge/data/characters/$charName.json'])
+				{
+					var cand:String = root + sp + rel;
+					if (FileSystem.exists(cand) && !FileSystem.isDirectory(cand) && !patchPaths.contains(cand))
+						patchPaths.push(cand);
+				}
+			}
+		}
+		if (patchPaths.length == 0) return;
+
+		for (pp in patchPaths)
+		{
+			try
+			{
+				var ops:Dynamic = Json.parse(File.getContent(pp));
+				if (ops == null || !Std.isOfType(ops, Array)) continue;
+				var opArr:Array<Dynamic> = cast ops;
+
+				var shiftX:Float = 0.0;
+				var shiftY:Float = 0.0;
+				if (baseIdleM != null && baseIdleM.w > 0 && baseIdleM.h > 0)
+				{
+					for (op in opArr)
+					{
+						if (op == null || Std.string(op.op) != 'add' || Std.string(op.path) != '/animations/-' || op.value == null) continue;
+						var v:Dynamic = op.value;
+						var rawSub:Dynamic = v.assetPath != null ? v.assetPath : v.asset;
+						if (rawSub == null || v.prefix == null) continue;
+						var subImg:String = stripLibraryPrefix(Std.string(rawSub));
+						var subXmlPath:String = findImageInActiveMods('$subImg.xml');
+						if (subXmlPath == null) continue;
+						var sm = readSubMetrics(File.getContent(subXmlPath), Std.string(v.prefix), false);
+						if (sm != null && sm.w == baseIdleM.w && sm.h == baseIdleM.h)
+						{
+							var mOx:Float = 0.0;
+							var mOy:Float = 0.0;
+							if (v.offsets != null && Std.isOfType(v.offsets, Array) && v.offsets.length >= 2)
+							{
+								var px:Float = Std.parseFloat(Std.string(v.offsets[0]));
+								var py:Float = Std.parseFloat(Std.string(v.offsets[1]));
+								if (!Math.isNaN(px)) mOx = px;
+								if (!Math.isNaN(py)) mOy = py;
+							}
+							shiftX = (-sm.fx - mOx) - (-baseIdleM.fx - baseIdleOx);
+							shiftY = (-sm.fy - mOy) - (-baseIdleM.fy - baseIdleOy);
+							break;
+						}
+					}
+				}
+
+				for (op in opArr)
+				{
+					if (op == null || Std.string(op.op) != 'add' || Std.string(op.path) != '/animations/-' || op.value == null) continue;
+					var v:Dynamic = op.value;
+					if (v.name == null) continue;
+					var rawSub:Dynamic = v.assetPath != null ? v.assetPath : v.asset;
+					var subImg:String = (rawSub != null) ? stripLibraryPrefix(Std.string(rawSub)) : null;
+					if (subImg == null || subImg.length == 0) continue;
+					if (findImageInActiveMods('$subImg.png') == null) continue;
+					if (!baseImgs.contains(subImg))
+					{
+						baseImgs.push(subImg);
+						baseJson.image = baseImgs.join(',');
+					}
+					var ox:Float = 0.0;
+					var oy:Float = 0.0;
+					if (v.offsets != null && Std.isOfType(v.offsets, Array) && v.offsets.length >= 2)
+					{
+						var rx:Float = Std.parseFloat(Std.string(v.offsets[0]));
+						var ry:Float = Std.parseFloat(Std.string(v.offsets[1]));
+						if (!Math.isNaN(rx)) ox = rx;
+						if (!Math.isNaN(ry)) oy = ry;
+					}
+					var idxs:Array<Int> = [];
+					if (v.frameIndices != null && Std.isOfType(v.frameIndices, Array))
+						idxs = [for (idx in (cast v.frameIndices : Array<Dynamic>)) Std.int(idx)];
+					var aname:String = Std.string(v.name);
+					for (bi in 0...baseAnims.length)
+						if (baseAnims[bi] != null && Std.string(baseAnims[bi].anim) == aname) { baseAnims.splice(bi, 1); break; }
+					baseAnims.push({
+						anim: aname,
+						name: v.prefix != null ? Std.string(v.prefix) : '',
+						fps: v.frameRate != null ? Std.int(v.frameRate) : 24,
+						loop: v.looped == true,
+						indices: idxs,
+						offsets: [Std.int(Math.round(ox + shiftX)), Std.int(Math.round(oy + shiftY))]
+					});
+				}
+			}
+			catch (_:Dynamic) {}
+		}
+		#end
+	}
+
 	public static function tryLoadCharacterJson(charName:String):Dynamic
 	{
 		if (!isActive()) return null;
 		#if (MODS_ALLOWED && sys)
 		var path:String = findInActiveMods('data/characters/$charName.json');
+		if (path == null) path = findInActiveMods('gameplay/characters/$charName/$charName.json');
 		if (path == null) return null;
 
 		try
 		{
 			var vj:Dynamic = Json.parse(File.getContent(path));
 			if (vj == null) return null;
+
+			var atlasAnimCache:Map<String, {labels:Map<String, Bool>, symbols:Array<String>}> = new Map();
+			function atlasHasAnimName(relAtlas:String, animPrefix:String):Bool
+			{
+				if (relAtlas == null || relAtlas.length == 0 || animPrefix == null || animPrefix.length == 0) return false;
+				var info = atlasAnimCache.get(relAtlas);
+				if (info == null)
+				{
+					info = {labels: new Map(), symbols: []};
+					try
+					{
+						var animFile:String = findImageInActiveMods('$relAtlas/Animation.json');
+						if (animFile == null)
+						{
+							var assetAnim:String = Paths.getPath('images/$relAtlas/Animation.json', TEXT);
+							if (Paths.anyExists(assetAnim, TEXT)) animFile = assetAnim;
+						}
+						var rawTxt:String = (animFile != null) ? (FileSystem.exists(animFile) ? File.getContent(animFile) : Paths.readText(animFile)) : null;
+						if (rawTxt != null && rawTxt.length > 0)
+						{
+							var aj:Dynamic = Json.parse(rawTxt);
+							var layers:Dynamic = (aj != null && aj.AN != null && aj.AN.TL != null) ? aj.AN.TL.L : null;
+							if (layers != null && Std.isOfType(layers, Array))
+							{
+								for (ly in (cast layers : Array<Dynamic>))
+								{
+									if (ly == null || ly.FR == null || !Std.isOfType(ly.FR, Array)) continue;
+									for (fr in (cast ly.FR : Array<Dynamic>))
+										if (fr != null && fr.N != null)
+											info.labels.set(Std.string(fr.N), true);
+								}
+							}
+							var syms:Dynamic = (aj != null && aj.SD != null) ? aj.SD.S : null;
+							if (syms != null && Std.isOfType(syms, Array))
+							{
+								for (sy in (cast syms : Array<Dynamic>))
+									if (sy != null && sy.SN != null)
+										info.symbols.push(Std.string(sy.SN));
+							}
+						}
+					}
+					catch (_:Dynamic) {}
+					atlasAnimCache.set(relAtlas, info);
+				}
+				if (info.labels.exists(animPrefix)) return true;
+				for (sn in info.symbols)
+					if (sn == animPrefix || sn.startsWith(animPrefix)) return true;
+				return false;
+			}
 
 			var imgPath:String = vj.assetPath != null ? stripLibraryPrefix(Std.string(vj.assetPath)) : 'characters/BOYFRIEND';
 			var lowImg = imgPath.toLowerCase();
@@ -4388,8 +4975,8 @@ class VSliceModCompat
 			}
 			// if a V-Slice mod wraps a base-game V-Slice atlas
 			// that doesn't ship in the mod itself or base game, fall back to psych's built-in character JSON (Sparrow) instead of a 16x16 Flixel logo
-			if (findInActiveMods('images/$imgPath.png') == null
-				&& findInActiveMods('images/$imgPath/Animation.json') == null
+			if (findImageInActiveMods('$imgPath.png') == null
+				&& findImageInActiveMods('$imgPath/Animation.json') == null
 				&& !Paths.anyExists(Paths.getPath('images/$imgPath/Animation.json', TEXT)))
 			{
 				var lowImg = imgPath.toLowerCase();
@@ -4428,6 +5015,7 @@ class VSliceModCompat
 								var lastSubImg:String = null;
 								var lastSubIsAtlas = false;
 								var lastSubIsSparrow = false;
+								var lastSubOffsets:Array<Float> = null;
 								for (a in (cast vj.animations : Array<Dynamic>))
 								{
 									if (a == null || a.name == null) continue;
@@ -4436,30 +5024,48 @@ class VSliceModCompat
 									var subImg:String = null;
 									var hasSubAtlas = false;
 									var hasSubSparrow = false;
+									var inheritedSubAtlas = false;
 									if (rawSub != null)
 									{
 										subImg = stripLibraryPrefix(Std.string(rawSub));
-										hasSubAtlas = (subImg != null && subImg.length > 0 && findInActiveMods('images/$subImg/Animation.json') != null);
-										hasSubSparrow = (!hasSubAtlas && subImg != null && subImg.length > 0 && findInActiveMods('images/$subImg.png') != null);
+										hasSubAtlas = (subImg != null && subImg.length > 0 && findImageInActiveMods('$subImg/Animation.json') != null);
+										hasSubSparrow = (!hasSubAtlas && subImg != null && subImg.length > 0 && findImageInActiveMods('$subImg.png') != null);
 										if (hasSubAtlas || hasSubSparrow)
 										{
 											lastSubImg = subImg;
 											lastSubIsAtlas = hasSubAtlas;
 											lastSubIsSparrow = hasSubSparrow;
+											lastSubOffsets = null;
+											if (a.offsets != null && Std.isOfType(a.offsets, Array) && a.offsets.length >= 2)
+											{
+												var lox:Float = Std.parseFloat(Std.string(a.offsets[0]));
+												var loy:Float = Std.parseFloat(Std.string(a.offsets[1]));
+												lastSubOffsets = [Math.isNaN(lox) ? 0.0 : lox, Math.isNaN(loy) ? 0.0 : loy];
+											}
 										}
 									}
-									else if (lastSubImg != null && a.renderType != null)
+									else if (lastSubImg != null)
 									{
-										var aRt:String = Std.string(a.renderType).toLowerCase().trim();
-										if (aRt == 'sparrow' && lastSubIsSparrow)
+										if (a.renderType != null)
 										{
-											subImg = lastSubImg;
-											hasSubSparrow = true;
+											var aRt:String = Std.string(a.renderType).toLowerCase().trim();
+											if (aRt == 'sparrow' && lastSubIsSparrow)
+											{
+												subImg = lastSubImg;
+												hasSubSparrow = true;
+											}
+											else if ((aRt == 'animateatlas' || aRt == 'multianimateatlas') && lastSubIsAtlas)
+											{
+												subImg = lastSubImg;
+												hasSubAtlas = true;
+												inheritedSubAtlas = true;
+											}
 										}
-										else if ((aRt == 'animateatlas' || aRt == 'multianimateatlas') && lastSubIsAtlas)
+										else if (lastSubIsAtlas && a.prefix != null && atlasHasAnimName(lastSubImg, Std.string(a.prefix)))
 										{
 											subImg = lastSubImg;
 											hasSubAtlas = true;
+											inheritedSubAtlas = true;
 										}
 									}
 									if (hasSubAtlas || hasSubSparrow)
@@ -4470,6 +5076,10 @@ class VSliceModCompat
 											var ox:Float = Std.parseFloat(Std.string(a.offsets[0]));
 											var oy:Float = Std.parseFloat(Std.string(a.offsets[1]));
 											animOffsets = [Math.isNaN(ox) ? 0.0 : ox, Math.isNaN(oy) ? 0.0 : oy];
+										}
+										else if (inheritedSubAtlas && lastSubOffsets != null)
+										{
+											animOffsets = [lastSubOffsets[0], lastSubOffsets[1]];
 										}
 										var animIndices:Array<Int> = [];
 										if (a.frameIndices != null && Std.isOfType(a.frameIndices, Array))
@@ -4522,7 +5132,7 @@ class VSliceModCompat
 				camArr = [Std.parseFloat(Std.string(vj.cameraOffsets[0])), Std.parseFloat(Std.string(vj.cameraOffsets[1]))];
 
 			var convertedAnims:Array<Dynamic> = [];
-			var isRootAtlas:Bool = (findInActiveMods('images/$imgPath/Animation.json') != null
+			var isRootAtlas:Bool = (findImageInActiveMods('$imgPath/Animation.json') != null
 				|| Paths.anyExists(Paths.getPath('images/$imgPath/Animation.json', TEXT)));
 			if (vj.animations != null && Std.isOfType(vj.animations, Array))
 			{
@@ -4545,9 +5155,9 @@ class VSliceModCompat
 						subImg = stripLibraryPrefix(Std.string(rawSub));
 						if (subImg != null && subImg.length > 0 && subImg != imgPath)
 						{
-							hasSubAtlas = (findInActiveMods('images/$subImg/Animation.json') != null
+							hasSubAtlas = (findImageInActiveMods('$subImg/Animation.json') != null
 								|| Paths.anyExists(Paths.getPath('images/$subImg/Animation.json', TEXT)));
-							hasSubSparrow = (!hasSubAtlas && (findInActiveMods('images/$subImg.png') != null
+							hasSubSparrow = (!hasSubAtlas && (findImageInActiveMods('$subImg.png') != null
 								|| Paths.fileExists('images/$subImg.png', IMAGE)));
 							lastSubImg = subImg;
 							lastSubIsAtlas = hasSubAtlas;
@@ -4560,14 +5170,24 @@ class VSliceModCompat
 							lastSubIsSparrow = false;
 						}
 					}
-					else if (lastSubImg != null && aRt.length > 0)
+					else if (lastSubImg != null)
 					{
-						if (aRt == 'sparrow' && lastSubIsSparrow)
+						if (aRt.length > 0)
 						{
-							subImg = lastSubImg;
-							hasSubSparrow = true;
+							if (aRt == 'sparrow' && lastSubIsSparrow)
+							{
+								subImg = lastSubImg;
+								hasSubSparrow = true;
+							}
+							else if ((aRt == 'animateatlas' || aRt == 'multianimateatlas') && lastSubIsAtlas)
+							{
+								subImg = lastSubImg;
+								hasSubAtlas = true;
+							}
 						}
-						else if ((aRt == 'animateatlas' || aRt == 'multianimateatlas') && lastSubIsAtlas)
+						else if (lastSubIsAtlas && a.prefix != null
+							&& (!isRootAtlas || !atlasHasAnimName(imgPath, Std.string(a.prefix)))
+							&& atlasHasAnimName(lastSubImg, Std.string(a.prefix)))
 						{
 							subImg = lastSubImg;
 							hasSubAtlas = true;
@@ -4686,7 +5306,7 @@ class VSliceModCompat
 			if (rawSub != null)
 			{
 				subImg = stripLibraryPrefix(Std.string(rawSub));
-				isSparrow = (subImg != null && subImg.length > 0 && findInActiveMods('images/$subImg.png') != null);
+				isSparrow = (subImg != null && subImg.length > 0 && findImageInActiveMods('$subImg.png') != null);
 				lastSubImg = subImg;
 				lastSubIsSparrow = isSparrow;
 			}
@@ -4769,6 +5389,7 @@ class VSliceModCompat
 		if (charName != null && charName.length > 0)
 		{
 			var path:String = findInActiveMods('data/characters/$charName.json');
+			if (path == null) path = findInActiveMods('gameplay/characters/$charName/$charName.json');
 			if (path != null)
 			{
 				try
@@ -4953,8 +5574,12 @@ class VSliceModCompat
 		if (!isActive()) return null;
 		#if (MODS_ALLOWED && sys)
 		var path:String = findInActiveMods('data/stages/$stageName.json');
+		if (path == null) path = findInActiveMods('gameplay/stages/$stageName/$stageName.json');
 		if (path == null && activeRawStageId != null && activeRawStageId.length > 0 && activeRawStageId != stageName && mapVSliceStage(activeRawStageId) == stageName)
+		{
 			path = findInActiveMods('data/stages/$activeRawStageId.json');
+			if (path == null) path = findInActiveMods('gameplay/stages/$activeRawStageId/$activeRawStageId.json');
+		}
 		if (path == null) return null;
 
 		try
@@ -5071,7 +5696,7 @@ class VSliceModCompat
 					var isAtlas:Bool = !isColorSquare && (
 						rawAnimType == 'animateatlas'
 						|| rawAnimType == 'textureatlas'
-						|| (findInActiveMods('images/$asset.png') == null && findInActiveMods('images/$asset/Animation.json') != null)
+						|| (findImageInActiveMods('$asset.png') == null && findImageInActiveMods('$asset/Animation.json') != null)
 					);
 
 					var convAnims:Array<Dynamic> = [];
@@ -5288,7 +5913,9 @@ class VSliceModCompat
 			'scripts/stages/' + camelStage + 'Stage.hxc',
 			'scripts/stages/' + camelStage + 'Stage.hx',
 			'scripts/stages/' + upperStage + 'Stage.hxc',
-			'scripts/stages/' + upperStage + 'Stage.hx'
+			'scripts/stages/' + upperStage + 'Stage.hx',
+			'gameplay/stages/' + stageName + '/' + stageName + '.hxc',
+			'gameplay/stages/' + stageName + '/' + stageName + '.hx'
 		])
 		{
 			candidates.push(rel);
@@ -5355,7 +5982,9 @@ class VSliceModCompat
 			'scripts/characters/' + charName + '.hxc',
 			'scripts/characters/' + charName + '.hx',
 			'scripts/characters/' + camelChar + '.hxc',
-			'scripts/characters/' + camelChar + '.hx'
+			'scripts/characters/' + camelChar + '.hx',
+			'gameplay/characters/' + charName + '/' + charName + '.hxc',
+			'gameplay/characters/' + charName + '/' + charName + '.hx'
 		])
 		{
 			candidates.push(rel);
@@ -5479,7 +6108,7 @@ class VSliceModCompat
 		var baseFallbackPath:String = null;
 		var matchedVarPath:String = null;
 		var songExtRe = ~/\bclass\s+[A-Za-z_][A-Za-z0-9_]*\s+extends\s+(?:[A-Za-z0-9_]+\.)*(?:Song|ScriptedSong)\b/;
-		function scanSongDir(dir:String, depth:Int, requireSongExt:Bool):Void
+		function scanSongDir(dir:String, depth:Int, requireSongExt:Bool, allowSubdirs:Bool = false):Void
 		{
 			if (matchedVarPath != null || depth > 3 || !FileSystem.exists(dir) || !FileSystem.isDirectory(dir))
 				return;
@@ -5490,8 +6119,8 @@ class VSliceModCompat
 					var fullP = dir + '/' + entry;
 					if (FileSystem.isDirectory(fullP))
 					{
-						if (!requireSongExt)
-							scanSongDir(fullP, depth + 1, false);
+						if (!requireSongExt || allowSubdirs)
+							scanSongDir(fullP, depth + 1, requireSongExt, allowSubdirs);
 						if (matchedVarPath != null) return;
 						continue;
 					}
@@ -5522,9 +6151,9 @@ class VSliceModCompat
 		{
 			for (sp in ['', 'shared/', 'preload/'])
 			{
-				for (songDirRel in ['scripts/songs', 'scripts'])
+				for (songDirRel in ['scripts/songs', 'scripts', 'gameplay/songs'])
 				{
-					scanSongDir(root + sp + songDirRel, 0, songDirRel == 'scripts');
+					scanSongDir(root + sp + songDirRel, 0, songDirRel != 'scripts/songs', songDirRel == 'gameplay/songs');
 					if (matchedVarPath != null)
 						return matchedVarPath;
 				}
@@ -5682,6 +6311,8 @@ class VSliceModCompat
 					scanCustomDir(root + sp + 'source', 0, false);
 					scanCustomDir(root + sp + 'shaders', 0, false);
 					scanCustomDir(root + sp + 'events', 0, false);
+					scanCustomDir(root + sp + 'gameplay', 0, false);
+					scanCustomDir(root + sp + 'ui', 0, false);
 				}
 				// General V-Slice fallback: some Polymod mods (e.g. IndieCross) place ScriptedFlxSprite /
 				// helper classes (CupBullet.hxc, BendyBoy.hxc, etc.) directly at the mod root.
@@ -5719,7 +6350,8 @@ class VSliceModCompat
 						var pname:String = (rawPname != null) ? rawPname.trim() : '';
 						var pLow = pname.toLowerCase();
 						var isInstantiableParent = (pLow.contains('sprite') || pLow.contains('bopper') || pLow.contains('atlas') || pLow.contains('shader') || pLow.contains('substate'));
-						if (classIdx == 0 && (!item.secondaryOnly || isInstantiableParent))
+						var hasStaticFn = (scanContent.indexOf('static function') >= 0);
+						if (classIdx == 0 && (!item.secondaryOnly || isInstantiableParent || hasStaticFn))
 						{
 							if (cname.length > 0 && !map.exists(cname))
 								map.set(cname, {path: fp, className: cname, parentClass: pname});
@@ -5846,8 +6478,8 @@ class VSliceModCompat
 		for (root in getVSliceScriptRoots())
 		{
 			var relDirs:Array<String> = (modFolder != null && modFolder.length > 0)
-				? ['source/' + modFolder, 'source', 'scripts/modules', 'scripts/events', 'scripts/notekinds', 'events']
-				: ['source', 'scripts/modules', 'scripts/events', 'scripts/notekinds', 'events'];
+				? ['source/' + modFolder, 'source', 'scripts/modules', 'scripts/events', 'scripts/notekinds', 'events', 'ui/editors/chart-editor/events', 'gameplay/general', 'gameplay/notekinds']
+				: ['source', 'scripts/modules', 'scripts/events', 'scripts/notekinds', 'events', 'ui/editors/chart-editor/events', 'gameplay/general', 'gameplay/notekinds'];
 			for (rel in relDirs)
 			{
 				for (sp in ['', 'shared/', 'preload/'])
@@ -6806,6 +7438,11 @@ class VSliceModCompat
 
 		var desugaredCode:String = desugarSingleQuoteInterpolation(code.replace('\r', ''));
 		var lines:Array<String> = stripHxcPreprocessorConditionals(desugaredCode.split('\n'));
+		for (pi in 0...lines.length)
+		{
+			if (lines[pi].trim().startsWith('@patch('))
+				lines[pi] = '// ' + lines[pi];
+		}
 
 		// extract shaders
 		var shaders:Map<String, String> = new Map();
@@ -7184,6 +7821,11 @@ class VSliceModCompat
 						out.push(line.replace('super.playAnimation(', 'this.__vsliceSuperPlayAnimation('));
 						continue;
 					}
+					if (trimmed.startsWith('super.addCharacter('))
+					{
+						out.push(line.replace('super.addCharacter(', '__vsliceSuperAddCharacter('));
+						continue;
+					}
 					out.push('{}; // [vslice-compat] ' + line);
 					var pDelta:Int = countOccurrences(trimmed, '(') - countOccurrences(trimmed, ')');
 					if (pDelta > 0)
@@ -7211,6 +7853,11 @@ class VSliceModCompat
 					out.push(line.replace('super.playAnimation(', 'this.__vsliceSuperPlayAnimation('));
 					continue;
 				}
+				if (trimmed.startsWith('super.addCharacter('))
+				{
+					out.push(line.replace('super.addCharacter(', '__vsliceSuperAddCharacter('));
+					continue;
+				}
 				out.push('{}; // [vslice-compat] ' + line);
 				var pDelta:Int = countOccurrences(trimmed, '(') - countOccurrences(trimmed, ')');
 				if (pDelta > 0)
@@ -7231,6 +7878,7 @@ class VSliceModCompat
 				proc = proc.replace('super.updateHitbox(', 'this.__vsliceSuperUpdateHitbox(');
 				if (isCharacterPrimary)
 					proc = proc.replace('super.playAnimation(', 'this.__vsliceSuperPlayAnimation(');
+				proc = proc.replace('super.addCharacter(', '__vsliceSuperAddCharacter(');
 				proc = (~/\breturn\s+super\.[A-Za-z_][A-Za-z0-9_]*\s*\([^;{}]*\)\s*;/g).replace(proc, 'return null;');
 				proc = (~/\bsuper\.[A-Za-z_][A-Za-z0-9_]*\s*\([^;{}]*\)\s*;/g).replace(proc, '{};');
 				proc = (~/\bsuper\s*\([^;{}]*\)\s*;/g).replace(proc, '{};');
@@ -7304,109 +7952,177 @@ class VSliceModCompat
 			if (proc.contains('.contains('))
 				proc = replaceContainsCalls(proc);
 			if (proc.contains('event.beat')) proc = proc.replace('event.beat', 'curBeat');
+			var handledSafeNav = false;
 			if (proc.contains('?.'))
 			{
-				var handledSafeNav = false;
+				function tryDesugarSafeNavAssign(stmt:String):String
+				{
+					if (stmt == null || !stmt.contains('?.') || !stmt.contains('=')) return null;
+					var eqPos:Int = findTopLevelAssignEq(stmt);
+					if (eqPos <= 0) return null;
+					var opStart:Int = eqPos;
+					if (opStart > 0)
+					{
+						var pch:String = stmt.charAt(opStart - 1);
+						if (pch == '+' || pch == '-' || pch == '*' || pch == '/' || pch == '%' || pch == '&' || pch == '|' || pch == '^')
+							opStart--;
+					}
+					var lhs = stmt.substr(0, opStart);
+					var qPos:Int = findOutsideStringsAndComments(lhs, '?.', 0);
+					if (qPos <= 0 || lhs.contains(';')) return null;
+					if (!lhs.contains('(') && !lhs.contains('['))
+					{
+						var chainParts:Array<String> = lhs.trim().split('?.');
+						var guards:Array<String> = [];
+						var accum = '';
+						for (ci in 0...(chainParts.length - 1))
+						{
+							var seg = chainParts[ci].trim();
+							if (seg.length == 0 || seg.contains(' ')) { guards = []; break; }
+							accum = (accum.length == 0) ? seg : (accum + '.' + seg);
+							guards.push(accum + ' != null');
+						}
+						if (guards.length > 0)
+						{
+							var lhsClean = lhs.replace('?.', '.');
+							var rhsPart:String = desugarSafeNavExpression(stmt.substr(opStart));
+							var bodyStmt = (lhsClean + rhsPart).trim();
+							return 'if (' + guards.join(' && ') + ') { ' + bodyStmt + ' }' + (bodyStmt.endsWith(';') ? ';' : '');
+						}
+						return null;
+					}
+					// receiver contains calls/indexing (e.g. DpzKapiPlayStateModule.tweens?.active = false;)
+					var lastQ = -1;
+					var scanBracket = 0;
+					var scanParen = 0;
+					var inStr = '';
+					var si = 0;
+					while (si < lhs.length)
+					{
+						var ch:String = lhs.charAt(si);
+						if (inStr.length > 0)
+						{
+							if (ch == '\\') { si += 2; continue; }
+							if (ch == inStr) inStr = '';
+							si++;
+							continue;
+						}
+						if (ch == '"' || ch == "'") { inStr = ch; si++; continue; }
+						if (ch == '/' && si + 1 < lhs.length && lhs.charAt(si + 1) == '/') break;
+						if (ch == '/' && si + 1 < lhs.length && lhs.charAt(si + 1) == '*')
+						{
+							var endC:Int = lhs.indexOf('*/', si + 2);
+							if (endC < 0) break;
+							si = endC + 2;
+							continue;
+						}
+						if (ch == '[') scanBracket++;
+						else if (ch == ']' && scanBracket > 0) scanBracket--;
+						else if (ch == '(') scanParen++;
+						else if (ch == ')' && scanParen > 0) scanParen--;
+						else if (ch == '?' && si + 1 < lhs.length && lhs.charAt(si + 1) == '.' && scanBracket == 0 && scanParen == 0)
+						{
+							lastQ = si;
+							si += 2;
+							continue;
+						}
+						si++;
+					}
+					var indentMatch = '';
+					var rawLhsTrimmed:String = lhs.ltrim();
+					if (lhs.length > rawLhsTrimmed.length)
+						indentMatch = lhs.substr(0, lhs.length - rawLhsTrimmed.length);
+					var adjLastQ:Int = (lastQ >= 0) ? (lastQ - indentMatch.length) : -1;
+					if (adjLastQ > 0)
+					{
+						var lhsRecv = rawLhsTrimmed.substr(0, adjLastQ).trim();
+						var lhsTail = rawLhsTrimmed.substr(adjLastQ + 2).trim();
+						var startsKw = lhsRecv.startsWith('if ') || lhsRecv.startsWith('if(')
+							|| lhsRecv.startsWith('else ') || lhsRecv.startsWith('while ')
+							|| lhsRecv.startsWith('for ') || lhsRecv.startsWith('return ')
+							|| lhsRecv.startsWith('var ') || lhsRecv.startsWith('final ');
+						if (!startsKw && lhsRecv.length > 0 && lhsTail.length > 0)
+						{
+							var rhsFull = stmt.substr(opStart).trim();
+							var hasSemi:Bool = rhsFull.endsWith(';');
+							var rhsNoSemi:String = hasSemi ? rhsFull.substr(0, rhsFull.length - 1).trim() : rhsFull;
+							var tailClean:String = desugarSafeNavExpression(lhsTail);
+							var rhsClean:String = desugarSafeNavExpression(rhsNoSemi);
+							var recvClean:String = desugarSafeNavExpression(lhsRecv);
+							return indentMatch + '((function(__q:Dynamic) { if (__q != null) return (__q.' + tailClean + ' ' + rhsClean + '); return null; })(' + recvClean + '))' + (hasSemi ? ';' : '');
+						}
+					}
+					return null;
+				}
+
+				handledSafeNav = false;
 				if (proc.contains('='))
 				{
-					var eqPos:Int = findTopLevelAssignEq(proc);
-					if (eqPos > 0)
+					var directAssign:String = tryDesugarSafeNavAssign(proc);
+					if (directAssign != null)
 					{
-						var opStart:Int = eqPos;
-						if (opStart > 0)
+						proc = directAssign;
+						handledSafeNav = true;
+					}
+					else
+					{
+						// Handle single-line control flow with ?. assignment (e.g. `if (cond) obj?.prop?.field = val;`)
+						var tLine:String = proc.ltrim();
+						var lineIndent:String = (proc.length > tLine.length) ? proc.substr(0, proc.length - tLine.length) : '';
+						var ctrlHeader:String = null;
+						var ctrlBody:String = null;
+						var parenStart:Int = -1;
+						if (tLine.startsWith('else if ') || tLine.startsWith('else if('))
+							parenStart = tLine.indexOf('(');
+						else if (tLine.startsWith('if ') || tLine.startsWith('if(') || tLine.startsWith('while ') || tLine.startsWith('while(') || tLine.startsWith('for ') || tLine.startsWith('for('))
+							parenStart = tLine.indexOf('(');
+						else if (tLine.startsWith('else '))
 						{
-							var pch:String = proc.charAt(opStart - 1);
-							if (pch == '+' || pch == '-' || pch == '*' || pch == '/' || pch == '%' || pch == '&' || pch == '|' || pch == '^')
-								opStart--;
+							ctrlHeader = 'else';
+							ctrlBody = tLine.substr(5).trim();
 						}
-						var lhs = proc.substr(0, opStart);
-						var qPos:Int = findOutsideStringsAndComments(lhs, '?.', 0);
-						if (qPos > 0 && !lhs.contains(';'))
+						if (parenStart > 0)
 						{
-							if (!lhs.contains('(') && !lhs.contains('['))
+							var pDepth = 0;
+							var pStr = '';
+							var pEnd = -1;
+							var pi = parenStart;
+							while (pi < tLine.length)
 							{
-								var chainParts:Array<String> = lhs.trim().split('?.');
-								var guards:Array<String> = [];
-								var accum = '';
-								for (ci in 0...(chainParts.length - 1))
+								var pch:String = tLine.charAt(pi);
+								if (pStr.length > 0)
 								{
-									var seg = chainParts[ci].trim();
-									if (seg.length == 0 || seg.contains(' ')) { guards = []; break; }
-									accum = (accum.length == 0) ? seg : (accum + '.' + seg);
-									guards.push(accum + ' != null');
+									if (pch == '\\') { pi += 2; continue; }
+									if (pch == pStr) pStr = '';
+									pi++;
+									continue;
 								}
-								if (guards.length > 0)
+								if (pch == '"' || pch == "'") { pStr = pch; pi++; continue; }
+								if (pch == '(') pDepth++;
+								else if (pch == ')')
 								{
-									var lhsClean = lhs.replace('?.', '.');
-									var rhsPart:String = desugarSafeNavExpression(proc.substr(opStart));
-									var bodyStmt = (lhsClean + rhsPart).trim();
-									proc = 'if (' + guards.join(' && ') + ') { ' + bodyStmt + ' }' + (bodyStmt.endsWith(';') ? ';' : '');
-									handledSafeNav = true;
+									pDepth--;
+									if (pDepth == 0) { pEnd = pi; break; }
 								}
+								pi++;
 							}
-							else
+							if (pEnd > parenStart)
 							{
-								// receiver contains calls/indexing (e.g. DpzKapiPlayStateModule.tweens?.active = false;
-								var lastQ = -1;
-								var scanBracket = 0;
-								var scanParen = 0;
-								var inStr = '';
-								var si = 0;
-								while (si < lhs.length)
+								ctrlHeader = tLine.substr(0, pEnd + 1);
+								ctrlBody = tLine.substr(pEnd + 1).trim();
+							}
+						}
+						if (ctrlHeader != null && ctrlBody != null && ctrlBody.length > 0 && !ctrlBody.startsWith('{'))
+						{
+							var semiIdx:Int = ctrlBody.indexOf(';');
+							if (semiIdx < 0 || semiIdx == ctrlBody.length - 1)
+							{
+								var innerDesugared:String = tryDesugarSafeNavAssign(ctrlBody);
+								if (innerDesugared != null)
 								{
-									var ch:String = lhs.charAt(si);
-									if (inStr.length > 0)
-									{
-										if (ch == '\\') { si += 2; continue; }
-										if (ch == inStr) inStr = '';
-										si++;
-										continue;
-									}
-									if (ch == '"' || ch == "'") { inStr = ch; si++; continue; }
-									if (ch == '/' && si + 1 < lhs.length && lhs.charAt(si + 1) == '/') break;
-									if (ch == '/' && si + 1 < lhs.length && lhs.charAt(si + 1) == '*')
-									{
-										var endC:Int = lhs.indexOf('*/', si + 2);
-										if (endC < 0) break;
-										si = endC + 2;
-										continue;
-									}
-									if (ch == '[') scanBracket++;
-									else if (ch == ']' && scanBracket > 0) scanBracket--;
-									else if (ch == '(') scanParen++;
-									else if (ch == ')' && scanParen > 0) scanParen--;
-									else if (ch == '?' && si + 1 < lhs.length && lhs.charAt(si + 1) == '.' && scanBracket == 0 && scanParen == 0)
-									{
-										lastQ = si;
-										si += 2;
-										continue;
-									}
-									si++;
-								}
-								var indentMatch = '';
-								var rawLhsTrimmed:String = lhs.ltrim();
-								if (lhs.length > rawLhsTrimmed.length)
-									indentMatch = lhs.substr(0, lhs.length - rawLhsTrimmed.length);
-								var adjLastQ:Int = (lastQ >= 0) ? (lastQ - indentMatch.length) : -1;
-								if (adjLastQ > 0)
-								{
-									var lhsRecv = rawLhsTrimmed.substr(0, adjLastQ).trim();
-									var lhsTail = rawLhsTrimmed.substr(adjLastQ + 2).trim();
-									var startsKw = lhsRecv.startsWith('if ') || lhsRecv.startsWith('if(')
-										|| lhsRecv.startsWith('else ') || lhsRecv.startsWith('while ')
-										|| lhsRecv.startsWith('for ') || lhsRecv.startsWith('return ')
-										|| lhsRecv.startsWith('var ') || lhsRecv.startsWith('final ');
-									if (!startsKw && lhsRecv.length > 0 && lhsTail.length > 0)
-									{
-										var rhsFull = proc.substr(opStart).trim();
-										var hasSemi:Bool = rhsFull.endsWith(';');
-										var rhsNoSemi:String = hasSemi ? rhsFull.substr(0, rhsFull.length - 1).trim() : rhsFull;
-										var tailClean:String = desugarSafeNavExpression(lhsTail);
-										var rhsClean:String = desugarSafeNavExpression(rhsNoSemi);
-										var recvClean:String = desugarSafeNavExpression(lhsRecv);
-										proc = indentMatch + '((function(__q:Dynamic) { if (__q != null) return (__q.' + tailClean + ' ' + rhsClean + '); return null; })(' + recvClean + '))' + (hasSemi ? ';' : '');
-										handledSafeNav = true;
-									}
+									var headerDesugared:String = desugarSafeNavExpression(ctrlHeader);
+									proc = lineIndent + headerDesugared + ' { ' + innerDesugared + ' }';
+									handledSafeNav = true;
 								}
 							}
 						}
@@ -7583,12 +8299,19 @@ class VSliceModCompat
 			}
 
 			var fwdIfRe = ~/^\s*if\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*[!=]=\s*null\s*\)/;
-			if (fwdIfRe.match(proc))
+			if (!handledSafeNav && fwdIfRe.match(proc))
 			{
 				var fwdVar:String = fwdIfRe.matched(1);
 				var declRe = new EReg('^\\s*(?:var|final)\\s+' + fwdVar + '(?:\\b|\\s|:|=)', '');
 				for (la in (lineIdx + 1)...Std.int(Math.min(lines.length, lineIdx + 6)))
 				{
+					var laTrim:String = lines[la].trim();
+					var cIdx:Int = laTrim.indexOf('}');
+					var oIdx:Int = laTrim.indexOf('{');
+					if ((cIdx >= 0 && (oIdx < 0 || cIdx < oIdx))
+						|| laTrim.startsWith('for') || laTrim.startsWith('while')
+						|| laTrim.startsWith('function') || laTrim.startsWith('else'))
+						break;
 					if (declRe.match(lines[la]))
 					{
 						proc = 'var ' + fwdVar + ':Dynamic = null; ' + proc;
@@ -8540,7 +9263,7 @@ class VSliceModCompat
 	{
 		if (styleId == null || styleId.trim().length == 0) return null;
 		var cleanId = styleId.trim();
-		for (sub in ['data/notestyles/' + cleanId + '.json', 'notestyles/' + cleanId + '.json'])
+		for (sub in ['data/notestyles/' + cleanId + '.json', 'notestyles/' + cleanId + '.json', 'gameplay/notestyles/' + cleanId + '/' + cleanId + '.json'])
 		{
 			var p:String = Paths.getPath(sub, TEXT);
 			if (Paths.anyExists(p))
@@ -10483,7 +11206,9 @@ class VSliceSprite extends flixel.FlxSprite
 			return;
 		}
 		#end
-		if (Math.abs(scale.x) < 0.0001 || Math.abs(scale.y) < 0.0001 || width <= 0.001 || height <= 0.001)
+		// Check frameWidth/frameHeight instead of cached hitbox width/height so sprites initialized
+		// with scale.set(0, 0); updateHitbox(); and later tweened via scale.x/scale.y still render.
+		if (Math.abs(scale.x) < 0.0001 || Math.abs(scale.y) < 0.0001 || frameWidth <= 0 || frameHeight <= 0)
 			return;
 		syncMutatedClipRect();
 		super.draw();
@@ -10636,6 +11361,44 @@ class VSliceFunkinSound
 		}
 		catch (_:Dynamic) {}
 		return snd;
+	}
+
+	public static function playSoundOnce(sound:Dynamic, ?params:Dynamic = null):flixel.sound.FlxSound
+	{
+		if (sound == null) return new flixel.sound.FlxSound();
+		var vol:Float = 1.0;
+		var isLoop:Bool = false;
+		var autoDest:Bool = true;
+		var onComp:Void->Void = null;
+		if (params != null)
+		{
+			if (Reflect.hasField(params, 'volume') && Reflect.field(params, 'volume') != null)
+			{
+				var pv:Float = Std.parseFloat(Std.string(Reflect.field(params, 'volume')));
+				if (!Math.isNaN(pv)) vol = pv;
+			}
+			if (Reflect.hasField(params, 'looped') && Reflect.field(params, 'looped') == true)
+				isLoop = true;
+			if (Reflect.hasField(params, 'loop') && Reflect.field(params, 'loop') == true)
+				isLoop = true;
+			if (Reflect.hasField(params, 'autoDestroy') && Reflect.field(params, 'autoDestroy') != null)
+				autoDest = (Reflect.field(params, 'autoDestroy') == true);
+			else if (isLoop)
+				autoDest = false;
+			if (Reflect.hasField(params, 'onComplete'))
+				onComp = Reflect.field(params, 'onComplete');
+		}
+		try
+		{
+			var resolved = resolveSoundAsset(sound);
+			if (resolved != null)
+			{
+				var fs = flixel.FlxG.sound.play(resolved, vol, isLoop, null, autoDest, onComp);
+				if (fs != null) return fs;
+			}
+		}
+		catch (_:Dynamic) {}
+		return new flixel.sound.FlxSound();
 	}
 
 	public static function load(sound:Dynamic, ?volumeOrLoop:Dynamic = null, ?loop:Null<Bool> = null, ?autoDestroy:Bool = false, ?autoPlay:Bool = false):flixel.sound.FlxSound
@@ -10895,6 +11658,17 @@ class VSliceStageProxy
 			ps.gfGroup.remove(ch, true);
 		return ch;
 	}
+	public function getCharacter(charType:Dynamic):Dynamic
+	{
+		var k:String = (charType != null) ? Std.string(charType).toLowerCase() : '';
+		return switch (k)
+		{
+			case 'bf' | 'boyfriend' | 'player' | '0': getBoyfriend();
+			case 'dad' | 'opponent' | '1': getDad();
+			case 'gf' | 'girlfriend' | '2': getGirlfriend();
+			default: getNamedProp(Std.string(charType));
+		};
+	}
 	public function getNamedProp(name:String):Dynamic
 	{
 		return (states.PlayState.instance != null && states.PlayState.instance.variables != null)
@@ -10989,6 +11763,9 @@ class VSliceStageProxy
 				if (gfIdx >= 0) ps.insert(gfIdx, ch);
 				else ps.add(ch);
 			}
+			if (ch.curCharacter != null && ch.curCharacter.length > 0 && ps.variables != null)
+				ps.variables.set(ch.curCharacter, ch);
+			VSliceModCompat.applyStageZOrder(ps);
 			return;
 		}
 
@@ -11852,9 +12629,15 @@ class VSlicePaths
 	{
 		if (key != null)
 		{
-			var clean:String = VSliceModCompat.stripLibraryPrefix(key);
+			var clean:String = VSliceModCompat.stripLibraryPrefix(key).replace('\\', '/');
+			while (clean.startsWith('/')) clean = clean.substr(1);
 			var s = VSliceFunkinSound.resolveSoundAsset('sounds/' + clean);
 			if (s != null) return s;
+			if (clean.startsWith('gameplay/') || clean.startsWith('ui/'))
+			{
+				s = VSliceFunkinSound.resolveSoundAsset(clean);
+				if (s != null) return s;
+			}
 			if (clean != null && StringTools.endsWith(clean, '-null'))
 			{
 				var fixed = clean.substr(0, clean.length - 5) + '-1';
@@ -11944,11 +12727,17 @@ class VSlicePaths
 	{
 		if (key == null || key.length == 0) return '';
 		var clean = VSliceModCompat.stripLibraryPrefix(key).replace('\\', '/');
+		while (clean.startsWith('/')) clean = clean.substr(1);
 		if (!clean.endsWith('.frag')) clean += '.frag';
 		var rel:String = clean.startsWith('shaders/') ? clean : ('shaders/' + clean);
 		#if (MODS_ALLOWED && sys)
 		var modHit:String = VSliceModCompat.findInActiveMods(rel);
 		if (modHit != null) return modHit;
+		if (clean.startsWith('gameplay/') || clean.startsWith('ui/'))
+		{
+			modHit = VSliceModCompat.findInActiveMods(clean);
+			if (modHit != null) return modHit;
+		}
 		#end
 		return Paths.getPath(rel, TEXT, library);
 	}
@@ -11964,9 +12753,41 @@ class VSlicePaths
 		#end
 		return Paths.getPath(rel, TEXT, library);
 	}
-	public static function xml(key:String, ?folder:String):String return Paths.xml(key, folder);
+	public static function xml(key:String, ?folder:String):String
+	{
+		if (key != null)
+		{
+			var clean = VSliceModCompat.stripLibraryPrefix(key).replace('\\', '/');
+			while (clean.startsWith('/')) clean = clean.substr(1);
+			if (clean.startsWith('gameplay/') || clean.startsWith('ui/'))
+			{
+				if (!clean.endsWith('.xml')) clean += '.xml';
+				#if (MODS_ALLOWED && sys)
+				var hit:String = VSliceModCompat.findInActiveMods(clean);
+				if (hit != null) return hit;
+				#end
+			}
+		}
+		return Paths.xml(key, folder);
+	}
 	public static function txt(key:String, ?folder:String):String return Paths.txt(key, folder);
-	public static function json(key:String, ?folder:String):String return Paths.json(key, folder);
+	public static function json(key:String, ?folder:String):String
+	{
+		if (key != null)
+		{
+			var clean = VSliceModCompat.stripLibraryPrefix(key).replace('\\', '/');
+			while (clean.startsWith('/')) clean = clean.substr(1);
+			if (clean.startsWith('gameplay/') || clean.startsWith('ui/'))
+			{
+				if (!clean.endsWith('.json')) clean += '.json';
+				#if (MODS_ALLOWED && sys)
+				var hit:String = VSliceModCompat.findInActiveMods(clean);
+				if (hit != null) return hit;
+				#end
+			}
+		}
+		return Paths.json(key, folder);
+	}
 	public static function srt(key:String, ?library:String, ?dir:String):String
 	{
 		var k:String = (key != null) ? key.trim().replace('\\', '/') : '';
@@ -12148,6 +12969,56 @@ class VSliceFlxTweenUtil
 			}
 		}
 		flixel.tweens.FlxTween.cancelTweensOf(obj, fieldPaths);
+	}
+}
+
+@:keep
+class VSliceFunkinTween
+{
+	public static function createTween(object:Dynamic, values:Dynamic, ?options:Dynamic):flixel.tweens.FlxTween
+	{
+		if (object == null || values == null) return null;
+		var lenMs:Float = 1000.0;
+		var easeFn:Dynamic = null;
+		var onComp:Dynamic = null;
+		var onStartFn:Dynamic = null;
+		var startDelay:Float = 0.0;
+		var tweenType:flixel.tweens.FlxTween.FlxTweenType = flixel.tweens.FlxTween.ONESHOT;
+		if (options != null)
+		{
+			if (Reflect.hasField(options, 'lengthMs') && Reflect.field(options, 'lengthMs') != null)
+			{
+				var parsedLen:Float = Std.parseFloat(Std.string(Reflect.field(options, 'lengthMs')));
+				if (!Math.isNaN(parsedLen)) lenMs = parsedLen;
+			}
+			else if (Reflect.hasField(options, 'duration') && Reflect.field(options, 'duration') != null)
+			{
+				var parsedDur:Float = Std.parseFloat(Std.string(Reflect.field(options, 'duration')));
+				if (!Math.isNaN(parsedDur)) lenMs = parsedDur * 1000.0;
+			}
+			if (Reflect.hasField(options, 'ease')) easeFn = Reflect.field(options, 'ease');
+			if (Reflect.hasField(options, 'onComplete')) onComp = Reflect.field(options, 'onComplete');
+			if (Reflect.hasField(options, 'onStart')) onStartFn = Reflect.field(options, 'onStart');
+			if (Reflect.hasField(options, 'startDelay') && Reflect.field(options, 'startDelay') != null)
+			{
+				var parsedDelay:Float = Std.parseFloat(Std.string(Reflect.field(options, 'startDelay')));
+				if (!Math.isNaN(parsedDelay) && parsedDelay > 0) startDelay = parsedDelay;
+			}
+			if (Reflect.hasField(options, 'type') && Reflect.field(options, 'type') != null)
+				tweenType = Reflect.field(options, 'type');
+		}
+		var _psRate:Float = (states.PlayState.instance != null && !states.PlayState.instance.isOnlineMatch() && states.PlayState.instance.playbackRate > 0.01)
+			? states.PlayState.instance.playbackRate
+			: 1.0;
+		var durSec:Float = Math.max(0.001, (lenMs / 1000.0) / _psRate);
+		var flxOpts:flixel.tweens.FlxTween.TweenOptions = {
+			type: tweenType,
+			startDelay: startDelay / _psRate
+		};
+		if (easeFn != null) flxOpts.ease = cast easeFn;
+		if (onComp != null) flxOpts.onComplete = cast onComp;
+		if (onStartFn != null) flxOpts.onStart = cast onStartFn;
+		return flixel.tweens.FlxTween.tween(object, values, durSec, flxOpts);
 	}
 }
 
@@ -13321,6 +14192,128 @@ class VSliceVideoCutscene
 }
 
 @:keep
+class VSliceCutsceneQueue
+{
+	public var items:Array<{id:String, type:Dynamic, params:Dynamic}> = [];
+	var _endedListeners:Array<Void->Void> = [];
+	public var onCutsceneQueueEnded:Dynamic;
+
+	public function new()
+	{
+		onCutsceneQueueEnded = {
+			add: function(fn:Void->Void):Void {
+				if (fn != null) _endedListeners.push(fn);
+			},
+			remove: function(fn:Void->Void):Void {
+				_endedListeners.remove(fn);
+			},
+			dispatch: function():Void {
+				dispatchEnded();
+			}
+		};
+	}
+
+	public function queueCutscene(id:String, type:Dynamic, ?params:Dynamic):Void
+	{
+		items.push({id: id, type: type, params: params});
+	}
+
+	public function hasEndListeners():Bool
+		return _endedListeners.length > 0;
+
+	public function dispatchEnded():Void
+	{
+		var cpy = _endedListeners.copy();
+		_endedListeners = [];
+		for (fn in cpy)
+		{
+			try { fn(); } catch (e:Dynamic) { trace('[VSliceCutsceneQueue] end listener error: $e'); }
+		}
+	}
+}
+
+@:keep
+@:access(states.PlayState)
+class VSliceCutscenePlayer
+{
+	public static var instance:VSliceCutscenePlayer = new VSliceCutscenePlayer();
+
+	public function new() {}
+
+	public function playQueue(queue:VSliceCutsceneQueue):Void
+	{
+		var ps = states.PlayState.instance;
+		if (queue == null || queue.items == null || queue.items.length == 0)
+		{
+			if (queue != null && queue.hasEndListeners()) queue.dispatchEnded();
+			return;
+		}
+		if (ps == null || ps.isNotesOnlyMode() || (ps.endingSong && ps.isOnlineMatch()))
+		{
+			if (queue.hasEndListeners()) queue.dispatchEnded();
+			else if (ps != null && !ps._inEndSong) ps.startAndEnd();
+			return;
+		}
+
+		var idx:Int = 0;
+		var isEnding:Bool = ps.endingSong;
+		var isMidSong:Bool = (!isEnding && !ps.startingSong);
+
+		function playNext():Void
+		{
+			while (idx < queue.items.length)
+			{
+				var item = queue.items[idx++];
+				if (item == null) continue;
+				var p = item.params;
+				var vidAsset:Dynamic = (p != null && Reflect.hasField(p, 'videoAsset')) ? Reflect.field(p, 'videoAsset') : null;
+				if (vidAsset == null) continue;
+				var vidStr:String = Std.string(vidAsset);
+				if (vidStr == null || vidStr.trim().length == 0) continue;
+
+				var canSkip:Bool = !isMidSong;
+				if (p != null && Reflect.hasField(p, 'canSkip') && Reflect.field(p, 'canSkip') != null)
+					canSkip = (Reflect.field(p, 'canSkip') == true);
+
+				var vs = ps.startVideo(vidStr, isMidSong, canSkip);
+				if (vs != null)
+				{
+					var spawned = vs;
+					var hasMore:Bool = (idx < queue.items.length);
+					var onDone:Void->Void = function() {
+						if (ps.videoCutscene == spawned) ps.videoCutscene = null;
+						if (hasMore)
+						{
+							playNext();
+							return;
+						}
+						if (!isMidSong)
+						{
+							ps.canPause = true;
+							ps.inCutscene = false;
+							if (isEnding) ps._endingVideoCutsceneFinished = true;
+						}
+						if (queue.hasEndListeners())
+							queue.dispatchEnded();
+						else if (!isMidSong)
+							ps.startAndEnd();
+					};
+					vs.finishCallback = onDone;
+					if (canSkip) vs.onSkip = onDone;
+					return;
+				}
+			}
+			if (queue.hasEndListeners())
+				queue.dispatchEnded();
+			else if (!isMidSong && !ps._inEndSong)
+				ps.startAndEnd();
+		}
+
+		playNext();
+	}
+}
+
+@:keep
 class VSliceAssets
 {
 	static function resolvePath(id:String):String
@@ -13372,6 +14365,36 @@ class VSliceAssets
 			try { return openfl.utils.Assets.getText(id); } catch (_:Dynamic) {}
 		}
 		return Paths.getTextFromFile(id);
+	}
+
+	public static function loadSparrowAtlas(img:Dynamic):flixel.graphics.frames.FlxAtlasFrames
+	{
+		if (img == null) return null;
+		if (Std.isOfType(img, flixel.graphics.frames.FlxAtlasFrames)) return cast img;
+		var key:String = null;
+		if (Std.isOfType(img, flixel.graphics.FlxGraphic))
+		{
+			var g:flixel.graphics.FlxGraphic = cast img;
+			key = (g != null) ? g.key : null;
+		}
+		else
+		{
+			key = Std.string(img);
+		}
+		if (key == null || key.trim().length == 0) return null;
+		var clean:String = VSliceModCompat.stripLibraryPrefix(key.trim().replace('\\', '/'));
+		if (clean.endsWith('.png')) clean = clean.substr(0, clean.length - 4);
+		#if (MODS_ALLOWED && sys)
+		var xmlPath:String = VSliceModCompat.findInActiveMods(clean + '.xml');
+		if (xmlPath == null) xmlPath = VSliceModCompat.findInActiveMods('images/' + clean + '.xml');
+		if (xmlPath != null && sys.FileSystem.exists(xmlPath))
+		{
+			var gfx:flixel.graphics.FlxGraphic = Std.isOfType(img, flixel.graphics.FlxGraphic) ? cast img : Paths.image(clean);
+			if (Paths.isGraphicValid(gfx))
+				return flixel.graphics.frames.FlxAtlasFrames.fromSparrow(gfx, sys.io.File.getContent(xmlPath));
+		}
+		#end
+		return Paths.getSparrowAtlas(clean);
 	}
 
 	public static function getBytes(id:String):haxe.io.Bytes
@@ -15400,7 +16423,9 @@ class VSliceLevelRegistry
 		{
 			for (sp in ['', 'shared/', 'preload/'])
 			{
-				var dir = root + sp + 'data/levels';
+				for (lvlRel in ['data/levels', 'ui/story-mode/levels'])
+				{
+				var dir = root + sp + lvlRel;
 				if (!FileSystem.exists(dir) || !FileSystem.isDirectory(dir)) continue;
 				try
 				{
@@ -15443,6 +16468,7 @@ class VSliceLevelRegistry
 					}
 				}
 				catch (_:Dynamic) {}
+				}
 			}
 		}
 		#end
@@ -15471,5 +16497,38 @@ class VSliceLevelRegistry
 		var out:Array<String> = [];
 		for (k in _entries.keys()) out.push(k);
 		return out;
+	}
+}
+
+@:keep
+class VSliceCharacterRegistry
+{
+	public static var instance:VSliceCharacterRegistry = new VSliceCharacterRegistry();
+
+	public function new() {}
+
+	public function fetchEntry(id:String):objects.Character
+	{
+		if (id == null || id.trim().length == 0) return null;
+		try
+		{
+			return new objects.Character(0, 0, id.trim(), false);
+		}
+		catch (e:Dynamic)
+		{
+			trace('[VSliceCharacterRegistry] fetchEntry failed for $id: $e');
+		}
+		return null;
+	}
+
+	public function hasEntry(id:String):Bool
+	{
+		if (id == null || id.trim().length == 0) return false;
+		var clean = id.trim();
+		#if (MODS_ALLOWED && sys)
+		if (VSliceModCompat.findInActiveMods('data/characters/' + clean + '.json') != null) return true;
+		if (VSliceModCompat.findInActiveMods('gameplay/characters/' + clean + '/' + clean + '.json') != null) return true;
+		#end
+		return false;
 	}
 }

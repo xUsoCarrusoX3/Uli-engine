@@ -550,7 +550,19 @@ class VSliceSustainTrail extends FlxSprite
 			var loadedCustom = false;
 			if (backend.VSliceModCompat.isActive() && (headNote.texture == null || headNote.texture.trim().length == 0))
 			{
-				var vsStyle:Dynamic = backend.VSliceModCompat.getActiveNoteStyleAssets();
+				var vsStyle:Dynamic = null;
+				var kindStyleId:String = (headNote.vsliceNoteStyleId != null && headNote.vsliceNoteStyleId.length > 0)
+					? headNote.vsliceNoteStyleId : null;
+				if (kindStyleId == null && headNote.noteType != null && headNote.noteType.length > 0)
+				{
+					var kmPre = backend.VSliceModCompat.getNoteKindMetadata(headNote.noteType);
+					if (kmPre != null && kmPre.noteStyleId != null && kmPre.noteStyleId.length > 0)
+						kindStyleId = kmPre.noteStyleId;
+				}
+				if (kindStyleId != null)
+					vsStyle = backend.VSliceModCompat.getNoteStyleAssetsById(kindStyleId);
+				if (vsStyle == null || vsStyle.holdAssetPath == null)
+					vsStyle = backend.VSliceModCompat.getActiveNoteStyleAssets();
 				if (vsStyle != null && vsStyle.holdAssetPath != null)
 				{
 					var vsHoldGfx = Paths.image(Std.string(vsStyle.holdAssetPath));
@@ -605,19 +617,38 @@ class VSliceSustainTrail extends FlxSprite
 		alpha = 1.0;
 		visible = true;
 
-		if (states.PlayState.isVSliceActive())
+		var headHasNoCustomTex:Bool = (headNote == null || headNote.texture == null || headNote.texture.trim().length == 0);
+		if (headHasNoCustomTex && (states.PlayState.isVSliceActive() || backend.VSliceModCompat.isActive()))
 		{
 			var overrideStyleId:String = null;
-			if (headNote != null && headNote.noteType != null && headNote.noteType.length > 0)
+			var fromNoteKind:Bool = false;
+			if (headNote != null && headNote.vsliceNoteStyleId != null && headNote.vsliceNoteStyleId.length > 0)
+			{
+				overrideStyleId = headNote.vsliceNoteStyleId;
+				fromNoteKind = true;
+			}
+			else if (headNote != null && headNote.noteType != null && headNote.noteType.length > 0)
 			{
 				var km = backend.VSliceModCompat.getNoteKindMetadata(headNote.noteType);
 				if (km != null && km.noteStyleId != null && km.noteStyleId.length > 0)
+				{
 					overrideStyleId = km.noteStyleId;
+					fromNoteKind = true;
+				}
 			}
 			if (overrideStyleId == null && strum != null && strum.vsliceNoteStyleId != null && strum.vsliceNoteStyleId.length > 0)
 				overrideStyleId = strum.vsliceNoteStyleId;
 			if (overrideStyleId != null)
-				applyVSliceNoteStyle(overrideStyleId);
+			{
+				var allowOverride:Bool = !fromNoteKind || states.PlayState.isVSliceActive();
+				if (!allowOverride)
+				{
+					var nsAssets = backend.VSliceModCompat.getNoteStyleAssetsById(overrideStyleId);
+					allowOverride = (nsAssets != null && nsAssets.holdAssetPath != null);
+				}
+				if (allowOverride)
+					applyVSliceNoteStyle(overrideStyleId);
+			}
 		}
 
 		_inSetup = false;

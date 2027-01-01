@@ -208,7 +208,10 @@ class OnlineCloudDrop
 		{
 			var rp = parseHttpsUrl(relay);
 			if (rp != null && rp.host.length > 0)
-				providers.push({key: 'server_edge', host: rp.host, port: rp.port, path: rp.path, field: 'file', extra: null});
+			{
+				var rPath = (rp.path == null || rp.path.length == 0 || rp.path == '/') ? '/api/drop' : rp.path;
+				providers.push({key: 'server_edge', host: rp.host, port: rp.port, path: rPath, field: 'file', extra: null});
+			}
 		}
 		if (!dynamicEdgeOnly)
 		{

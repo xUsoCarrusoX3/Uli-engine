@@ -374,7 +374,7 @@ class OnlineRoomState extends MusicBeatState
 					var isMicroStageChar = (origH < 320.0 * stScRef);
 					var saneFloorRef = Math.min(origH, 540.0 * stScRef);
 					if (curH < saneFloorRef * 0.68)
-						mult = (saneFloorRef * 0.85) / curH;
+						mult = (saneFloorRef * 0.95) / curH;
 					else if (isMicroStageChar && curH > origH * 1.25)
 						mult = Math.max(48.0, origH * 1.12) / curH;
 					else if (!isMicroStageChar && curH > origH * 1.25 && curH > 540.0 * stScRef)
@@ -739,6 +739,9 @@ class OnlineRoomState extends MusicBeatState
 	var _pendingSpawnQueue:Array<LobbySpawnPlanEntry> = [];
 	var _previewLoadGen:Int = 0;
 	var _previewLoadingKey:String = '';
+	var _previewLoadingHasDisk:Bool = false;
+	var _previewMissKey:String = '';
+	var _previewMissAt:Float = 0.0;
 	var _stateAlive:Bool = true;
 
 	// background instrumental preview state + clickable spinning vinyl disc + hide stage toggle
@@ -818,6 +821,7 @@ class OnlineRoomState extends MusicBeatState
 	var codeEyeOffSpr:FlxSprite;
 	var _hideCodeIp:Bool = false;
 	var skinBtn:MiuixButton;
+	var skinBtnIcon:FlxSprite;
 
 	// per-actor tracked graphic keys so switching characters/skins frees old 4K sheets immediately
 	var _lobbyOwnedGraphicKeys:Map<String, Array<String>> = new Map();
@@ -865,6 +869,7 @@ class OnlineRoomState extends MusicBeatState
 	var idleControlsGroup:FlxGroup;
 	var selectSongBtn:MiuixButton;
 	var selectSongFullBtn:MiuixButton;
+	var changeSongTopBtn:MiuixButton;
 	var readyToggleBtn:MiuixButton;
 	var readyToggleIcon:FlxSprite;
 	var settingsToggleBtn:MiuixButton;
@@ -897,11 +902,15 @@ class OnlineRoomState extends MusicBeatState
 	var guestQuickSwapBtn:MiuixButton;
 	var guestQuickSwapIcon:FlxSprite;
 	var guestQuickSkinBtn:MiuixButton;
+	var guestQuickSkinIcon:FlxSprite;
 	var _actorSwapOrigin:Map<String, {x:Float, y:Float, bfSide:Bool}> = new Map();
 	var _cachedSongCharsKey:String = '';
 	var _cachedSongChars:{p1:String, p2:String, charMod:String} = null;
 	var readyStatusDot:FlxSprite;
 	var readyStatusTxt:FlxText;
+	var readyProgressBg:FlxSprite;
+	var readyProgressFill:FlxSprite;
+	var _dockProgressW:Int = 746;
 	var retrySyncBtn:MiuixButton;
 	var startMatchBtn:MiuixButton;
 	var _lastHostReadyStyle:Int = -1;
@@ -1075,6 +1084,7 @@ class OnlineRoomState extends MusicBeatState
 
 	override function create()
 	{
+		var _rcT0:Float = haxe.Timer.stamp();
 		// detach any stopped song Inst.ogg from FlxG.sound.music before eviction so its 50-150 MB PCM buffer frees immediately
 		if (FlxG.sound.music != null && !FlxG.sound.music.playing)
 		{
@@ -1330,7 +1340,8 @@ class OnlineRoomState extends MusicBeatState
 				}
 				else
 				{
-					tryPlaySongPreview(true);
+					_previewMissKey = '';
+					tryPlaySongPreview(false);
 				}
 				Paths.clearMissingImageCache();
 				_pendingCharRefresh = true;
@@ -1369,6 +1380,8 @@ class OnlineRoomState extends MusicBeatState
 			OnlineManager.pendingDetailedError = null;
 			openErrorModal(pe.title, pe.details);
 		}
+		var _rcDt:Int = Math.round((haxe.Timer.stamp() - _rcT0) * 1000);
+		if (_rcDt >= 30) OnlineManager.logFreeze('ONL:ROOM_CREATE', 'dt=' + _rcDt + 'ms');
 	}
 
 	function openErrorModal(title:String, details:String)
@@ -5258,6 +5271,7 @@ class OnlineRoomState extends MusicBeatState
 		var mountCustomStage = function(decodedList:Array<{img:Image, rawKey:String, cacheKey:String}>):Void
 		{
 			if (!exists || !alive || !_stateAlive || myGen != _stageBgLoadGen || stageBgGroup == null) return;
+			var _smT0:Float = haxe.Timer.stamp();
 
 			var prevBypass = Paths.bypassMods;
 			var prevMod = Mods.currentModDirectory;
@@ -5635,6 +5649,9 @@ class OnlineRoomState extends MusicBeatState
 			_blurDirty = true;
 			_blurForceCapture = true;
 			_blurSettleTimer = ClientPrefs.data.reduceMotion ? 0.04 : 0.56;
+			var _smDtMs:Int = Math.round((haxe.Timer.stamp() - _smT0) * 1000);
+			if (_smDtMs >= 15)
+				backend.DebugTrace.code('ONL:STAGE_MOUNT', 'mod=' + safeMod + ' count=' + createdEntries.length + ' dt=' + _smDtMs + 'ms');
 		};
 
 		_usingSongStageBg = true;
@@ -6083,7 +6100,11 @@ class OnlineRoomState extends MusicBeatState
 		inviteFriendsBtn.visible = (!OnlineManager.isLanMode && OnlineManager.isLoggedIn());
 		add(inviteFriendsBtn);
 
-		skinBtn = styleFrostedTopBtn(new MiuixButton(_ox + _panelW - 272, _oy + 4, 150, 42, 'Skin: DEFAULT', function()
+		var skinTopBg:Int = OnlineUiKit.isDarkMode ? 0xD62E3440 : 0xDCE8EDF5;
+		var skinTopHov:Int = OnlineUiKit.isDarkMode ? 0xE43E4553 : 0xEEDCE4F0;
+		var skinTopBd:Int = OnlineUiKit.isDarkMode ? 0x4AFFFFFF : 0x400F172A;
+		var skinTopTxt:Int = OnlineUiKit.isDarkMode ? 0xFFF6F8FC : 0xFF0F172A;
+		skinBtn = OnlineUiKit.styleModernButton(new MiuixButton(_ox + _panelW - 272, _oy + 4, 150, 42, '    Skin: DEFAULT', function()
 		{
 			PsychUIInputText.focusOn = null;
 			setSettingsDrawerOpen(false);
@@ -6096,9 +6117,17 @@ class OnlineRoomState extends MusicBeatState
 				_stageRosterSig = '';
 				refreshUI();
 			}));
-		}, 0xD2277AF7, 0xEB3E8BFF, 0xFFFFFFFF, 14, 12, camUI),
-			0xD2277AF7, 0xEB3E8BFF, 0x8093C5FD, 0xA8BFDBFE, 0xFFFFFFFF, 14);
+		}, skinTopBg, skinTopHov, skinTopTxt, 21, 12, camUI),
+			skinTopBg, skinTopHov, skinTopBd, skinTopTxt, 21);
 		add(skinBtn);
+		skinBtnIcon = new FlxSprite(_ox + _panelW - 256, _oy + 17, makeDockIconGraphic('skin', 16, skinTopTxt));
+		skinBtnIcon.setGraphicSize(15, 15);
+		skinBtnIcon.updateHitbox();
+		skinBtnIcon.antialiasing = true;
+		skinBtnIcon.scrollFactor.set();
+		skinBtnIcon.cameras = [camUI];
+		add(skinBtnIcon);
+		alignDockButtonIcon(skinBtn, skinBtnIcon, 6);
 
 		settingsToggleBtn = styleFrostedTopBtn(new MiuixButton(_ox + _panelW - 114, _oy + 4, 114, 42, tr('online_room_settings_btn', 'Settings'), function()
 		{
@@ -6203,16 +6232,17 @@ class OnlineRoomState extends MusicBeatState
 		var rightX:Float = mainX + mainW + gap;
 
 		var dockBgSpr = new FlxSprite(mainX, dockY);
-		dockBgSpr.loadGraphic(OnlineUiKit.buildFrostedCardBitmap(null, mainX, dockY, mainW, dockH, 24,
-			OnlineUiKit.isDarkMode ? 0xCE121622 : 0xE6FFFFFF,
-			OnlineUiKit.isDarkMode ? 0x5CFFFFFF : 0x33000000, 1.2, 0.11), false, 0, 0, true);
+		dockBgSpr.loadGraphic(OnlineUiKit.buildFrostedCardBitmap(null, mainX, dockY, mainW, dockH, 22,
+			OnlineUiKit.isDarkMode ? 0xD4141824 : 0xE8FFFFFF,
+			OnlineUiKit.isDarkMode ? 0x2AFFFFFF : 0x24000000, 1.0, 0.05), false, 0, 0, true);
 		dockBgSpr.antialiasing = true;
 		dockBgSpr.scrollFactor.set();
 		dockBgSpr.cameras = [camUI];
 		add(dockBgSpr);
 
-		var cInX:Float = mainX + 16;
-		var cInW:Int = mainW - 32;
+		var cInX:Float = mainX + 20;
+		var cInW:Int = mainW - 40;
+		_dockProgressW = cInW;
 
 		// VIEW a: normal match controls
 		idleControlsGroup = new FlxGroup();
@@ -6220,7 +6250,7 @@ class OnlineRoomState extends MusicBeatState
 
 		// clickable spinning vinyl disc
 		var vinylSz = 56;
-		vinylDiscSpr = new FlxSprite(cInX + 4, dockY + 17, makeVinylDiscGraphic(false));
+		vinylDiscSpr = new FlxSprite(cInX, dockY + 18, makeVinylDiscGraphic(false));
 		vinylDiscSpr.setGraphicSize(vinylSz, vinylSz);
 		vinylDiscSpr.updateHitbox();
 		vinylDiscSpr.antialiasing = true;
@@ -6228,7 +6258,7 @@ class OnlineRoomState extends MusicBeatState
 		vinylDiscSpr.cameras = [camUI];
 		idleControlsGroup.add(vinylDiscSpr);
 
-		vinylOverlaySpr = new FlxSprite(cInX + 4, dockY + 17, makeVinylPlayOverlayGraphic());
+		vinylOverlaySpr = new FlxSprite(cInX, dockY + 18, makeVinylPlayOverlayGraphic());
 		vinylOverlaySpr.setGraphicSize(vinylSz, vinylSz);
 		vinylOverlaySpr.updateHitbox();
 		vinylOverlaySpr.antialiasing = true;
@@ -6237,52 +6267,85 @@ class OnlineRoomState extends MusicBeatState
 		vinylOverlaySpr.visible = false;
 		idleControlsGroup.add(vinylOverlaySpr);
 
-		songAccentStrip = OnlineUiKit.makeGlassPanel(cInX + 68, dockY + 18, 3, 52, 0xFFFFFFFF, 2, 0, 0, false, camUI);
+		songAccentStrip = OnlineUiKit.makeGlassPanel(cInX + 64, dockY + 18, 3, 52, 0xFFFFFFFF, 2, 0, 0, false, camUI);
 		songAccentStrip.color = OnlineUiKit.ACCENT_BLUE;
 		songAccentStrip.visible = false;
 		idleControlsGroup.add(songAccentStrip);
 
-		var trackTextX:Float = cInX + 74;
-		var hideStageW = 122;
-		var roomModsW = 78;
+		var trackTextX:Float = cInX + 72;
+		var hideStageW = 116;
+		var roomModsW = 72;
 		var roomModsGap = 8;
-		var trackTextW:Int = cInW - 74 - hideStageW - roomModsGap - roomModsW - 12;
+		var trackTextW:Int = cInW - 72 - hideStageW - roomModsGap - roomModsW - 12;
 
-		songTitleTxt = MiuixUI.makeText(trackTextX, dockY + 12, trackTextW, 'No Song Selected', 21, OnlineUiKit.TXT_PRIMARY, true, LEFT, camUI);
+		songTitleTxt = MiuixUI.makeText(trackTextX, dockY + 18, trackTextW, 'No Song Selected', 21, OnlineUiKit.TXT_PRIMARY, true, LEFT, camUI);
 		idleControlsGroup.add(songTitleTxt);
 
-		songModTxt = MiuixUI.makeText(trackTextX, dockY + 37, trackTextW, '', 11, 0xFF7AC2FF, true, LEFT, camUI);
+		songModTxt = MiuixUI.makeText(trackTextX, dockY + 49, cInW - 72, '', 12, OnlineUiKit.isDarkMode ? 0xFFA6B0C0 : OnlineUiKit.TXT_SECONDARY, false, LEFT, camUI);
 		idleControlsGroup.add(songModTxt);
 
-		songMetaTxt = MiuixUI.makeText(trackTextX, dockY + 57, cInW - 74, '', 10, OnlineUiKit.TXT_MUTED, true, LEFT, camUI);
+		songMetaTxt = MiuixUI.makeText(trackTextX, dockY + 49, cInW - 72, '', 12, OnlineUiKit.isDarkMode ? 0xFFA6B0C0 : OnlineUiKit.TXT_SECONDARY, false, LEFT, camUI);
 		songMetaTxt.visible = false;
 		idleControlsGroup.add(songMetaTxt);
 
 		songMetaChipsGroup = new FlxGroup();
 		idleControlsGroup.add(songMetaChipsGroup);
 
-		var roomModsBtn = OnlineUiKit.styleMiuixSecondary(new MiuixButton(cInX + cInW - hideStageW - roomModsGap - roomModsW, dockY + 16, roomModsW, 30, tr('online_mods_btn', 'Mods'), function()
+		var ghostBg:Int = OnlineUiKit.isDarkMode ? 0x10FFFFFF : 0x100F172A;
+		var ghostHov:Int = OnlineUiKit.isDarkMode ? 0x22FFFFFF : 0x1E0F172A;
+		var ghostBd:Int = OnlineUiKit.isDarkMode ? 0x22FFFFFF : 0x220F172A;
+		var ghostTxt:Int = OnlineUiKit.isDarkMode ? 0xFFE0E6F0 : 0xFF1E293B;
+
+		var changeSongW = 104;
+		changeSongTopBtn = OnlineUiKit.styleModernButton(new MiuixButton(cInX + cInW - hideStageW - roomModsGap - roomModsW - roomModsGap - changeSongW, dockY + 21, changeSongW, 30, tr('online_change_song_btn', 'Change Song'), function()
+		{
+			PsychUIInputText.focusOn = null;
+			setSettingsDrawerOpen(false);
+			setRosterDrawerOpen(false);
+			FlxG.sound.play(Paths.sound('confirmMenu'));
+			if (FlxG.sound.music != null) FlxG.sound.music.stop();
+			OnlineMenuState.isPlayingLobbyTheme = false;
+			_skipHeavyCleanupOnDestroy = true;
+			states.FreeplayState.onlineSelectMode = true;
+			if (!ClientPrefs.data.skipFreeplaySections && states.FreeplayCategoryState.getCategories().length >= 2)
+			{
+				states.FreeplayCategoryState.cameFromFreeplay = true;
+				MusicBeatState.switchState(new states.FreeplayCategoryState());
+			}
+			else
+			{
+				states.FreeplayState.clearedForFreeplay = true;
+				states.FreeplayState.currentCategory = null;
+				states.FreeplayState.currentModFilter = null;
+				MusicBeatState.switchState(new states.FreeplayState());
+			}
+		}, ghostBg, ghostHov, ghostTxt, 15, 11, camUI), ghostBg, ghostHov, ghostBd, ghostTxt, 15);
+		changeSongTopBtn.visible = false;
+		idleControlsGroup.add(changeSongTopBtn);
+
+		var roomModsBtn = OnlineUiKit.styleModernButton(new MiuixButton(cInX + cInW - hideStageW - roomModsGap - roomModsW, dockY + 21, roomModsW, 30, tr('online_mods_btn', 'Mods'), function()
 		{
 			PsychUIInputText.focusOn = null;
 			setSettingsDrawerOpen(false);
 			setRosterDrawerOpen(false);
 			FlxG.sound.play(Paths.sound('scrollMenu'), 0.55);
 			MusicBeatState.switchState(new online.states.GameBananaBrowserState(true));
-		}, OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.BTN_SECONDARY_TXT, 15, 11, camUI), 15);
+		}, ghostBg, ghostHov, ghostTxt, 15, 11, camUI), ghostBg, ghostHov, ghostBd, ghostTxt, 15);
 		idleControlsGroup.add(roomModsBtn);
 
-		hideStageBtn = OnlineUiKit.styleMiuixSecondary(new MiuixButton(cInX + cInW - hideStageW, dockY + 16, hideStageW, 30, '     Hide Stage', function()
+		hideStageBtn = OnlineUiKit.styleModernButton(new MiuixButton(cInX + cInW - hideStageW, dockY + 21, hideStageW, 30, '    Hide Stage', function()
 		{
 			toggleLobbyStageHidden();
-		}, OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.BTN_SECONDARY_TXT, 15, 11, camUI), 15);
+		}, ghostBg, ghostHov, ghostTxt, 15, 11, camUI), ghostBg, ghostHov, ghostBd, ghostTxt, 15);
 		idleControlsGroup.add(hideStageBtn);
 
-		hideStageIcon = loadOnlineIconSprite(ClientPrefs.data.onlineHideLobbyStage ? 'stage_show' : 'stage_hide', 16);
-		if (hideStageIcon != null)
-		{
-			hideStageIcon.setPosition(cInX + cInW - hideStageW + 10, dockY + 23);
-			idleControlsGroup.add(hideStageIcon);
-		}
+		hideStageIcon = new FlxSprite(cInX + cInW - hideStageW + 14, dockY + 28, makeDockIconGraphic(ClientPrefs.data.onlineHideLobbyStage ? 'eye_off' : 'eye', 16, ghostTxt));
+		hideStageIcon.setGraphicSize(15, 15);
+		hideStageIcon.updateHitbox();
+		hideStageIcon.antialiasing = true;
+		hideStageIcon.scrollFactor.set();
+		hideStageIcon.cameras = [camUI];
+		idleControlsGroup.add(hideStageIcon);
 		refreshHideStageButtonVisuals();
 
 		bgSyncPillBtn = OnlineUiKit.styleMiuixTertiary(new MiuixButton(cInX + cInW - 218, dockY + 50, 218, 24, 'BG Sync 0% - Open', function()
@@ -6301,10 +6364,8 @@ class OnlineRoomState extends MusicBeatState
 			idleControlsGroup.add(bgSyncPillIcon);
 		}
 
-		idleControlsGroup.add(OnlineUiKit.makeDivider(cInX, dockY + 83, cInW, OnlineUiKit.BORDER_SUBTLE, camUI));
-
-		// action row (y = dockY + 91, h = 42 - pure Miuix squircle buttons)
-		var actY:Float = dockY + 91;
+		// Concept A open airy action row (y = dockY + 90, h = 42 - clean pill buttons)
+		var actY:Float = dockY + 90;
 		var actH = 42;
 
 		function openSongSelector()
@@ -6331,14 +6392,29 @@ class OnlineRoomState extends MusicBeatState
 			}
 		}
 
-		var swapBtnW = 158;
-		var mainActionW:Int = cInW - swapBtnW - 10;
+		var swapBtnW = 196;
+		var actGap = 12;
+		var mainActionW:Int = cInW - swapBtnW - actGap;
 
-		selectSongBtn = OnlineUiKit.styleMiuixPrimary(new MiuixButton(cInX, actY, 210, actH, tr('online_select_song_btn', 'Pick Song'), openSongSelector,
-			OnlineUiKit.ACCENT_BLUE, OnlineUiKit.ACCENT_BLUE_HOVER, FlxColor.WHITE, 20, 13, camUI), 20);
+		var tonBg:Int = OnlineUiKit.isDarkMode ? 0x14FFFFFF : 0x100F172A;
+		var tonHov:Int = OnlineUiKit.isDarkMode ? 0x24FFFFFF : 0x1E0F172A;
+		var tonBd:Int = OnlineUiKit.isDarkMode ? 0x26FFFFFF : 0x240F172A;
+		var tonTxt:Int = OnlineUiKit.isDarkMode ? 0xFFECF0F8 : 0xFF1E293B;
+		var skinBg:Int = OnlineUiKit.isDarkMode ? 0x20FFFFFF : 0x1C0F172A;
+		var skinHov:Int = OnlineUiKit.isDarkMode ? 0x30FFFFFF : 0x2A0F172A;
+		var skinBd:Int = OnlineUiKit.isDarkMode ? 0x3EFFFFFF : 0x340F172A;
+		var readyBg:Int = 0xEE369C6C;
+		var readyHov:Int = 0xFF40AE7A;
+		var readyBd:Int = 0x5F84E2B4;
+		var pickBg:Int = OnlineUiKit.isDarkMode ? 0xD83B6DB4 : 0xFF2563EB;
+		var pickHov:Int = OnlineUiKit.isDarkMode ? 0xEE4A80CC : 0xFF1D4ED8;
+		var pickBd:Int = OnlineUiKit.isDarkMode ? 0x588CBAF0 : 0;
+
+		selectSongBtn = OnlineUiKit.styleModernButton(new MiuixButton(cInX, actY, 258, actH, tr('online_select_song_btn', 'Pick Song'), openSongSelector,
+			pickBg, pickHov, FlxColor.WHITE, 21, 14, camUI), pickBg, pickHov, pickBd, FlxColor.WHITE, 21);
 		idleControlsGroup.add(selectSongBtn);
 
-		startMatchBtn = OnlineUiKit.styleMiuixSuccess(new MiuixButton(cInX + 220, actY, mainActionW - 220, actH, tr('online_mark_ready_btn', 'MARK READY'), function()
+		startMatchBtn = OnlineUiKit.styleModernButton(new MiuixButton(cInX, actY, 258, actH, '    ' + tr('online_mark_ready_btn', 'MARK READY'), function()
 		{
 			if (OnlineManager.room == null || OnlineManager.room.song == null || OnlineManager.room.song.trim().length == 0)
 			{
@@ -6352,35 +6428,40 @@ class OnlineRoomState extends MusicBeatState
 			var nextReady = !OnlineManager.isLocalLobbyReady();
 			FlxG.sound.play(Paths.sound(nextReady ? 'confirmMenu' : 'cancelMenu'), 0.55);
 			OnlineManager.setLobbyReady(nextReady);
-		}, OnlineUiKit.ACCENT_GREEN, OnlineUiKit.ACCENT_GREEN_HOVER, FlxColor.WHITE, 20, 14, camUI), 20);
+		}, readyBg, readyHov, FlxColor.WHITE, 21, 14, camUI), readyBg, readyHov, readyBd, FlxColor.WHITE, 21);
 		idleControlsGroup.add(startMatchBtn);
 
 		// non-Host song picker button
-		var djPickW = 254;
-		selectSongFullBtn = OnlineUiKit.styleMiuixPrimary(new MiuixButton(cInX, actY, djPickW, actH, tr('online_select_song_dj_btn', 'Pick Song'), openSongSelector,
-			OnlineUiKit.ACCENT_BLUE, OnlineUiKit.ACCENT_BLUE_HOVER, FlxColor.WHITE, 14, 13, camUI), 14);
+		var djPickW = 248;
+		selectSongFullBtn = OnlineUiKit.styleModernButton(new MiuixButton(cInX, actY, djPickW, actH, tr('online_select_song_dj_btn', 'Pick Song'), openSongSelector,
+			pickBg, pickHov, FlxColor.WHITE, 21, 13, camUI), pickBg, pickHov, pickBd, FlxColor.WHITE, 21);
 		selectSongFullBtn.visible = false;
 		idleControlsGroup.add(selectSongFullBtn);
 
-		readyToggleBtn = OnlineUiKit.styleMiuixSuccess(new MiuixButton(cInX, actY, 260, actH, tr('online_mark_ready_btn', 'Mark Ready'), function()
+		var gReadyW = 258;
+		var gSwapW = 224;
+		var gSkinX:Float = cInX + gReadyW + actGap + gSwapW + actGap;
+		var gSkinW:Int = cInW - gReadyW - gSwapW - actGap * 2;
+
+		readyToggleBtn = OnlineUiKit.styleModernButton(new MiuixButton(cInX, actY, gReadyW, actH, '    ' + tr('online_mark_ready_btn', 'Mark Ready'), function()
 		{
 			var nextReady = !OnlineManager.isLocalLobbyReady();
 			FlxG.sound.play(Paths.sound(nextReady ? 'confirmMenu' : 'cancelMenu'), 0.55);
 			OnlineManager.setLobbyReady(nextReady);
-		}, OnlineUiKit.ACCENT_GREEN, OnlineUiKit.ACCENT_GREEN_HOVER, FlxColor.WHITE, 14, 13, camUI), 14);
+		}, readyBg, readyHov, FlxColor.WHITE, 21, 14, camUI), readyBg, readyHov, readyBd, FlxColor.WHITE, 21);
 		readyToggleBtn.visible = false;
 		idleControlsGroup.add(readyToggleBtn);
-		readyToggleIcon = loadOnlineIconSprite('ready', 22);
-		if (readyToggleIcon != null)
-		{
-			readyToggleIcon.setPosition(cInX + 14, actY + 10);
-			readyToggleIcon.visible = false;
-			idleControlsGroup.add(readyToggleIcon);
-		}
+		readyToggleIcon = new FlxSprite(cInX + 64, actY + 13, makeDockIconGraphic('check', 16, 0xFFFFFFFF));
+		readyToggleIcon.setGraphicSize(16, 16);
+		readyToggleIcon.updateHitbox();
+		readyToggleIcon.antialiasing = true;
+		readyToggleIcon.scrollFactor.set();
+		readyToggleIcon.cameras = [camUI];
+		readyToggleIcon.visible = false;
+		idleControlsGroup.add(readyToggleIcon);
 
-		// guest quick action buttons
-		var gBtnW = 166;
-		guestQuickSwapBtn = OnlineUiKit.styleMiuixSecondary(new MiuixButton(cInX + 270, actY, gBtnW, actH, '    ' + tr('online_switch_team_btn', 'Switch Team'), function()
+		// guest quick action buttons (balanced smoked glass pills)
+		guestQuickSwapBtn = OnlineUiKit.styleModernButton(new MiuixButton(cInX + gReadyW + actGap, actY, gSwapW, actH, '    ' + tr('online_switch_team_btn', 'Switch Team'), function()
 		{
 			if (OnlineManager.getRoomSideMode(OnlineManager.room) != 'auto')
 			{
@@ -6393,18 +6474,19 @@ class OnlineRoomState extends MusicBeatState
 			_roomUiDirty = false;
 			_roomUiLastFlushAt = haxe.Timer.stamp();
 			refreshUI();
-		}, OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.BTN_SECONDARY_TXT, 11, 12, camUI), 11);
+		}, tonBg, tonHov, tonTxt, 21, 13, camUI), tonBg, tonHov, tonBd, tonTxt, 21);
 		guestQuickSwapBtn.visible = false;
 		idleControlsGroup.add(guestQuickSwapBtn);
-		guestQuickSwapIcon = loadOnlineIconSprite('team', 20);
-		if (guestQuickSwapIcon != null)
-		{
-			guestQuickSwapIcon.setPosition(cInX + 270 + 12, actY + 11);
-			guestQuickSwapIcon.visible = false;
-			idleControlsGroup.add(guestQuickSwapIcon);
-		}
+		guestQuickSwapIcon = new FlxSprite(cInX + gReadyW + actGap + 44, actY + 13, makeDockIconGraphic('swap', 16, tonTxt));
+		guestQuickSwapIcon.setGraphicSize(15, 15);
+		guestQuickSwapIcon.updateHitbox();
+		guestQuickSwapIcon.antialiasing = true;
+		guestQuickSwapIcon.scrollFactor.set();
+		guestQuickSwapIcon.cameras = [camUI];
+		guestQuickSwapIcon.visible = false;
+		idleControlsGroup.add(guestQuickSwapIcon);
 
-		guestQuickSkinBtn = OnlineUiKit.styleMiuixPrimary(new MiuixButton(cInX + 270 + gBtnW + 10, actY, cInW - (270 + gBtnW + 10), actH, tr('online_change_skin_btn', 'Change Skin'), function()
+		guestQuickSkinBtn = OnlineUiKit.styleModernButton(new MiuixButton(gSkinX, actY, gSkinW, actH, '    ' + tr('online_change_skin_btn', 'Change Skin'), function()
 		{
 			PsychUIInputText.focusOn = null;
 			setSettingsDrawerOpen(false);
@@ -6418,11 +6500,19 @@ class OnlineRoomState extends MusicBeatState
 				_stageRosterSig = '';
 				refreshUI();
 			}));
-		}, OnlineUiKit.ACCENT_BLUE, OnlineUiKit.ACCENT_BLUE_HOVER, 0xFFFFFFFF, 11, 12, camUI), 11);
+		}, skinBg, skinHov, OnlineUiKit.isDarkMode ? 0xFFF6F8FC : 0xFF0F172A, 21, 13, camUI), skinBg, skinHov, skinBd, OnlineUiKit.isDarkMode ? 0xFFF6F8FC : 0xFF0F172A, 21);
 		guestQuickSkinBtn.visible = false;
 		idleControlsGroup.add(guestQuickSkinBtn);
+		guestQuickSkinIcon = new FlxSprite(gSkinX + 46, actY + 13, makeDockIconGraphic('skin', 16, OnlineUiKit.isDarkMode ? 0xFFF2F6FC : 0xFF0F172A));
+		guestQuickSkinIcon.setGraphicSize(15, 15);
+		guestQuickSkinIcon.updateHitbox();
+		guestQuickSkinIcon.antialiasing = true;
+		guestQuickSkinIcon.scrollFactor.set();
+		guestQuickSkinIcon.cameras = [camUI];
+		guestQuickSkinIcon.visible = false;
+		idleControlsGroup.add(guestQuickSkinIcon);
 
-		swapSideBtn = OnlineUiKit.styleMiuixSecondary(new MiuixButton(cInX + mainActionW + 10, actY, swapBtnW, actH, '    ' + tr('online_switch_team_btn', 'Switch Team'), function()
+		swapSideBtn = OnlineUiKit.styleModernButton(new MiuixButton(cInX + mainActionW + actGap, actY, swapBtnW, actH, '    ' + tr('online_switch_team_btn', 'Switch Team'), function()
 		{
 			if (OnlineManager.getRoomSideMode(OnlineManager.room) != 'auto')
 			{
@@ -6435,19 +6525,37 @@ class OnlineRoomState extends MusicBeatState
 			_roomUiDirty = false;
 			_roomUiLastFlushAt = haxe.Timer.stamp();
 			refreshUI();
-		}, OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.BTN_SECONDARY_TXT, 20, 12, camUI), 20);
+		}, tonBg, tonHov, tonTxt, 21, 13, camUI), tonBg, tonHov, tonBd, tonTxt, 21);
 		idleControlsGroup.add(swapSideBtn);
-		swapSideIcon = loadOnlineIconSprite('team', 20);
-		if (swapSideIcon != null)
-		{
-			swapSideIcon.setPosition(cInX + mainActionW + 10 + 12, actY + 11);
-			idleControlsGroup.add(swapSideIcon);
-		}
+		swapSideIcon = new FlxSprite(cInX + mainActionW + actGap + 28, actY + 13, makeDockIconGraphic('swap', 16, tonTxt));
+		swapSideIcon.setGraphicSize(15, 15);
+		swapSideIcon.updateHitbox();
+		swapSideIcon.antialiasing = true;
+		swapSideIcon.scrollFactor.set();
+		swapSideIcon.cameras = [camUI];
+		idleControlsGroup.add(swapSideIcon);
 
-		readyStatusDot = OnlineUiKit.makeDot(cInX + 4, dockY + 147, 9, OnlineUiKit.ACCENT_GREEN, camUI);
+		idleControlsGroup.add(OnlineUiKit.makeDivider(cInX, dockY + 142, cInW, OnlineUiKit.isDarkMode ? 0x18FFFFFF : 0x16000000, camUI));
+		readyStatusDot = OnlineUiKit.makeDot(cInX, dockY + 151, 7, 0xFF52C486, camUI);
 		idleControlsGroup.add(readyStatusDot);
-		readyStatusTxt = MiuixUI.makeText(cInX + 20, dockY + 144, cInW - 166, tr('online_waiting_song', 'Waiting for song selection...'), 11, OnlineUiKit.TXT_SECONDARY, true, LEFT, camUI);
+		readyStatusTxt = MiuixUI.makeText(cInX + 14, dockY + 147, cInW - 156, tr('online_waiting_song', 'Waiting for song selection...'), 11, OnlineUiKit.isDarkMode ? 0xFFBEC6D4 : OnlineUiKit.TXT_SECONDARY, false, LEFT, camUI);
 		idleControlsGroup.add(readyStatusTxt);
+
+		readyProgressBg = new FlxSprite(cInX, dockY + 167).makeGraphic(1, 3, OnlineUiKit.isDarkMode ? 0x18FFFFFF : 0x14000000);
+		readyProgressBg.scale.set(cInW, 1);
+		readyProgressBg.updateHitbox();
+		readyProgressBg.scrollFactor.set();
+		readyProgressBg.cameras = [camUI];
+		readyProgressBg.visible = false;
+		idleControlsGroup.add(readyProgressBg);
+
+		readyProgressFill = new FlxSprite(cInX, dockY + 167).makeGraphic(1, 3, 0xFFFFFFFF);
+		readyProgressFill.scale.set(1, 1);
+		readyProgressFill.updateHitbox();
+		readyProgressFill.scrollFactor.set();
+		readyProgressFill.cameras = [camUI];
+		readyProgressFill.visible = false;
+		idleControlsGroup.add(readyProgressFill);
 
 		retrySyncBtn = OnlineUiKit.styleModernButton(new MiuixButton(cInX + cInW - 134, dockY + 140, 134, 26, tr('online_retry_sync_btn', 'Retry Sync'), function()
 		{
@@ -6667,14 +6775,14 @@ class OnlineRoomState extends MusicBeatState
 		progressGroup.visible = false;
 
 		var chatCardBg = new FlxSprite(rightX, dockY);
-		chatCardBg.loadGraphic(OnlineUiKit.buildFrostedCardBitmap(null, rightX, dockY, rightW, dockH, 24,
-			OnlineUiKit.isDarkMode ? 0xCE121622 : 0xE6FFFFFF,
-			OnlineUiKit.isDarkMode ? 0x5CFFFFFF : 0x33000000, 1.2, 0.11), false, 0, 0, true);
+		chatCardBg.loadGraphic(OnlineUiKit.buildFrostedCardBitmap(null, rightX, dockY, rightW, dockH, 22,
+			OnlineUiKit.isDarkMode ? 0xD4141824 : 0xE8FFFFFF,
+			OnlineUiKit.isDarkMode ? 0x2AFFFFFF : 0x24000000, 1.0, 0.05), false, 0, 0, true);
 		chatCardBg.antialiasing = true;
 		chatCardBg.scrollFactor.set();
 		chatCardBg.cameras = [camUI];
 		add(chatCardBg);
-		add(OnlineUiKit.makeDivider(rightX + 14, dockY + 36, rightW - 28, OnlineUiKit.isDarkMode ? 0x26FFFFFF : OnlineUiKit.BORDER_SUBTLE, camUI));
+		add(OnlineUiKit.makeDivider(rightX + 18, dockY + 38, rightW - 36, OnlineUiKit.isDarkMode ? 0x16FFFFFF : 0x14000000, camUI));
 		var chatTitleStr = tr('online_room_chat_title', 'Chat');
 		var chatTitle = MiuixUI.makeText(rightX + 16, dockY + 8, 170, chatTitleStr, 15, OnlineUiKit.TXT_PRIMARY, true, LEFT, camUI);
 		add(chatTitle);
@@ -6729,10 +6837,10 @@ class OnlineRoomState extends MusicBeatState
 		refreshChatHeaderKeycaps(false, false);
 
 		// Concept A clean open chat area directly inside frosted glass card (rounded bubbles inside chatBubblesGroup)
-		_chatBoxX = rightX + 14;
-		_chatBoxY = dockY + 39;
-		_chatBoxW = rightW - 28;
-		_chatBoxH = dockH - 85;
+		_chatBoxX = rightX + 16;
+		_chatBoxY = dockY + 42;
+		_chatBoxW = rightW - 32;
+		_chatBoxH = dockH - 96;
 		chatBubblesGroup = new FlxGroup();
 		add(chatBubblesGroup);
 		chatFeedTxt = MiuixUI.makeText(rightX + 20, dockY + 44, rightW - 40, '', 11, OnlineUiKit.TXT_PRIMARY, false, LEFT, camUI);
@@ -6744,17 +6852,19 @@ class OnlineRoomState extends MusicBeatState
 		_chatMeasureTxt.setFormat(chatFeedTxt.font, chatFeedTxt.size, OnlineUiKit.TXT_PRIMARY, LEFT);
 		_chatMeasureTxt.bold = chatFeedTxt.bold;
 
-		// Single sleek frosted capsule input (no double border!) + circular emoji & blue ↑ send button
-		var rInpY:Float = dockY + dockH - 44;
-		var rInpW:Int = rightW - 108;
-		var rInpBg = new FlxSprite(rightX + 14, rInpY);
-		rInpBg.loadGraphic(OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, rInpW, 34, 17, 0x26FFFFFF, 0x52FFFFFF, 1.0, 0.08), false, 0, 0, true);
+		// Concept A sleek frosted capsule input with inline monochrome emoji + muted-blue ↑ send button
+		var rInpY:Float = dockY + dockH - 48;
+		var rInpW:Int = rightW - 76;
+		var rInpBg = new FlxSprite(rightX + 16, rInpY);
+		rInpBg.loadGraphic(OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, rInpW, 36, 18,
+			OnlineUiKit.isDarkMode ? 0x10FFFFFF : 0x100F172A,
+			OnlineUiKit.isDarkMode ? 0x22FFFFFF : 0x200F172A, 1.0, 0.02), false, 0, 0, true);
 		rInpBg.antialiasing = true;
 		rInpBg.scrollFactor.set();
 		rInpBg.cameras = [camUI];
 		add(rInpBg);
 
-		chatField = OnlineUiKit.themeInput(new MiuixInputField(rightX + 20, rInpY, rInpW - 12, 34, '', tr('online_chat_ph', 'Say something...'), 11, camUI));
+		chatField = OnlineUiKit.themeInput(new MiuixInputField(rightX + 24, rInpY + 1, rInpW - 48, 34, '', tr('online_chat_ph', 'Say something...'), 12, camUI));
 		chatField.showBackground = false;
 		@:privateAccess
 		{
@@ -6766,29 +6876,26 @@ class OnlineRoomState extends MusicBeatState
 		chatField.onSubmit = sendChatNow;
 		add(chatField);
 
-		// emoji picker toggle pill
-		var emojiToggleX:Float = rightX + rightW - 88;
-		var emojiToggleY:Float = rInpY;
-		var emojiBtn = new MiuixButton(emojiToggleX, emojiToggleY, 34, 34, '', function()
+		// subtle monochrome emoji button tucked inside right edge of input capsule
+		var emojiToggleX:Float = rightX + 16 + rInpW - 34;
+		var emojiToggleY:Float = rInpY + 3;
+		var emojiBtn = new MiuixButton(emojiToggleX, emojiToggleY, 30, 30, '', function()
 		{
 			FlxG.sound.play(Paths.sound('scrollMenu', false), 0.4);
 			setEmojiPickerOpen(!_emojiPickerOpen);
-		}, 0xFF283040, 0xFF3A465E, 0xFFFFFFFF, 17, 12, camUI);
-		emojiBtn.bg.alpha = 0.78;
+		}, 0x00000000, OnlineUiKit.isDarkMode ? 0x1CFFFFFF : 0x140F172A, 0xFFFFFFFF, 15, 12, camUI);
 		add(emojiBtn);
-		var smileGfx = OnlineEmojiUtil.getEmojiGraphic('joy', 18);
-		if (smileGfx != null)
-		{
-			var smileSpr = new FlxSprite(emojiToggleX + 8, emojiToggleY + 8, smileGfx);
-			smileSpr.scrollFactor.set();
-			smileSpr.cameras = [camUI];
-			add(smileSpr);
-		}
+		var smileSpr = new FlxSprite(emojiToggleX + 6, emojiToggleY + 6, makeDockIconGraphic('smile', 18, OnlineUiKit.isDarkMode ? 0xDCC3CCE0 : 0xFF475569));
+		smileSpr.setGraphicSize(18, 18);
+		smileSpr.updateHitbox();
+		smileSpr.antialiasing = true;
+		smileSpr.scrollFactor.set();
+		smileSpr.cameras = [camUI];
+		add(smileSpr);
 
-		// circular blue ↑ send button (Concept A)
-		var rSendBtn = new MiuixButton(rightX + rightW - 48, rInpY, 34, 34, '', sendChatNow,
-			0xFF277AF7, 0xFF3E8BFF, FlxColor.WHITE, 17, 12, camUI);
-		rSendBtn.bg.alpha = 0.96;
+		// calm muted-blue circular ↑ send button
+		var rSendBtn = OnlineUiKit.styleModernButton(new MiuixButton(rightX + rightW - 50, rInpY + 1, 34, 34, '', sendChatNow,
+			0xEB4A7EC0, 0xFF5D92D4, FlxColor.WHITE, 17, 12, camUI), 0xEB4A7EC0, 0xFF5D92D4, 0x5A8CBAF0, FlxColor.WHITE, 17);
 		add(rSendBtn);
 		var rArBmp = new BitmapData(28, 28, true, 0x00000000);
 		var rArSh = new openfl.display.Shape();
@@ -6797,7 +6904,7 @@ class OnlineRoomState extends MusicBeatState
 		rag.moveTo(14, 21); rag.lineTo(14, 7.5);
 		rag.moveTo(8.5, 13); rag.lineTo(14, 7.5); rag.lineTo(19.5, 13);
 		rArBmp.draw(rArSh, null, null, null, null, true);
-		var rArSpr = new FlxSprite(rightX + rightW - 38, rInpY + 10);
+		var rArSpr = new FlxSprite(rightX + rightW - 40, rInpY + 11);
 		rArSpr.loadGraphic(rArBmp, false, 0, 0, true);
 		try { rArBmp.dispose(); } catch (_:Dynamic) {}
 		rArSpr.setGraphicSize(14, 14);
@@ -9356,7 +9463,9 @@ function spawnIsolatedLobbyChar(
 	function refreshAllNameplateFrostedGlass(forceBackdrop:Bool = false)
 	{
 		if (ClientPrefs.data == null) return;
+		var _glT0:Float = haxe.Timer.stamp();
 		var bd = ensureLobbyBlurBackdrop(forceBackdrop);
+		var _glT1:Float = haxe.Timer.stamp();
 		if (bd == null && !ClientPrefs.data.onlineHideLobbyStage) return;
 		var tintCol:Int = OnlineUiKit.isDarkMode ? 0xBA0B101C : 0xD8FFFFFF;
 		var rimCol:Int = OnlineUiKit.isDarkMode ? 0x60FFFFFF : OnlineUiKit.BORDER_SUBTLE;
@@ -9414,6 +9523,9 @@ function spawnIsolatedLobbyChar(
 				refreshActorVoiceBadgeBg(pid, badge.bg, badge.bg.x, badge.bg.y, cs, isMutedPeer, bd);
 			}
 		}
+		var _glTotMs:Int = Math.round((haxe.Timer.stamp() - _glT0) * 1000);
+		if (_glTotMs >= 15)
+			OnlineManager.logFreeze('ONL:GLASS', 'tot=' + _glTotMs + 'ms cap=' + Math.round((_glT1 - _glT0) * 1000) + ' force=' + forceBackdrop);
 	}
 
 	static function makeStatusChipBitmap(w:Int, h:Int, dotCol:Int):BitmapData
@@ -9424,17 +9536,51 @@ function spawnIsolatedLobbyChar(
 		var bmp = new BitmapData(bw, bh, true, 0x00000000);
 		var sh = new openfl.display.Shape();
 		var g = sh.graphics;
-		var r = bh * 0.5;
-		g.beginFill(0x000000, OnlineUiKit.isDarkMode ? 0.42 : 0.10);
-		g.drawRoundRect(1, 1, bw - 2, bh - 2, r, r);
+		var rgb = dotCol & 0xFFFFFF;
+		var isReady = (rgb == 0x4ADE80);
+		var isSkin = (rgb == 0xFBBF24);
+		var isDl = (rgb == 0x38D6FF);
+		var fillRgb:Int = isReady ? 0x369C6C : (isSkin ? 0xD99B26 : (isDl ? 0x2596C4 : (OnlineUiKit.isDarkMode ? 0xFFFFFF : 0x0F172A)));
+		var fillA:Float = OnlineUiKit.isDarkMode
+			? (isReady ? 0.34 : (isSkin || isDl ? 0.28 : 0.11))
+			: (isReady ? 0.24 : (isSkin || isDl ? 0.22 : 0.08));
+		var bdRgb:Int = isReady ? 0x84E2B4 : (isSkin ? 0xFCD34D : (isDl ? 0x7DD3FC : (OnlineUiKit.isDarkMode ? 0xFFFFFF : 0x0F172A)));
+		var bdA:Float = OnlineUiKit.isDarkMode
+			? (isReady ? 0.62 : (isSkin || isDl ? 0.54 : 0.22))
+			: (isReady ? 0.52 : (isSkin || isDl ? 0.48 : 0.16));
+		// True full-stadium pill (OpenFL drawRoundRect uses ellipse diameter, not radius)
+		var diam:Float = bh - 2;
+		g.beginFill(fillRgb, fillA);
+		g.drawRoundRect(1, 1, bw - 2, bh - 2, diam, diam);
 		g.endFill();
-		g.lineStyle(2.0, OnlineUiKit.isDarkMode ? 0xFFFFFF : 0x000000, OnlineUiKit.isDarkMode ? 0.34 : 0.18);
-		g.drawRoundRect(1, 1, bw - 2, bh - 2, r, r);
-		// crisp vector status dot on the left (loadScreenBold.ttf lacks Unicode ●)
-		g.lineStyle(0, 0, 0);
-		g.beginFill(dotCol & 0xFFFFFF, 1.0);
-		g.drawCircle(11 * sc, bh * 0.5, 3.4 * sc);
-		g.endFill();
+		g.lineStyle(1.8, bdRgb, bdA);
+		g.drawRoundRect(1, 1, bw - 2, bh - 2, diam, diam);
+		var icx:Float = 12 * sc;
+		var icy:Float = bh * 0.5;
+		if (isReady)
+		{
+			// Crisp checkmark for Ready
+			g.lineStyle(2.2 * sc, 0x86EFAC, 1.0, false, openfl.display.LineScaleMode.NORMAL, openfl.display.CapsStyle.ROUND, openfl.display.JointStyle.ROUND);
+			g.moveTo(icx - 3.6 * sc, icy + 0.1 * sc);
+			g.lineTo(icx - 1.0 * sc, icy + 2.8 * sc);
+			g.lineTo(icx + 3.8 * sc, icy - 2.6 * sc);
+		}
+		else if (isSkin || isDl)
+		{
+			g.lineStyle(0, 0, 0);
+			g.beginFill(rgb, 0.30);
+			g.drawCircle(icx, icy, 5.2 * sc);
+			g.endFill();
+			g.beginFill(rgb, 1.0);
+			g.drawCircle(icx, icy, 2.8 * sc);
+			g.endFill();
+		}
+		else
+		{
+			// Clean subtle ring for Not Ready
+			g.lineStyle(1.7 * sc, OnlineUiKit.isDarkMode ? 0xCBD5E1 : 0x64748B, OnlineUiKit.isDarkMode ? 0.72 : 0.78);
+			g.drawCircle(icx, icy, 3.0 * sc);
+		}
 		bmp.draw(sh, null, null, null, null, true);
 		var out = new BitmapData(w, h, true, 0x00000000);
 		var m = new openfl.geom.Matrix();
@@ -9596,9 +9742,12 @@ function spawnIsolatedLobbyChar(
 		pingTxt.y = Math.round(pingRowCy - pTh * 0.5) - 1;
 		nameplatesGroup.add(pingTxt);
 
-		var plateStatusTxt = new FlxText(chipX + 16, 0, chipW - 20, stInfo.label, 11);
-		plateStatusTxt.setFormat(Paths.font('loadScreenBold.ttf'), 11, OnlineUiKit.isDarkMode ? 0xFFF8FAFC : 0xFF1E293B, CENTER, OnlineUiKit.isDarkMode ? FlxTextBorderStyle.SHADOW : FlxTextBorderStyle.NONE, 0xB0000000);
-		if (OnlineUiKit.isDarkMode) { plateStatusTxt.borderSize = 1.0; plateStatusTxt.shadowOffset.set(0, 1.0); }
+		var stRgb:Int = stInfo.col & 0xFFFFFF;
+		var stTxtCol:Int = OnlineUiKit.isDarkMode
+			? (stRgb == 0x4ADE80 ? 0xFFE8FFF2 : (stRgb == 0xFBBF24 ? 0xFFFEF3C7 : (stRgb == 0x38D6FF ? 0xFFE0F7FF : 0xFFE2E8F0)))
+			: (stRgb == 0x4ADE80 ? 0xFF14532D : (stRgb == 0xFBBF24 ? 0xFF78350F : (stRgb == 0x38D6FF ? 0xFF0C4A6E : 0xFF334155)));
+		var plateStatusTxt = new FlxText(chipX + 19, 0, chipW - 24, stInfo.label, 11);
+		plateStatusTxt.setFormat(Paths.font('loadScreenBold.ttf'), 11, stTxtCol, CENTER, FlxTextBorderStyle.NONE, 0);
 		plateStatusTxt.antialiasing = true;
 		plateStatusTxt.scrollFactor.set();
 		plateStatusTxt.cameras = [camUI];
@@ -9768,6 +9917,7 @@ function spawnIsolatedLobbyChar(
 				isCodename: false
 			});
 		}
+		var _asT0:Float = haxe.Timer.stamp();
 		var spawned = spawnIsolatedLobbyChar(
 			spawnCharId,
 			entry.bfSide,
@@ -9781,6 +9931,9 @@ function spawnIsolatedLobbyChar(
 			entry.preIsCodename,
 			entry.preCodenamePng
 		);
+		var _asDtMs:Int = Math.round((haxe.Timer.stamp() - _asT0) * 1000);
+		if (_asDtMs >= 15)
+			backend.DebugTrace.code('ONL:ACTOR_SPAWN', 'char=' + spawnCharId + ' mode=' + spawnMode + ' dt=' + _asDtMs + 'ms');
 		entry.preImage = null;
 		var ch = spawned.char;
 		var newKeys:Array<String> = (keepHotGfx && _lobbyOwnedGraphicKeys.exists(entry.playerId))
@@ -11643,10 +11796,13 @@ function spawnIsolatedLobbyChar(
 		var slug = (r.songPath != null && r.songPath.length > 0) ? r.songPath : Paths.formatToSongPath(r.song);
 		var roomVt:String = OnlineManager.resolveRoomVoiceTrack(r);
 		var targetKey = '${r.modFolder}::$slug::${r.diff}::$roomVt';
-		if (!force && ((_previewPlaying && _previewKey == targetKey) || _previewLoadingKey == targetKey)) return;
+		if (_previewLoadingKey == targetKey && (!force || _previewLoadingHasDisk)) return;
+		if (!force && _previewPlaying && _previewKey == targetKey) return;
+		if (!force && _previewMissKey == targetKey && (haxe.Timer.stamp() - _previewMissAt) < 1.5) return;
 
 		var myGen = ++_previewLoadGen;
 		_previewLoadingKey = targetKey;
+		_previewLoadingHasDisk = false;
 
 		var modF = r.modFolder;
 		var rawSongTitle = r.song;
@@ -11664,6 +11820,7 @@ function spawnIsolatedLobbyChar(
 			var bpm:Float = 0;
 			if (diskInst != null)
 			{
+				if (myGen == _previewLoadGen) { _previewLoadingHasDisk = true; _previewMissKey = ''; }
 				_previewDecodeMutex.acquire();
 				if (_stateAlive && myGen == _previewLoadGen)
 					buf = OnlineCharPreviewUtil.decodeAudioSafe(diskInst);
@@ -11686,11 +11843,17 @@ function spawnIsolatedLobbyChar(
 					return;
 				}
 				_previewLoadingKey = '';
+				_previewLoadingHasDisk = false;
+				if (diskInst == null) { _previewMissKey = targetKey; _previewMissAt = haxe.Timer.stamp(); }
 				var ownedDecoded = false;
 				var snd:Sound = null;
 				if (buf != null)
 				{
+					var _puT0:Float = haxe.Timer.stamp();
 					snd = Sound.fromAudioBuffer(buf);
+					var _puDtMs:Int = Math.round((haxe.Timer.stamp() - _puT0) * 1000);
+					if (_puDtMs >= 15)
+						backend.DebugTrace.code('ONL:PREVIEW_UPLOAD', 'song=' + Std.string(rawSongTitle) + ' ok=' + (snd != null) + ' dt=' + _puDtMs + 'ms');
 					if (snd != null) ownedDecoded = true;
 					else try buf.dispose() catch (_:Dynamic) {}
 				}
@@ -11727,68 +11890,138 @@ function spawnIsolatedLobbyChar(
 		#end
 	}
 
+	static function makeDockIconGraphic(kind:String, size:Int, color:Int):FlxGraphic
+	{
+		var key = '__uli_dock_ic_v1_${kind}_${size}_${color}';
+		var cached = FlxG.bitmap.get(key);
+		if (cached != null && Paths.isGraphicValid(cached)) return cached;
+
+		var s = size * 2;
+		var bmp = new BitmapData(s, s, true, 0x00000000);
+		var sh = new openfl.display.Shape();
+		var g = sh.graphics;
+		var rgb:Int = color & 0xFFFFFF;
+		var al:Float = ((color >>> 24) & 0xFF) / 255.0;
+		if (al <= 0.01) al = 1.0;
+		var cx:Float = s * 0.5;
+		var cy:Float = s * 0.5;
+		var caps = openfl.display.CapsStyle.ROUND;
+		var joints = openfl.display.JointStyle.ROUND;
+
+		switch (kind)
+		{
+			case 'check':
+				g.lineStyle(4.2, rgb, al, false, openfl.display.LineScaleMode.NORMAL, caps, joints);
+				g.moveTo(s * 0.16, s * 0.52);
+				g.lineTo(s * 0.42, s * 0.78);
+				g.lineTo(s * 0.85, s * 0.24);
+			case 'swap':
+				g.lineStyle(3.2, rgb, al, false, openfl.display.LineScaleMode.NORMAL, caps, joints);
+				g.moveTo(s * 0.16, s * 0.34); g.lineTo(s * 0.84, s * 0.34);
+				g.moveTo(s * 0.66, s * 0.18); g.lineTo(s * 0.84, s * 0.34); g.lineTo(s * 0.66, s * 0.50);
+				g.moveTo(s * 0.84, s * 0.68); g.lineTo(s * 0.16, s * 0.68);
+				g.moveTo(s * 0.34, s * 0.52); g.lineTo(s * 0.16, s * 0.68); g.lineTo(s * 0.34, s * 0.84);
+			case 'skin':
+				g.lineStyle(3.0, rgb, al, false, openfl.display.LineScaleMode.NORMAL, caps, joints);
+				g.drawCircle(cx, s * 0.31, s * 0.17);
+				g.moveTo(s * 0.18, s * 0.84);
+				g.curveTo(cx, s * 0.50, s * 0.82, s * 0.84);
+			case 'eye', 'eye_off':
+				g.lineStyle(2.8, rgb, al, false, openfl.display.LineScaleMode.NORMAL, caps, joints);
+				g.moveTo(s * 0.10, cy);
+				g.curveTo(cx, s * 0.12, s * 0.90, cy);
+				g.curveTo(cx, s * 0.88, s * 0.10, cy);
+				g.drawCircle(cx, cy, s * 0.13);
+				if (kind == 'eye_off')
+				{
+					g.moveTo(s * 0.18, s * 0.82);
+					g.lineTo(s * 0.82, s * 0.18);
+				}
+			case 'smile':
+				g.lineStyle(2.8, rgb, al, false, openfl.display.LineScaleMode.NORMAL, caps, joints);
+				g.drawCircle(cx, cy, s * 0.40);
+				g.lineStyle();
+				g.beginFill(rgb, al);
+				g.drawCircle(s * 0.36, s * 0.40, s * 0.05);
+				g.drawCircle(s * 0.64, s * 0.40, s * 0.05);
+				g.endFill();
+				g.lineStyle(2.6, rgb, al, false, openfl.display.LineScaleMode.NORMAL, caps, joints);
+				g.moveTo(s * 0.31, s * 0.58);
+				g.curveTo(cx, s * 0.78, s * 0.69, s * 0.58);
+		}
+
+		bmp.draw(sh, null, null, null, null, true);
+		return @:privateAccess OnlineUiKit.storeGraphic(key, bmp);
+	}
+
+	static function alignDockButtonIcon(btn:MiuixButton, icon:FlxSprite, gapPx:Float = 6.0)
+	{
+		if (btn == null || icon == null) return;
+		var lblW:Float = 0.0;
+		if (btn.label != null)
+		{
+			btn.label.drawFrame(true);
+			var sx:Float = (btn.label.scale != null && btn.label.scale.x > 0) ? btn.label.scale.x : 1.0;
+			lblW = (btn.label.textField != null && btn.label.textField.textWidth > 0)
+				? (btn.label.textField.textWidth * sx)
+				: (btn.label.text != null ? btn.label.text.trim().length * 7.2 : 0.0);
+		}
+		var totalW:Float = icon.width + gapPx + lblW;
+		var btnW:Float = (btn.bg != null && btn.bg.width > 0) ? btn.bg.width : btn.width;
+		icon.setPosition(btn.x + Math.max(12.0, (btnW - totalW) * 0.5), btn.y + Math.floor((btn.height - icon.height) * 0.5));
+	}
+
 	static function makeVinylDiscGraphic(active:Bool):FlxGraphic
 	{
-		var key = '__uli_vinyl_disc_v1_${active ? 1 : 0}';
+		var key = '__uli_preview_tile_v2_${active ? 1 : 0}';
 		var cached = FlxG.bitmap.get(key);
 		if (cached != null && Paths.isGraphicValid(cached)) return cached;
 
 		var s = 112;
+		var r = 28;
 		var bmp = new BitmapData(s, s, true, 0x00000000);
 		var sh = new openfl.display.Shape();
 		var g = sh.graphics;
-		var cx:Float = s * 0.5;
-		var cy:Float = s * 0.5;
-		var rOuter:Float = s * 0.47;
 
-		g.beginFill(0x0B0F1A, 1.0);
-		g.drawCircle(cx, cy, rOuter);
+		// Concept A frosted indigo-violet preview tile (replaces flat black vinyl disc)
+		var mat = new openfl.geom.Matrix();
+		mat.createGradientBox(s, s, Math.PI * 0.28, 0, 0);
+		var c0:Int = active ? 0x3D4674 : 0x323757;
+		var c1:Int = active ? 0x6A5498 : 0x524578;
+		g.beginGradientFill(openfl.display.GradientType.LINEAR, [c0, c1], [0.94, 0.94], [0, 255], mat);
+		g.drawRoundRect(1, 1, s - 2, s - 2, r, r);
 		g.endFill();
 
-		// subtle outer rim
-		g.lineStyle(2.0, active ? 0x38BDF8 : 0x475569, active ? 0.65 : 0.45);
-		g.drawCircle(cx, cy, rOuter - 1.0);
+		// crisp subtle glass rim
+		g.lineStyle(2.0, active ? 0xB8C7FF : 0xFFFFFF, active ? 0.34 : 0.20);
+		g.drawRoundRect(1, 1, s - 2, s - 2, r, r);
 		g.lineStyle();
 
-		// fine concentric vinyl grooves
-		for (gr in [0.40, 0.34, 0.28])
+		// centered clean play triangle (or soft pause bars when playing)
+		g.beginFill(0xFFFFFF, 0.96);
+		if (active)
 		{
-			g.lineStyle(1.2, 0x94A3B8, 0.14);
-			g.drawCircle(cx, cy, s * gr);
+			g.drawRoundRect(40, 36, 11, 40, 5, 5);
+			g.drawRoundRect(61, 36, 11, 40, 5, 5);
 		}
-		g.lineStyle();
-
-		// diagonal specular sheen arcs (clearly visible when spinning)
-		g.lineStyle(4.5, 0xFFFFFF, active ? 0.18 : 0.08, false, openfl.display.LineScaleMode.NORMAL, openfl.display.CapsStyle.ROUND);
-		var steps = 10;
-		for (seg in 0...2)
+		else
 		{
-			var a0:Float = (seg == 0) ? -2.45 : 0.68;
-			var a1 = a0 + 0.72;
-			var rad:Float = s * 0.35;
-			g.moveTo(cx + Math.cos(a0) * rad, cy + Math.sin(a0) * rad);
-			for (i in 1...steps + 1)
-			{
-				var a:Float = a0 + (a1 - a0) * (i / steps);
-				g.lineTo(cx + Math.cos(a) * rad, cy + Math.sin(a) * rad);
-			}
+			g.moveTo(43, 35);
+			g.lineTo(75, 56);
+			g.lineTo(43, 77);
+			g.lineTo(43, 35);
 		}
-		g.lineStyle();
-
-		g.beginFill(active ? 0x1D4ED8 : 0x1E293B, 1.0);
-		g.drawCircle(cx, cy, s * 0.19);
-		g.endFill();
-		g.lineStyle(2.2, active ? 0x38BDF8 : 0x64748B, 0.90);
-		g.drawCircle(cx, cy, s * 0.19);
-		g.lineStyle();
-
-		// tiny accent dot on label edge so rotation reads at a glance
-		g.beginFill(active ? 0x7DD3FC : 0x94A3B8, 0.92);
-		g.drawCircle(cx + s * 0.11, cy, 3.0);
 		g.endFill();
 
-		g.beginFill(0x060810, 1.0);
-		g.drawCircle(cx, cy, s * 0.055);
+		// delicate 4-bar equalizer motif in bottom-right corner
+		var eqH:Array<Int> = active ? [12, 22, 14, 24] : [9, 16, 11, 19];
+		g.beginFill(0xFFFFFF, active ? 0.88 : 0.62);
+		for (bi in 0...eqH.length)
+		{
+			var bh = eqH[bi];
+			var bx = 78 + bi * 6;
+			g.drawRoundRect(bx, 98 - bh, 3.6, bh, 3, 3);
+		}
 		g.endFill();
 
 		bmp.draw(sh, null, null, null, null, true);
@@ -11797,27 +12030,25 @@ function spawnIsolatedLobbyChar(
 
 	static function makeVinylPlayOverlayGraphic():FlxGraphic
 	{
-		var key = '__uli_vinyl_play_ov_v1';
+		var key = '__uli_preview_play_ov_v2';
 		var cached = FlxG.bitmap.get(key);
 		if (cached != null && Paths.isGraphicValid(cached)) return cached;
 
 		var s = 112;
+		var r = 28;
 		var bmp = new BitmapData(s, s, true, 0x00000000);
 		var sh = new openfl.display.Shape();
 		var g = sh.graphics;
-		var cx:Float = s * 0.5;
-		var cy:Float = s * 0.5;
 
-		// soft dim circular veil + play triangle in center
-		g.beginFill(0x060913, 0.62);
-		g.drawCircle(cx, cy, s * 0.45);
+		g.beginFill(0x0A0E1C, 0.44);
+		g.drawRoundRect(1, 1, s - 2, s - 2, r, r);
 		g.endFill();
 
-		g.beginFill(0xF8FAFC, 0.95);
-		g.moveTo(cx - 8, cy - 14);
-		g.lineTo(cx + 15, cy);
-		g.lineTo(cx - 8, cy + 14);
-		g.lineTo(cx - 8, cy - 14);
+		g.beginFill(0xF8FAFC, 0.96);
+		g.moveTo(43, 35);
+		g.lineTo(75, 56);
+		g.lineTo(43, 77);
+		g.lineTo(43, 35);
 		g.endFill();
 
 		bmp.draw(sh, null, null, null, null, true);
@@ -11886,20 +12117,22 @@ function spawnIsolatedLobbyChar(
 	{
 		if (hideStageBtn == null) return;
 		var hidden = (ClientPrefs.data.onlineHideLobbyStage == true);
-		hideStageBtn.setText('     ' + (hidden ? tr('online_show_stage_btn', 'Show Stage') : tr('online_hide_stage_btn', 'Hide Stage')));
+		hideStageBtn.setText('    ' + (hidden ? tr('online_show_stage_btn', 'Show Stage') : tr('online_hide_stage_btn', 'Hide Stage')));
+		var ghostTxt:Int = OnlineUiKit.isDarkMode ? 0xFFE0E6F0 : 0xFF1E293B;
 		if (hidden)
-			OnlineUiKit.styleMiuixTertiary(hideStageBtn, 11);
+			OnlineUiKit.styleModernButton(hideStageBtn, 0x264A7EC0, 0x3A5D92D4, 0x5A8CBAF0, 0xFFEAF2FF, 15);
 		else
-			OnlineUiKit.styleMiuixSecondary(hideStageBtn, 11);
+			OnlineUiKit.styleModernButton(hideStageBtn, OnlineUiKit.isDarkMode ? 0x10FFFFFF : 0x100F172A, OnlineUiKit.isDarkMode ? 0x22FFFFFF : 0x1E0F172A, OnlineUiKit.isDarkMode ? 0x22FFFFFF : 0x220F172A, ghostTxt, 15);
 		if (hideStageIcon != null)
 		{
-			var icGfx = makeProceduralOnlineIconGraphic(hidden ? 'stage_show' : 'stage_hide', 16);
+			var icGfx = makeDockIconGraphic(hidden ? 'eye_off' : 'eye', 16, hidden ? 0xFFEAF2FF : ghostTxt);
 			if (icGfx != null)
 			{
 				hideStageIcon.loadGraphic(icGfx);
-				hideStageIcon.setGraphicSize(16, 16);
+				hideStageIcon.setGraphicSize(15, 15);
 				hideStageIcon.updateHitbox();
 			}
+			alignDockButtonIcon(hideStageBtn, hideStageIcon, 5);
 		}
 	}
 
@@ -12293,9 +12526,15 @@ function spawnIsolatedLobbyChar(
 			codeBtn.setText(_hideCodeIp ? '#••••••' : '#${r.id}');
 		}
 		var mySkin = OnlineManager.getSkin();
-		skinBtn.setText(mySkin.length > 0
-			? tr('online_skin_btn_fmt', 'Skin: {1}', [mySkin.length > 14 ? mySkin.substr(0, 13) + '.' : mySkin])
+		var nextSkinTxt:String = '    ' + (mySkin.length > 0
+			? tr('online_skin_btn_fmt', 'Skin: {1}', [mySkin.length > 11 ? mySkin.substr(0, 10) + '.' : mySkin])
 			: 'Skin: ' + tr('online_skin_default_word', 'DEFAULT'));
+		if (nextSkinTxt != _lastSkinBtnText)
+		{
+			_lastSkinBtnText = nextSkinTxt;
+			skinBtn.setText(nextSkinTxt);
+			if (skinBtnIcon != null) alignDockButtonIcon(skinBtn, skinBtnIcon, 6);
+		}
 
 		// auto-close floating player action menu if that player was kicked, banned, or left
 		if (charCtxGroup != null && charCtxGroup.visible && charCtxTargetId != null && charCtxTargetId.length > 0)
@@ -12375,46 +12614,52 @@ function spawnIsolatedLobbyChar(
 			if (_uiDtMs >= 16)
 				backend.DebugTrace.code('ONL:ROOM_UI', 'slow refreshUI dt=' + _uiDtMs + 'ms song=' + Std.string(r.song));
 
-			// Concept A translucent rounded metadata pill chips
-			if (songMetaChipsGroup != null)
-			{
-				var chips:Array<{label:String, col:Int}> = [];
-				var dLow = diffUp.toLowerCase();
-				var diffCol:Int = (dLow == 'erect' || dLow == 'nightmare') ? 0xFFC084FC
-					: (dLow == 'easy' ? 0xFF4ADE80 : 0xFF7DD3FC);
-				chips.push({label: diffUp, col: diffCol});
-				if (_keysBadgeCached > 4) chips.push({label: '${_keysBadgeCached}K', col: 0xFFF87171});
-				if (hasMc && !mcDisabled) chips.push({label: 'Modchart', col: 0xFFFBBF24});
-				else if (mcDisabled) chips.push({label: tr('online_chip_modcharts_off', 'Modcharts OFF'), col: 0xFFCBD5E1});
-				if (activeShPol == 'off') chips.push({label: 'Shaders OFF', col: 0xFFFBBF24});
-				else if (activeShPol == 'on') chips.push({label: 'Shaders ON', col: 0xFF4ADE80});
-				else if (_shadersBadgeCached) chips.push({label: 'Shaders', col: 0xFF4ADE80});
-				if (r.portKeys != null && r.portKeys >= 1 && r.portKeys <= 9) chips.push({label: '${r.portKeys}K', col: 0xFFFFD84D});
-				if (r.overchart != null && r.overchart >= 1 && r.overchart <= 3) chips.push({label: 'OC ' + backend.OverchartUtil.getLevelLabel(r.overchart), col: 0xFFFB923C});
-				if (r.notesOnly == true) chips.push({label: tr('online_chip_notes_only', 'NOTES ONLY'), col: 0xFF22D3EE});
-				chips.push({label: wcName, col: 0xFFE2E8F0});
-				if (!r.allowSkins) chips.push({label: 'Skins OFF', col: 0xFFCBD5E1});
-				if (activeSideMode == 'bf') chips.push({label: tr('online_chip_duet_right', 'Duet Right'), col: 0xFFCBD5E1});
-				else if (activeSideMode == 'dad') chips.push({label: tr('online_chip_duet_left', 'Duet Left'), col: 0xFFCBD5E1});
-				if (r.fairPlayLock == true) chips.push({label: tr('online_chip_fair_on', 'Fair play'), col: 0xFFE2E8F0});
-				if (r.syncMode == 'full') chips.push({label: 'Full Mod', col: 0xFFCBD5E1});
-				if (r.hasPassword) chips.push({label: tr('online_locked_badge', 'Locked'), col: 0xFFE2E8F0});
-				rebuildSongMetaChips(chips);
-			}
-
+			var modLineStr:String = '';
 			if (r.isBaseSong)
 			{
 				var roomVtDisp:String = OnlineManager.resolveRoomVoiceTrack(r);
-				songModTxt.text = (roomVtDisp.length > 0)
-					? (tr('freeplay_base_game', 'Base Game') + ' · ' + roomVtDisp.toUpperCase() + ' MIX')
+				modLineStr = (roomVtDisp.length > 0)
+					? (tr('freeplay_base_game', 'Base Game') + ' (' + roomVtDisp.toUpperCase() + ')')
 					: tr('freeplay_base_game', 'Base Game');
 			}
 			else
 			{
 				var cneTag = (r.isCodename == true || (r.weekName != null && StringTools.startsWith(Std.string(r.weekName), 'cne_'))) ? ' [Codename]' : ((r.isVSlice == true) ? ' [V-Slice]' : '');
 				var roomVtMod:String = OnlineManager.resolveRoomVoiceTrack(r);
-				var mixTag:String = (roomVtMod.length > 0) ? (' · ' + roomVtMod.toUpperCase() + ' MIX') : '';
-				songModTxt.text = '${r.modTitle}$cneTag$mixTag';
+				var mixTag:String = (roomVtMod.length > 0) ? (' (' + roomVtMod.toUpperCase() + ')') : '';
+				modLineStr = '${r.modTitle}$cneTag$mixTag';
+			}
+			songModTxt.visible = false;
+			songModTxt.text = modLineStr;
+
+			// Concept A clean single-line typographic metadata (only difficulty carries subtle accent)
+			if (songMetaChipsGroup != null)
+			{
+				var mutedCol:Int = OnlineUiKit.isDarkMode ? 0xFFA6B0C0 : 0xFF475569;
+				var modCol:Int = OnlineUiKit.isDarkMode ? 0xFFAFB8C8 : 0xFF334155;
+				var chips:Array<{label:String, col:Int}> = [];
+				if (modLineStr.length > 0) chips.push({label: modLineStr, col: modCol});
+				var dLow = diffUp.toLowerCase();
+				var diffCol:Int = (dLow == 'erect' || dLow == 'nightmare') ? 0xFFC4A0FA
+					: (dLow == 'easy' ? 0xFF6ED5A0 : 0xFF76BCFC);
+				chips.push({label: diffUp, col: diffCol});
+				if (_keysBadgeCached > 4) chips.push({label: '${_keysBadgeCached}K', col: mutedCol});
+				if (hasMc && !mcDisabled) chips.push({label: 'Modchart', col: mutedCol});
+				else if (mcDisabled) chips.push({label: tr('online_chip_modcharts_off', 'Modcharts OFF'), col: mutedCol});
+				if (activeShPol == 'off') chips.push({label: 'Shaders OFF', col: mutedCol});
+				else if (activeShPol == 'on') chips.push({label: 'Shaders ON', col: mutedCol});
+				else if (_shadersBadgeCached) chips.push({label: 'Shaders', col: mutedCol});
+				if (r.portKeys != null && r.portKeys >= 1 && r.portKeys <= 9) chips.push({label: '${r.portKeys}K', col: mutedCol});
+				if (r.overchart != null && r.overchart >= 1 && r.overchart <= 3) chips.push({label: 'OC ' + backend.OverchartUtil.getLevelLabel(r.overchart), col: mutedCol});
+				if (r.notesOnly == true) chips.push({label: tr('online_chip_notes_only', 'NOTES ONLY'), col: mutedCol});
+				chips.push({label: wcName, col: mutedCol});
+				if (!r.allowSkins) chips.push({label: 'Skins OFF', col: mutedCol});
+				if (activeSideMode == 'bf') chips.push({label: tr('online_chip_duet_right', 'Duet Right'), col: mutedCol});
+				else if (activeSideMode == 'dad') chips.push({label: tr('online_chip_duet_left', 'Duet Left'), col: mutedCol});
+				if (r.fairPlayLock == true) chips.push({label: tr('online_chip_fair_on', 'Fair play'), col: mutedCol});
+				if (r.syncMode == 'full') chips.push({label: 'Full Mod', col: mutedCol});
+				if (r.hasPassword) chips.push({label: tr('online_locked_badge', 'Locked'), col: mutedCol});
+				rebuildSongMetaChips(chips);
 			}
 		}
 		else
@@ -12422,17 +12667,11 @@ function spawnIsolatedLobbyChar(
 			if (songAccentStrip != null) songAccentStrip.color = OnlineUiKit.BORDER_STRONG;
 			if (songMetaChipsGroup != null)
 			{
-				var idleChips:Array<{label:String, col:Int}> = [{label: wcName, col: 0xFFE2E8F0}];
-				if (r.notesOnly == true) idleChips.push({label: tr('online_chip_notes_only', 'NOTES ONLY'), col: 0xFF22D3EE});
-				if (activeShPol == 'on') idleChips.push({label: 'Shaders ON', col: 0xFF4ADE80});
-				else if (activeShPol == 'off') idleChips.push({label: 'Shaders OFF', col: 0xFFFBBF24});
-				if (r.disableModcharts == true) idleChips.push({label: tr('online_chip_modcharts_off', 'Modcharts OFF'), col: 0xFFCBD5E1});
-				if (r.syncMode == 'full') idleChips.push({label: 'Full Mod', col: 0xFFCBD5E1});
-				if (r.fairPlayLock == true) idleChips.push({label: tr('online_chip_fair_on', 'Fair play'), col: 0xFFE2E8F0});
-				if (r.hasPassword) idleChips.push({label: tr('online_locked_badge', 'Locked'), col: 0xFFE2E8F0});
-				rebuildSongMetaChips(idleChips);
+				destroyAndClearGroup(songMetaChipsGroup);
+				_lastMetaChipsSig = '__IDLE__';
 			}
 			songTitleTxt.text = tr('online_no_song_selected', 'No Song Selected');
+			songModTxt.visible = true;
 			songModTxt.text = canPick
 				? tr('online_click_select_song', 'Click "Pick Song" below to pick any track.')
 				: (djName.length > 0
@@ -12572,7 +12811,7 @@ function spawnIsolatedLobbyChar(
 			var duetLocked = (smSwap == 'bf' || smSwap == 'dad');
 			swapSideBtn.setText('    ' + (duetLocked ? tr('online_duet_locked_btn', 'Team Locked') : tr('online_switch_team_btn', 'Switch Team')));
 			swapSideBtn.alpha = duetLocked ? 0.52 : 1.0;
-			if (swapSideIcon != null) swapSideIcon.alpha = swapSideBtn.alpha;
+			if (swapSideIcon != null) { alignDockButtonIcon(swapSideBtn, swapSideIcon, 6); swapSideIcon.alpha = swapSideBtn.alpha; }
 		}
 		if (guestQuickSwapBtn != null)
 		{
@@ -12580,8 +12819,10 @@ function spawnIsolatedLobbyChar(
 			var duetLockedG = (smSwapG == 'bf' || smSwapG == 'dad');
 			guestQuickSwapBtn.setText('    ' + (duetLockedG ? tr('online_duet_locked_btn', 'Team Locked') : tr('online_switch_team_btn', 'Switch Team')));
 			guestQuickSwapBtn.alpha = duetLockedG ? 0.52 : 1.0;
-			if (guestQuickSwapIcon != null) guestQuickSwapIcon.alpha = guestQuickSwapBtn.alpha;
+			if (guestQuickSwapIcon != null) { alignDockButtonIcon(guestQuickSwapBtn, guestQuickSwapIcon, 6); guestQuickSwapIcon.alpha = guestQuickSwapBtn.alpha; }
 		}
+		if (guestQuickSkinBtn != null && guestQuickSkinIcon != null)
+			alignDockButtonIcon(guestQuickSkinBtn, guestQuickSkinIcon, 6);
 
 		var hasSong:Bool = (r.song != null && r.song.length > 0);
 		var allSynced:Bool = hasSong;
@@ -12628,50 +12869,68 @@ function spawnIsolatedLobbyChar(
 		progressGroup.visible = showFullProgress;
 		progressGroup.active = showFullProgress;
 
-		selectSongBtn.visible = isHost;
-		selectSongBtn.enabled = canPick;
-		selectSongBtn.setText(canPick ? tr('online_select_song_btn', 'Pick Song') : tr('online_dj_selecting_btn', 'Song Picker choosing...'));
-		if (selectSongFullBtn != null) selectSongFullBtn.visible = !isHost && canPick;
+		if (changeSongTopBtn != null)
+			changeSongTopBtn.visible = canPick && hasSong;
+		if (songTitleTxt != null)
+			songTitleTxt.fieldWidth = (canPick && hasSong) ? (_dockProgressW - 72 - 318) : (_dockProgressW - 72 - 208);
+
+		var showPickSlot = canPick && !hasSong;
+		var showHostReadySlot = isHost && hasSong;
+		var showGuestReadySlot = !isHost && (hasSong || !canPick);
+		selectSongBtn.visible = showPickSlot;
+		selectSongBtn.enabled = showPickSlot;
+		selectSongBtn.setText(tr('online_select_song_btn', 'Pick Song'));
+		if (selectSongFullBtn != null) selectSongFullBtn.visible = false;
 		settingsToggleBtn.visible = true;
 		checkAsymmetricChartPrompt(r);
 
-		var showReadyBtn = !isHost;
 		if (readyToggleBtn != null)
 		{
-			readyToggleBtn.visible = showReadyBtn;
-			if (showReadyBtn)
+			readyToggleBtn.visible = showGuestReadySlot;
+			if (showGuestReadySlot)
 			{
-				var myReady:Bool = OnlineManager.isLocalLobbyReady();
-				var targetX:Float = canPick ? (_ox + 16 + 264) : (_ox + 16);
-				var targetW:Int = canPick ? 314 : 260;
+				var targetX:Float = _ox + 20;
 				if (Math.abs(readyToggleBtn.x - targetX) > 1.0)
 				{
 					readyToggleBtn.x = targetX;
 					if (readyToggleBtn.label != null) readyToggleBtn.label.x = targetX;
 				}
-				if (readyToggleIcon != null)
+				readyToggleBtn.enabled = hasSong && !prog.active && !showConfirm;
+				if (!hasSong)
 				{
-					readyToggleIcon.visible = true;
-					readyToggleIcon.x = targetX + 14;
+					readyToggleBtn.setText(tr('online_waiting_short', 'Waiting...'));
+					OnlineUiKit.styleModernButton(readyToggleBtn, OnlineUiKit.isDarkMode ? 0x10FFFFFF : 0x0E0F172A, OnlineUiKit.isDarkMode ? 0x18FFFFFF : 0x140F172A, OnlineUiKit.isDarkMode ? 0x20FFFFFF : 0x1E0F172A, OnlineUiKit.isDarkMode ? 0xFFA6B0C0 : 0xFF64748B, 21);
+					if (readyToggleIcon != null) readyToggleIcon.visible = false;
 				}
-				readyToggleBtn.setText(myReady ? ('   ' + tr('online_ready_on_btn', 'READY!')) : ('   ' + tr('online_mark_ready_btn', 'MARK READY')));
-				if (myReady)
-					OnlineUiKit.styleMiuixSuccess(readyToggleBtn, 14);
 				else
-					OnlineUiKit.styleModernButton(readyToggleBtn, OnlineUiKit.ACCENT_AMBER, 0xFFEAB308, 0, 0xFFFFFFFF, 14);
+				{
+					var myReady:Bool = OnlineManager.isLocalLobbyReady();
+					readyToggleBtn.setText(myReady ? ('    ' + tr('online_ready_on_btn', 'READY!')) : ('    ' + tr('online_mark_ready_btn', 'MARK READY')));
+					if (myReady)
+						OnlineUiKit.styleModernButton(readyToggleBtn, 0xEE369C6C, 0xFF40AE7A, 0x5F84E2B4, 0xFFFFFFFF, 21);
+					else
+						OnlineUiKit.styleModernButton(readyToggleBtn, 0xE6B98228, 0xFFCA9334, 0x55FDE68A, 0xFFFFFFFF, 21);
+					if (readyToggleIcon != null)
+					{
+						readyToggleIcon.visible = true;
+						alignDockButtonIcon(readyToggleBtn, readyToggleIcon, 6);
+					}
+				}
 			}
-			else if (readyToggleIcon != null)
+			else if (readyToggleIcon != null && !showHostReadySlot)
 			{
 				readyToggleIcon.visible = false;
 			}
 		}
 
-		if (guestQuickSwapBtn != null) guestQuickSwapBtn.visible = !isHost && !canPick;
-		if (guestQuickSwapIcon != null) guestQuickSwapIcon.visible = !isHost && !canPick;
-		if (guestQuickSkinBtn != null) guestQuickSkinBtn.visible = !isHost && !canPick;
-		if (swapSideBtn != null) swapSideBtn.visible = (isHost || canPick);
-		if (swapSideIcon != null) swapSideIcon.visible = (isHost || canPick);
-		startMatchBtn.visible = isHost;
+		// Always show balanced Concept A trio: [Slot 1] [Switch Team] [Change Skin]
+		if (guestQuickSwapBtn != null) guestQuickSwapBtn.visible = true;
+		if (guestQuickSwapIcon != null) guestQuickSwapIcon.visible = true;
+		if (guestQuickSkinBtn != null) guestQuickSkinBtn.visible = true;
+		if (guestQuickSkinIcon != null) guestQuickSkinIcon.visible = true;
+		if (swapSideBtn != null) swapSideBtn.visible = false;
+		if (swapSideIcon != null) swapSideIcon.visible = false;
+		startMatchBtn.visible = showHostReadySlot;
 		var showRetrySync = hasSong && !isProvider && !prog.active && !showConfirm && OnlineManager.canRetrySync();
 		if (retrySyncBtn != null)
 		{
@@ -12746,27 +13005,64 @@ function spawnIsolatedLobbyChar(
 			readyStatusTxt.text = tr('online_all_ready_starting', 'All players ready — starting match!');
 		}
 
-		if (isHost)
+		if (readyProgressBg != null && readyProgressFill != null)
+		{
+			var barFrac:Float = 0.0;
+			var barCol:Int = 0xEB4CBA80;
+			if (!hasSong)
+			{
+				barFrac = 0.0;
+			}
+			else if (!allSynced)
+			{
+				var snapBar = OnlineModSync.getProgressSnapshot();
+				var pBar:Int = syncingPct > 0 ? syncingPct : (snapBar.active ? snapBar.percent : 0);
+				barFrac = Math.max(0.0, Math.min(1.0, pBar / 100.0));
+				barCol = (syncingState == 'error' || syncingState == 'declined' || syncingState == 'missing_base') ? 0xEBEF6B6B : 0xEB4CBA80;
+			}
+			else if (guestTotal > 0 && !allLobbyReady)
+			{
+				barFrac = Math.max(0.0, Math.min(1.0, guestReadyCount / guestTotal));
+				barCol = 0xEBD4A23A;
+			}
+			else if (allLobbyReady)
+			{
+				barFrac = 1.0;
+				barCol = 0xEB4CBA80;
+			}
+			readyProgressBg.visible = hasSong;
+			readyProgressFill.visible = hasSong && barFrac > 0.004;
+			if (readyProgressFill.visible)
+			{
+				readyProgressFill.color = barCol & 0xFFFFFF;
+				readyProgressFill.alpha = ((barCol >>> 24) & 0xFF) / 255.0;
+				readyProgressFill.scale.set(Math.max(1.0, Math.round(_dockProgressW * barFrac)), 1);
+				readyProgressFill.updateHitbox();
+			}
+		}
+
+		if (isHost && hasSong)
 		{
 			var myReadyHost:Bool = OnlineManager.isLocalLobbyReady();
-			var hostBtnStyle:Int = !hasSong ? 0 : (myReadyHost ? 2 : 1);
+			var hostBtnStyle:Int = myReadyHost ? 2 : 1;
 			if (hostBtnStyle != _lastHostReadyStyle)
 			{
 				_lastHostReadyStyle = hostBtnStyle;
 				if (hostBtnStyle == 2)
-					OnlineUiKit.styleMiuixSuccess(startMatchBtn, 20);
-				else if (hostBtnStyle == 1)
-					OnlineUiKit.styleModernButton(startMatchBtn, OnlineUiKit.ACCENT_AMBER, 0xFFEAB308, 0, 0xFFFFFFFF, 20);
+					OnlineUiKit.styleModernButton(startMatchBtn, 0xEE369C6C, 0xFF40AE7A, 0x5F84E2B4, 0xFFFFFFFF, 21);
 				else
-					OnlineUiKit.styleMiuixSecondary(startMatchBtn, 20);
+					OnlineUiKit.styleModernButton(startMatchBtn, 0xE6B98228, 0xFFCA9334, 0x55FDE68A, 0xFFFFFFFF, 21);
 			}
-			startMatchBtn.enabled = hasSong && !prog.active && !showConfirm;
-			if (!hasSong)
-				startMatchBtn.setText(tr('online_btn_pick_first', 'Pick a Song First'));
-			else if (myReadyHost)
-				startMatchBtn.setText(tr('online_ready_on_btn', 'READY!') + (guestTotal > 1 ? ' ($guestReadyCount/$guestTotal)' : ''));
+			startMatchBtn.enabled = !prog.active && !showConfirm;
+			if (myReadyHost)
+				startMatchBtn.setText('    ' + tr('online_ready_on_btn', 'READY!') + (guestTotal > 1 ? ' ($guestReadyCount/$guestTotal)' : ''));
 			else
-				startMatchBtn.setText(tr('online_mark_ready_btn', 'MARK READY') + (guestTotal > 1 ? ' ($guestReadyCount/$guestTotal)' : ''));
+				startMatchBtn.setText('    ' + tr('online_mark_ready_btn', 'MARK READY') + (guestTotal > 1 ? ' ($guestReadyCount/$guestTotal)' : ''));
+			if (readyToggleIcon != null)
+			{
+				readyToggleIcon.visible = true;
+				alignDockButtonIcon(startMatchBtn, readyToggleIcon, 6);
+			}
 		}
 
 		if (showConfirm)
@@ -12925,14 +13221,18 @@ function spawnIsolatedLobbyChar(
 				if (stInfo.label != actor.plateStatusStr || stInfo.col != actor.plateStatusCol)
 				{
 					actor.plateStatusTxt.wordWrap = false;
+					var uRgb:Int = stInfo.col & 0xFFFFFF;
 					actor.plateStatusTxt.text = stInfo.label;
-					actor.plateStatusTxt.color = OnlineUiKit.isDarkMode ? 0xFFF4F6FA : 0xFF1E293B;
+					actor.plateStatusTxt.color = OnlineUiKit.isDarkMode
+						? (uRgb == 0x4ADE80 ? 0xFFE8FFF2 : (uRgb == 0xFBBF24 ? 0xFFFEF3C7 : (uRgb == 0x38D6FF ? 0xFFE0F7FF : 0xFFE2E8F0)))
+						: (uRgb == 0x4ADE80 ? 0xFF14532D : (uRgb == 0xFBBF24 ? 0xFF78350F : (uRgb == 0x38D6FF ? 0xFF0C4A6E : 0xFF334155)));
 					if (actor.plateAvatarIcon != null)
 					{
 						var scs:Float = _cardZoomScales.exists(actor.playerId) ? _cardZoomScales.get(actor.playerId) : 1.0;
 						var sOrigX = actor.plateAvatarIcon.x;
 						var sOrigY = actor.plateAvatarIcon.y;
-						actor.plateAvatarIcon.loadGraphic(makeStatusChipBitmap(74, 24, stInfo.col));
+						var chipKeepW:Int = (actor.plateAvatarIcon.frameWidth > 20) ? actor.plateAvatarIcon.frameWidth : 90;
+						actor.plateAvatarIcon.loadGraphic(makeStatusChipBitmap(chipKeepW, 24, stInfo.col));
 						actor.plateAvatarIcon.scale.set(scs, scs);
 						actor.plateAvatarIcon.setPosition(sOrigX, sOrigY);
 						actor.plateAvatarIcon.antialiasing = true;
@@ -13345,7 +13645,7 @@ function spawnIsolatedLobbyChar(
 				emoteKeyLblTxt.visible = fits;
 				emoteKeyLblTxt.fieldWidth = lblW + 2;
 				emoteKeyLblTxt.setPosition(startX, _chatHeaderY + 3);
-				emoteKeyLblTxt.color = (emoteMode == 2) ? 0xFFFFE57F : ((emoteMode == 1) ? 0xFFFFFFFF : 0xFFFACC15);
+				emoteKeyLblTxt.color = (emoteMode == 2) ? 0xFFFFE57F : ((emoteMode == 1) ? 0xFFFFFFFF : (OnlineUiKit.isDarkMode ? 0xFFC8D0E0 : 0xFF334155));
 
 				emoteKeyCapBg.visible = fits && showCap && (spanW >= totalW);
 				emoteKeyBtnTxt.visible = emoteKeyCapBg.visible;
@@ -13947,34 +14247,34 @@ function spawnIsolatedLobbyChar(
 
 		var cx:Float = songMetaTxt.x;
 		var cy:Float = songMetaTxt.y;
-		var maxRight:Float = cx + 640;
-		var ch = 19;
+		var maxRight:Float = cx + 668;
+		var sepCol:Int = OnlineUiKit.isDarkMode ? 0xB4788091 : 0x9964748B;
+		var idx = 0;
 		for (c in chips)
 		{
 			if (c.label == null || c.label.length == 0) continue;
-			var t = MiuixUI.makeText(0, 0, 0, c.label, 9, c.col, true, LEFT, camUI);
+			if (idx > 0)
+			{
+				var sep = MiuixUI.makeText(cx, cy, 0, '  ·  ', 12, sepCol, false, LEFT, camUI);
+				sep.wordWrap = false;
+				sep.autoSize = true;
+				sep.drawFrame(true);
+				var ssx:Float = (sep.scale != null && sep.scale.x > 0) ? sep.scale.x : 1.0;
+				var sw:Float = (sep.textField != null && sep.textField.textWidth > 0) ? (sep.textField.textWidth * ssx) : 14.0;
+				if (cx + sw > maxRight) { sep.destroy(); break; }
+				songMetaChipsGroup.add(sep);
+				cx += sw;
+			}
+			var t = MiuixUI.makeText(cx, cy, 0, c.label, 12, c.col, false, LEFT, camUI);
 			t.wordWrap = false;
 			t.autoSize = true;
 			t.drawFrame(true);
 			var sx:Float = (t.scale != null && t.scale.x > 0) ? t.scale.x : 1.0;
-			var tw:Float = (t.textField != null && t.textField.textWidth > 0) ? (t.textField.textWidth * sx) : (c.label.length * 5.8);
-			var pw = Std.int(Math.ceil(tw + 16));
-			if (cx + pw > maxRight) { t.destroy(); break; }
-
-			var pill = new FlxSprite(cx, cy);
-			var g = MiuixUI.getCachedRoundedGraphic(pw, ch,
-				OnlineUiKit.isDarkMode ? 0x24FFFFFF : 0x180F172A,
-				10,
-				OnlineUiKit.isDarkMode ? 0x36FFFFFF : 0x260F172A, 1.0);
-			if (g != null) pill.loadGraphic(g);
-			pill.antialiasing = true;
-			pill.scrollFactor.set();
-			pill.cameras = [camUI];
-			songMetaChipsGroup.add(pill);
-
-			t.setPosition(cx + 8, cy + 3);
+			var tw:Float = (t.textField != null && t.textField.textWidth > 0) ? (t.textField.textWidth * sx) : (c.label.length * 6.4);
+			if (cx + tw > maxRight) { t.destroy(); break; }
 			songMetaChipsGroup.add(t);
-			cx += pw + 6;
+			cx += tw;
+			idx++;
 		}
 	}
 
@@ -14006,16 +14306,18 @@ function spawnIsolatedLobbyChar(
 
 				if (e.system)
 				{
-					var sysTxt = MiuixUI.makeText(_chatBoxX + 4, 0, _chatBoxW - 8, displayTxt, 10, 0x99CBD5E1, false, LEFT, camUI);
+					var lowSys = displayTxt.toLowerCase();
+					var sysCol:Int = (lowSys.indexOf('ready') >= 0 || lowSys.indexOf('listo') >= 0) ? 0xD086C49E : (OnlineUiKit.isDarkMode ? 0xAA94A3B8 : 0xFF64748B);
+					var sysTxt = MiuixUI.makeText(_chatBoxX + 2, 0, _chatBoxW - 4, displayTxt, 11, sysCol, false, LEFT, camUI);
 					sysTxt.wordWrap = true;
 					sysTxt.drawFrame(true);
 					var sh:Float = (sysTxt.textField != null && sysTxt.textField.textHeight > 0)
-						? Math.max(14.0, sysTxt.textField.textHeight * ((sysTxt.scale != null && sysTxt.scale.y > 0) ? sysTxt.scale.y : 1.0))
-						: 14.0;
+						? Math.max(15.0, sysTxt.textField.textHeight * ((sysTxt.scale != null && sysTxt.scale.y > 0) ? sysTxt.scale.y : 1.0))
+						: 15.0;
 					if (cursorY - sh < minY) { sysTxt.destroy(); break; }
 					sysTxt.y = cursorY - sh;
 					chatBubblesGroup.add(sysTxt);
-					cursorY -= sh + 6;
+					cursorY -= sh + 5;
 					continue;
 				}
 
@@ -14042,34 +14344,30 @@ function spawnIsolatedLobbyChar(
 					var emGfx = OnlineEmojiUtil.getEmojiGraphic(singleEm.id, emSz);
 					if (emGfx != null)
 					{
-						var bw = 36;
-						var bh = 25;
-						var nameH:Float = showSender ? 11.0 : 0.0;
-						if (cursorY - (bh + nameH) < minY) break;
-						var bx:Float = isSelf ? (_chatBoxX + _chatBoxW - bw) : _chatBoxX;
-						var by:Float = cursorY - bh;
-						var bSpr = new FlxSprite(bx, by);
-						var bgCol:Int = isSelf ? 0xEE2B7BF6 : (OnlineUiKit.isDarkMode ? 0x2EFFFFFF : 0x1E0F172A);
-						var bdCol:Int = isSelf ? 0x44B4D4FF : (OnlineUiKit.isDarkMode ? 0x38FFFFFF : 0x260F172A);
-						var bgGfx = MiuixUI.getCachedRoundedGraphic(bw, bh, bgCol, 12, bdCol, 1.0);
-						if (bgGfx != null) bSpr.loadGraphic(bgGfx);
-						bSpr.antialiasing = true;
-						bSpr.scrollFactor.set();
-						bSpr.cameras = [camUI];
-						chatBubblesGroup.add(bSpr);
-						var emSpr = new FlxSprite(bx + Math.floor((bw - emSz) * 0.5), by + Math.floor((bh - emSz) * 0.5), emGfx);
+						var rowH = 20;
+						if (cursorY - rowH < minY) break;
+						var by:Float = cursorY - rowH;
+						var emOffX:Float = _chatBoxX + 2;
+						if (senderDisp != null && senderDisp.length > 0)
+						{
+							var nmCol:Int = (e.color != null && e.color.trim().length > 0)
+								? (FlxColor.fromString(e.color.trim()) != null ? FlxColor.fromString(e.color.trim()) : 0xFF68BAF6)
+								: 0xFF68BAF6;
+							var nmTxt = MiuixUI.makeText(emOffX, by + 2, 0, senderDisp, 11, nmCol, true, LEFT, camUI);
+							nmTxt.wordWrap = false;
+							nmTxt.autoSize = true;
+							nmTxt.drawFrame(true);
+							var nsx:Float = (nmTxt.scale != null && nmTxt.scale.x > 0) ? nmTxt.scale.x : 1.0;
+							var nw:Float = (nmTxt.textField != null && nmTxt.textField.textWidth > 0) ? (nmTxt.textField.textWidth * nsx) : (senderDisp.length * 6.5);
+							chatBubblesGroup.add(nmTxt);
+							emOffX += nw + 8;
+						}
+						var emSpr = new FlxSprite(emOffX, by + 1, emGfx);
 						emSpr.antialiasing = true;
 						emSpr.scrollFactor.set();
 						emSpr.cameras = [camUI];
 						chatBubblesGroup.add(emSpr);
-						if (showSender)
-						{
-							var nmCol:Int = (e.color != null && e.color.trim().length > 0)
-								? (FlxColor.fromString(e.color.trim()) != null ? FlxColor.fromString(e.color.trim()) : 0xFF7DD3FC)
-								: 0xFF7DD3FC;
-							chatBubblesGroup.add(MiuixUI.makeText(bx + 4, by - 12, bw + 60, senderDisp, 9, nmCol, true, LEFT, camUI));
-						}
-						cursorY = by - nameH - 3;
+						cursorY = by - 5;
 						continue;
 					}
 				}
@@ -14105,35 +14403,38 @@ function spawnIsolatedLobbyChar(
 					}
 				}
 
-				var msgTxt = MiuixUI.makeText(0, 0, maxBubW - 22, outMsg, 11, 0xFFF4F7FF, false, LEFT, camUI);
+				var nmTxt:FlxText = null;
+				var msgStartX:Float = _chatBoxX + 2;
+				if (senderDisp != null && senderDisp.length > 0)
+				{
+					var nmCol:Int = (e.color != null && e.color.trim().length > 0)
+						? (FlxColor.fromString(e.color.trim()) != null ? FlxColor.fromString(e.color.trim()) : 0xFF68BAF6)
+						: (isSelf ? 0xFF8CC5FF : 0xFF68BAF6);
+					nmTxt = MiuixUI.makeText(msgStartX, 0, 0, senderDisp, 11, nmCol, true, LEFT, camUI);
+					nmTxt.wordWrap = false;
+					nmTxt.autoSize = true;
+					nmTxt.drawFrame(true);
+					var nsx:Float = (nmTxt.scale != null && nmTxt.scale.x > 0) ? nmTxt.scale.x : 1.0;
+					var nw:Float = (nmTxt.textField != null && nmTxt.textField.textWidth > 0) ? (nmTxt.textField.textWidth * nsx) : (senderDisp.length * 6.5);
+					msgStartX += nw + 8;
+				}
+				var availMsgW:Float = Math.max(80.0, (_chatBoxX + _chatBoxW - 4) - msgStartX);
+				var msgTxt = MiuixUI.makeText(0, 0, availMsgW, outMsg, 11, OnlineUiKit.isDarkMode ? 0xFFE6EBF4 : 0xFF1E293B, false, LEFT, camUI);
 				msgTxt.wordWrap = true;
 				msgTxt.drawFrame(true);
 				var mSx:Float = (msgTxt.scale != null && msgTxt.scale.x > 0) ? msgTxt.scale.x : 1.0;
 				var mSy:Float = (msgTxt.scale != null && msgTxt.scale.y > 0) ? msgTxt.scale.y : 1.0;
-				var mTw:Float = (msgTxt.textField != null && msgTxt.textField.textWidth > 0) ? (msgTxt.textField.textWidth * mSx) : (outMsg.length * 6.0);
-				var mTh:Float = (msgTxt.textField != null && msgTxt.textField.textHeight > 0) ? (msgTxt.textField.textHeight * mSy) : 14.0;
+				var mTh:Float = (msgTxt.textField != null && msgTxt.textField.textHeight > 0) ? (msgTxt.textField.textHeight * mSy) : 15.0;
+				var bh:Float = Math.max(16.0, Math.ceil(mTh));
+				if (cursorY - bh < minY) { msgTxt.destroy(); if (nmTxt != null) nmTxt.destroy(); break; }
 
-				var bw = Std.int(Math.min(maxBubW, Math.max(40, Math.ceil(mTw + 20))));
-				var bh = Std.int(Math.max(21, Math.ceil(mTh + 6)));
-				var nameH:Float = showSender ? 11.0 : 0.0;
-				var needH:Float = bh + nameH;
-				if (cursorY - needH < minY) { msgTxt.destroy(); break; }
-
-				var bx:Float = isSelf ? (_chatBoxX + _chatBoxW - bw) : _chatBoxX;
 				var by:Float = cursorY - bh;
-
-				var bSpr = new FlxSprite(bx, by);
-				var bgCol:Int = isSelf ? 0xEE2B7BF6 : (OnlineUiKit.isDarkMode ? 0x2EFFFFFF : 0x1E0F172A);
-				var bdCol:Int = isSelf ? 0x44B4D4FF : (OnlineUiKit.isDarkMode ? 0x38FFFFFF : 0x260F172A);
-				var bgGfx = MiuixUI.getCachedRoundedGraphic(bw, bh, bgCol, Math.min(11, bh * 0.5), bdCol, 1.0);
-				if (bgGfx != null) bSpr.loadGraphic(bgGfx);
-				bSpr.antialiasing = true;
-				bSpr.scrollFactor.set();
-				bSpr.cameras = [camUI];
-				chatBubblesGroup.add(bSpr);
-
-				msgTxt.fieldWidth = bw - 18;
-				msgTxt.setPosition(bx + 11, by + Math.max(4, (bh - mTh) * 0.5) - 1);
+				if (nmTxt != null)
+				{
+					nmTxt.y = by;
+					chatBubblesGroup.add(nmTxt);
+				}
+				msgTxt.setPosition(msgStartX, by);
 				chatBubblesGroup.add(msgTxt);
 
 				if (inlineEms.length > 0)
@@ -14167,16 +14468,7 @@ function spawnIsolatedLobbyChar(
 					}
 				}
 
-				if (showSender)
-				{
-					var nmCol:Int = (e.color != null && e.color.trim().length > 0)
-						? (FlxColor.fromString(e.color.trim()) != null ? FlxColor.fromString(e.color.trim()) : 0xFF7DD3FC)
-						: 0xFF7DD3FC;
-					var nmTxt = MiuixUI.makeText(bx + 4, by - 12, bw + 60, senderDisp, 9, nmCol, true, LEFT, camUI);
-					chatBubblesGroup.add(nmTxt);
-				}
-
-				cursorY = by - nameH - 3;
+				cursorY = by - 6;
 			}
 			return;
 		}
@@ -14455,8 +14747,13 @@ function spawnIsolatedLobbyChar(
 	var _uiTick:Float = 0;
 	var _lastAvatarVer:Int = -1;
 	var _lastPeerSkinVer:Int = -1;
+	var _lastSkinBtnText:String = '';
+	var _dbgLastUpdEnd:Float = 0.0;
 	override function update(elapsed:Float)
 	{
+		var _dbgT0:Float = haxe.Timer.stamp();
+		var _dbgOutMs:Int = (_dbgLastUpdEnd > 0.0) ? Math.round((_dbgT0 - _dbgLastUpdEnd) * 1000) : 0;
+		var _dbgUpMs:Int = 0; var _dbgAvMs:Int = 0; var _dbgSupMs:Int = 0; var _dbgUiMs:Int = 0;
 		if (subState != null)
 		{
 			_wasSubStateOpen = true;
@@ -14467,7 +14764,9 @@ function spawnIsolatedLobbyChar(
 		}
 		if (subState == null && !backend.ui.GamepadUiCursor.isActive() && (FlxG.mouse.justMoved || FlxG.mouse.justPressed))
 			FlxG.mouse.visible = true;
+		var _dbgUp0:Float = haxe.Timer.stamp();
 		tickPendingStageUploads();
+		_dbgUpMs = Math.round((haxe.Timer.stamp() - _dbgUp0) * 1000);
 		if (_lastPeerSkinVer != OnlineManager.peerSkinVersion)
 		{
 			_lastPeerSkinVer = OnlineManager.peerSkinVersion;
@@ -14477,7 +14776,9 @@ function spawnIsolatedLobbyChar(
 		if (_lastAvatarVer != online.OnlineAvatarManager.version)
 		{
 			_lastAvatarVer = online.OnlineAvatarManager.version;
+			var _dbgAv0:Float = haxe.Timer.stamp();
 			refreshActorNameplateAvatars();
+			_dbgAvMs = Math.round((haxe.Timer.stamp() - _dbgAv0) * 1000);
 			_roomUiDirty = true;
 		}
 		if (FlxG.sound.music != null && FlxG.sound.music.playing)
@@ -14492,6 +14793,7 @@ function spawnIsolatedLobbyChar(
 
 		var _prevUiBlocked:Bool = backend.ui.MiuixUI.inputBlocked;
 		if (subState != null) backend.ui.MiuixUI.inputBlocked = true;
+		var _dbgSup0:Float = haxe.Timer.stamp();
 		try
 		{
 			super.update(elapsed);
@@ -14502,6 +14804,7 @@ function spawnIsolatedLobbyChar(
 			throw e;
 		}
 		backend.ui.MiuixUI.inputBlocked = _prevUiBlocked;
+		_dbgSupMs = Math.round((haxe.Timer.stamp() - _dbgSup0) * 1000);
 
 		// coalesce burst roomState / pingUpdate / modProgress callbacks to at most ~12 hz
 		if (_stageResolveDebounceTimer > 0.0)
@@ -14541,7 +14844,9 @@ function spawnIsolatedLobbyChar(
 				_roomUiLastFlushAt = nowT;
 				var wantPrev:Bool = _roomUiPendingPreview;
 				_roomUiPendingPreview = false;
+				var _dbgUi0:Float = haxe.Timer.stamp();
 				try { refreshUI(); } catch (e:Dynamic) { trace('[OnlineRoomState] refreshUI error: $e'); }
+				_dbgUiMs = Math.round((haxe.Timer.stamp() - _dbgUi0) * 1000);
 				if (wantPrev)
 				{
 					try { tryPlaySongPreview(false); } catch (e:Dynamic) { trace('[OnlineRoomState] tryPlaySongPreview error: $e'); }
@@ -14654,12 +14959,8 @@ function spawnIsolatedLobbyChar(
 			var vinHasSong:Bool = (rVin != null && rVin.song != null && rVin.song.trim().length > 0);
 			var vinSpinning:Bool = vinHasSong && _previewPlaying && !_previewMutedByUser && FlxG.sound.music != null && FlxG.sound.music.playing;
 			refreshVinylVisuals();
-			var targetSpd:Float = vinSpinning ? 105.0 : 0.0;
-			_vinylSpinSpeed = FlxMath.lerp(_vinylSpinSpeed, targetSpd, Math.min(1.0, elapsed * (vinSpinning ? 7.0 : 9.0)));
-			if (_vinylSpinSpeed > 0.35)
-				vinylDiscSpr.angle = (vinylDiscSpr.angle + _vinylSpinSpeed * elapsed) % 360.0;
-			else if (!vinSpinning)
-				_vinylSpinSpeed = 0.0;
+			_vinylSpinSpeed = 0.0;
+			vinylDiscSpr.angle = 0.0;
 
 			if (subState == null)
 			{
@@ -15610,6 +15911,11 @@ function spawnIsolatedLobbyChar(
 				MusicBeatState.switchState(new OnlineMenuState());
 			}
 		}
+		var _dbgEnd:Float = haxe.Timer.stamp();
+		var _dbgInMs:Int = Math.round((_dbgEnd - _dbgT0) * 1000);
+		if (_dbgOutMs >= 80 || _dbgInMs >= 50)
+			OnlineManager.logFreeze('ONL:STALL', 'out=' + _dbgOutMs + 'ms in=' + _dbgInMs + 'ms up=' + _dbgUpMs + ' av=' + _dbgAvMs + ' sup=' + _dbgSupMs + ' ui=' + _dbgUiMs + ' sub=' + (subState != null));
+		_dbgLastUpdEnd = _dbgEnd;
 	}
 
 	function cancelStageCamTween()
@@ -16180,13 +16486,13 @@ function spawnIsolatedLobbyChar(
 	static function drawVoicePillBitmap(w:Int, h:Int, active:Bool, hovered:Bool, ?backdrop:BitmapData, bx:Float = 0, by:Float = 0, cs:Float = 1.0, ?dstBmp:BitmapData):BitmapData
 	{
 		var fillCol:Int = active
-			? (hovered ? 0x521B324A : 0x38122234)
-			: (hovered ? 0x42182236 : 0x240E1422);
+			? (hovered ? 0xD81B364C : 0xC8122638)
+			: (hovered ? 0xD4232B3E : 0xC4141926);
 		var rimCol:Int = active
-			? (hovered ? 0x86A7F3D0 : 0x5E6EE7B7)
-			: (hovered ? 0x62FFFFFF : 0x42FFFFFF);
+			? (hovered ? 0x99A7F3D0 : 0x706EE7B7)
+			: (hovered ? 0x72FFFFFF : 0x46FFFFFF);
 
-		var bmp = OnlineUiKit.buildFrostedCardBitmap(backdrop, bx, by, w, h, h * 0.5, fillCol, rimCol, 1.05, 0.14, cs, dstBmp);
+		var bmp = OnlineUiKit.buildFrostedCardBitmap(backdrop, bx, by, w, h, h * 0.5, fillCol, rimCol, 1.05, 0.10, cs, dstBmp);
 		var sh = new openfl.display.Shape();
 		var g = sh.graphics;
 		var dotX:Float = Math.round(h * 0.42);
@@ -16264,7 +16570,7 @@ function spawnIsolatedLobbyChar(
 
 	static function makeVoiceConceptMicGraphic(muted:Bool):FlxGraphic
 	{
-		var key = '__uli_voice_concept_mic_v2_${muted ? 1 : 0}';
+		var key = '__uli_voice_concept_mic_v3_${muted ? 1 : 0}';
 		var cached = FlxG.bitmap.get(key);
 		if (cached != null && Paths.isGraphicValid(cached)) return cached;
 
@@ -16272,7 +16578,7 @@ function spawnIsolatedLobbyChar(
 		var bmp = new BitmapData(sz, sz, true, 0x00000000);
 		var sh = new openfl.display.Shape();
 		var g = sh.graphics;
-		var col:Int = muted ? 0x8F99AD : 0xE8EEF7;
+		var col:Int = muted ? 0xB8C2D4 : 0xE8EEF7;
 		var cx = sz * 0.5;
 
 		// rounded mic capsule
@@ -16313,7 +16619,7 @@ function spawnIsolatedLobbyChar(
 
 	static function makeVoiceFlatLineGraphic(w:Int, h:Int, active:Bool):FlxGraphic
 	{
-		var key = '__uli_voice_flat_line_v1_${w}x${h}_${active ? 1 : 0}';
+		var key = '__uli_voice_flat_line_v2_${w}x${h}_${active ? 1 : 0}';
 		var cached = FlxG.bitmap.get(key);
 		if (cached != null && Paths.isGraphicValid(cached)) return cached;
 
@@ -16321,7 +16627,7 @@ function spawnIsolatedLobbyChar(
 		var sh = new openfl.display.Shape();
 		var g = sh.graphics;
 		var midY:Float = h * 0.5;
-		g.lineStyle(1.8, active ? 0x6EE7B7 : 0x7A8498, active ? 0.45 : 0.62, false, openfl.display.LineScaleMode.NORMAL, openfl.display.CapsStyle.ROUND);
+		g.lineStyle(1.8, active ? 0x6EE7B7 : 0x9AA6B8, active ? 0.55 : 0.78, false, openfl.display.LineScaleMode.NORMAL, openfl.display.CapsStyle.ROUND);
 		g.moveTo(2.0, midY);
 		g.lineTo(w - 2.0, midY);
 		bmp.draw(sh, null, null, null, null, true);

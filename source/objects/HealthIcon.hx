@@ -223,6 +223,102 @@ class HealthIcon extends FlxSprite
 		return null;
 	}
 
+	static function resolveVSliceSparrowIconStrip(pngPath:String, xmlPath:String):FlxGraphic
+	{
+		#if sys
+		if (pngPath == null || xmlPath == null || pngPath.length == 0 || xmlPath.length == 0) return null;
+		if (!sys.FileSystem.exists(pngPath) || !sys.FileSystem.exists(xmlPath)) return null;
+		var cacheKey:String = '__diskicon::vslice_sparrow_strip::' + pngPath;
+		var cached:FlxGraphic = Paths.currentTrackedAssets.get(cacheKey);
+		if (Paths.isGraphicValid(cached))
+		{
+			if (!Paths.localTrackedAssets.contains(cacheKey))
+				Paths.localTrackedAssets.push(cacheKey);
+			return cached;
+		}
+		try
+		{
+			var bmp:BitmapData = BitmapData.fromFile(pngPath);
+			if (bmp == null) return null;
+			var srcGfx:FlxGraphic = FlxGraphic.fromBitmapData(bmp, false, '__vs_sparrow_icon_src::' + pngPath, false);
+			var xmlTxt:String = sys.io.File.getContent(xmlPath);
+			if (srcGfx == null || xmlTxt == null)
+			{
+				if (srcGfx != null) try { srcGfx.destroy(); } catch (_:Dynamic) {}
+				else try { bmp.dispose(); } catch (_:Dynamic) {}
+				return null;
+			}
+			var framesCol:flixel.graphics.frames.FlxAtlasFrames = flixel.graphics.frames.FlxAtlasFrames.fromSparrow(srcGfx, xmlTxt);
+			var idleFr:flixel.graphics.frames.FlxFrame = null;
+			var loseFr:flixel.graphics.frames.FlxFrame = null;
+			if (framesCol != null && framesCol.frames != null && framesCol.frames.length > 0)
+			{
+				for (pref in ['idle', 'normal', 'neutral', '0000'])
+				{
+					for (fr in framesCol.frames)
+					{
+						if (fr != null && fr.name != null && StringTools.startsWith(fr.name.toLowerCase(), pref))
+						{
+							idleFr = fr;
+							break;
+						}
+					}
+					if (idleFr != null) break;
+				}
+				if (idleFr == null) idleFr = framesCol.frames[0];
+				for (pref in ['losing', 'lose', 'defeat'])
+				{
+					for (fr in framesCol.frames)
+					{
+						if (fr != null && fr.name != null && StringTools.startsWith(fr.name.toLowerCase(), pref))
+						{
+							loseFr = fr;
+							break;
+						}
+					}
+					if (loseFr != null) break;
+				}
+			}
+			var idleBmp:BitmapData = (idleFr != null) ? idleFr.paint() : null;
+			var loseBmp:BitmapData = (loseFr != null) ? loseFr.paint() : null;
+			try { srcGfx.destroy(); } catch (_:Dynamic) {}
+			if (idleBmp != null)
+			{
+				var slotSize:Int = 150;
+				var stripW:Int = (loseBmp != null) ? (slotSize * 2) : slotSize;
+				var strip:BitmapData = new BitmapData(stripW, slotSize, true, 0x00000000);
+				inline function drawFit(src:BitmapData, slotX:Float)
+				{
+					if (src == null || src.width <= 0 || src.height <= 0) return;
+					var sc:Float = Math.min(slotSize / src.width, slotSize / src.height);
+					var m:Matrix = new Matrix();
+					m.scale(sc, sc);
+					m.translate(slotX + (slotSize - src.width * sc) * 0.5, (slotSize - src.height * sc) * 0.5);
+					strip.draw(src, m, null, null, null, true);
+				}
+				drawFit(idleBmp, 0.0);
+				if (loseBmp != null) drawFit(loseBmp, slotSize);
+				try { idleBmp.dispose(); } catch (_:Dynamic) {}
+				if (loseBmp != null) try { loseBmp.dispose(); } catch (_:Dynamic) {}
+				var bakedGfx:FlxGraphic = Paths.cacheBitmap(cacheKey, null, strip, false, cacheKey);
+				if (Paths.isGraphicValid(bakedGfx))
+				{
+					if (!Paths.localTrackedAssets.contains(cacheKey))
+						Paths.localTrackedAssets.push(cacheKey);
+					return bakedGfx;
+				}
+				try { strip.dispose(); } catch (_:Dynamic) {}
+			}
+			else if (loseBmp != null)
+			{
+				try { loseBmp.dispose(); } catch (_:Dynamic) {}
+			}
+		}
+		catch (_:Dynamic) {}
+		#end
+		return null;
+	}
+
 	private var iconOffsets:Array<Float> = [0, 0];
 	private var _inChangeIcon:Bool = false;
 
@@ -322,6 +418,35 @@ class HealthIcon extends FlxSprite
 					var vsSpec:String = backend.VSliceModCompat.resolveVSliceScriptIconSpec(Paths.mods(curMod + '/'), char);
 					if (vsSpec != null && StringTools.startsWith(vsSpec, 'vslice_atlas::'))
 						graphic = resolveVSliceAtlasIconGraphic(vsSpec.substr(14));
+					#if sys
+					if (!Paths.isGraphicValid(graphic) && backend.VSliceModCompat.isActive())
+					{
+						var vsIcon08:String = backend.VSliceModCompat.findInActiveMods('gameplay/characters/' + char + '/icon-' + char + '.png');
+						if (vsIcon08 != null && sys.FileSystem.exists(vsIcon08))
+						{
+							var vsXml08:String = haxe.io.Path.withoutExtension(vsIcon08) + '.xml';
+							if (sys.FileSystem.exists(vsXml08))
+								graphic = resolveVSliceSparrowIconStrip(vsIcon08, vsXml08);
+							if (!Paths.isGraphicValid(graphic))
+							{
+								var dKey08:String = 'vs08_icon::' + vsIcon08;
+								graphic = FlxG.bitmap.get(dKey08);
+								if (!Paths.isGraphicValid(graphic))
+								{
+									try
+									{
+										var bmp08 = openfl.display.BitmapData.fromFile(vsIcon08);
+										if (bmp08 != null)
+											graphic = Paths.cacheBitmap(dKey08, null, bmp08, false, dKey08);
+									}
+									catch (_:Dynamic) {}
+								}
+								if (Paths.isGraphicValid(graphic) && !Paths.localTrackedAssets.contains(dKey08))
+									Paths.localTrackedAssets.push(dKey08);
+							}
+						}
+					}
+					#end
 				}
 				if (!Paths.isGraphicValid(graphic) && backend.CNECompact.isActive() && backend.CNECompact.isCodenameModFolder(curMod))
 				{

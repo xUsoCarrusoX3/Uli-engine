@@ -110,7 +110,7 @@ android {
 				output.outputFileName = "::APP_FILE::-" + variant.buildType.name + "-" + abiFilter + ".apk"
 			} else if (outputFileName != null && outputFileName.endsWith('.apk')) {
 				def baseCode = variant.versionCode
-				output.versionCodeOverride = baseCode * 10 + 9
+				output.versionCodeOverride = baseCode * 10 + 10
 				output.outputFileName = "::APP_FILE::-" + variant.buildType.name + ".apk"
 			}
 		}

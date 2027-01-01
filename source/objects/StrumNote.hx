@@ -8,7 +8,14 @@ import shaders.RGBPalette.RGBShaderReference;
 class StrumNote extends FlxSprite
 {
 	public var rgbShader:RGBShaderReference;
-	public var resetAnim:Float = 0;
+	public var resetAnim(default, set):Float = 0;
+	var _inResetAnimTick:Bool = false;
+	function set_resetAnim(v:Float):Float
+	{
+		if (!_inResetAnimTick && v <= 0 && resetAnim > 0 && states.PlayState.instance != null && states.PlayState.instance.shouldBlockExternalRemoteStrumReset(this))
+			return resetAnim;
+		return resetAnim = v;
+	}
 	private var noteData:Int = 0;
 	public var direction:Float = 90;
 	public var _cachedDirDeg:Float = Math.NaN;
@@ -320,11 +327,15 @@ class StrumNote extends FlxSprite
 
 	override function update(elapsed:Float) {
 		if(resetAnim > 0) {
-			resetAnim -= elapsed;
-			if(resetAnim <= 0) {
-				playAnim('static');
+			var nextReset:Float = resetAnim - elapsed;
+			_inResetAnimTick = true;
+			if(nextReset <= 0) {
+				playAnim('static', true);
 				resetAnim = 0;
+			} else {
+				resetAnim = nextReset;
 			}
+			_inResetAnimTick = false;
 		}
 		if (states.PlayState.instance != null && player != 1 && !states.PlayState.instance.opponentStrums.visible)
 		{
@@ -353,6 +364,8 @@ class StrumNote extends FlxSprite
 	}
 
 	public function playAnim(anim:String, ?force:Bool = false) {
+		if (states.PlayState.instance != null && states.PlayState.instance.shouldBlockExternalRemoteStrumAnim(this, anim, force))
+			return;
 		animation.play(anim, force);
 		if(animation.curAnim != null)
 		{

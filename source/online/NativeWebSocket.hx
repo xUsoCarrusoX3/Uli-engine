@@ -756,7 +756,17 @@ class NativeWebSocket
 				var readsThisTurn = 0;
 				while (sel.read != null && sel.read.length > 0 && !_closing && readsThisTurn < 32)
 				{
-					var n = sock.input.readBytes(ioBuf, 0, ioBuf.length);
+					var n = 0;
+					try
+					{
+						n = sock.input.readBytes(ioBuf, 0, ioBuf.length);
+					}
+					catch (err:haxe.io.Error)
+					{
+						if (err == haxe.io.Error.Blocked)
+							break;
+						throw err;
+					}
 					if (n <= 0) throw new Eof();
 					appendRx(ioBuf, n);
 					readsThisTurn++;

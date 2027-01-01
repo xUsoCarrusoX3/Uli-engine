@@ -187,6 +187,9 @@ class InAppUpdater
 		#elseif (windows || linux)
 		var usePatch:Bool = info.canUseDeltaPatch && info.patchDownloadUrl != null && info.patchDownloadUrl.startsWith('https://');
 		var targetUrl:String = usePatch ? info.patchDownloadUrl : info.directDownloadUrl;
+		var fallbackUrl:String = usePatch ? info.fallbackPatchDownloadUrl : info.fallbackDownloadUrl;
+		var expectedSha256:String = usePatch ? info.patchSha256 : info.downloadSha256;
+		var assetName:String = usePatch ? info.patchAssetName : info.assetName;
 		var expectedSize:Float = usePatch ? info.patchSizeBytes : info.downloadSizeBytes;
 		if (targetUrl == null || !targetUrl.startsWith('https://'))
 		{
@@ -221,9 +224,9 @@ class InAppUpdater
 		Thread.create(function()
 		{
 			#if windows
-			runWindowsUpdateWorker(targetUrl, expectedSize, usePatch);
+			runWindowsUpdateWorker(targetUrl, fallbackUrl, expectedSha256, assetName, expectedSize, usePatch);
 			#else
-			runLinuxUpdateWorker(targetUrl, expectedSize, usePatch);
+			runLinuxUpdateWorker(targetUrl, fallbackUrl, expectedSha256, assetName, expectedSize, usePatch);
 			#end
 		});
 		#end
@@ -604,7 +607,95 @@ class InAppUpdater
 		return {ok: false, error: errTxt.length > 0 ? errTxt : 'tar exited with code $exitCode'};
 	}
 
-	static function runLinuxUpdateWorker(url:String, expectedSize:Float, usePatch:Bool)
+	static function verifyFileSha256(filePath:String, expectedHex:String):Bool
+	{
+		var exp:String = (expectedHex != null) ? expectedHex.trim().toLowerCase() : '';
+		if (exp.length < 64 || !FileSystem.exists(filePath)) return true;
+		var actual:String = '';
+		try
+		{
+			#if linux
+			var p = new Process('sha256sum', [filePath]);
+			var out = p.stdout.readAll().toString().trim();
+			var rc = p.exitCode(true);
+			p.close();
+			if (rc == 0 && out.length >= 64)
+				actual = out.substr(0, 64).toLowerCase();
+			#elseif windows
+			var p = new Process('certutil', ['-hashfile', filePath, 'SHA256']);
+			var out = p.stdout.readAll().toString();
+			var rc = p.exitCode(true);
+			p.close();
+			if (rc == 0)
+			{
+				for (ln in out.split('\n'))
+				{
+					var clean = ln.replace(' ', '').replace('\r', '').trim().toLowerCase();
+					if (clean.length == 64 && ~/^[0-9a-f]{64}$/.match(clean))
+					{
+						actual = clean;
+						break;
+					}
+				}
+			}
+			#end
+		}
+		catch (_:Dynamic) {}
+		if (actual.length < 64)
+		{
+			try
+			{
+				var sz = FileSystem.stat(filePath).size;
+				if (sz > 0 && sz < 134217728)
+					actual = haxe.crypto.Sha256.make(File.getBytes(filePath)).toHex().toLowerCase();
+				else
+					return true;
+			}
+			catch (_:Dynamic) { return true; }
+		}
+		return actual == exp;
+	}
+
+	static function downloadWithMirrors(primaryUrl:String, fallbackUrl:String, destPath:String, expectedSize:Float, expectedSha256:String):{ok:Bool, error:String}
+	{
+		var mirrors:Array<String> = [];
+		if (primaryUrl != null && primaryUrl.trim().startsWith('https://')) mirrors.push(primaryUrl.trim());
+		if (fallbackUrl != null && fallbackUrl.trim().startsWith('https://') && fallbackUrl.trim() != primaryUrl) mirrors.push(fallbackUrl.trim());
+		var lastRes:{ok:Bool, error:String} = {ok: false, error: 'No valid download URL.'};
+		for (idx in 0...mirrors.length)
+		{
+			if (isCancelled()) return {ok: false, error: 'cancelled'};
+			if (idx > 0)
+			{
+				setProgress(p -> {
+					p.phase = 'downloading';
+					p.percent = 0;
+					p.bytesDone = 0;
+					p.speedBps = 0;
+					p.statusText = 'Mirror failed — retrying backup mirror...';
+				});
+			}
+			try { if (FileSystem.exists(destPath)) FileSystem.deleteFile(destPath); } catch (_:Dynamic) {}
+			lastRes = downloadHttpsToFile(mirrors[idx], destPath, expectedSize);
+			if (!lastRes.ok)
+			{
+				if (lastRes.error == 'cancelled') return lastRes;
+				trace('[InAppUpdater] Mirror ${idx + 1} failed: ${lastRes.error}');
+				continue;
+			}
+			if (!verifyFileSha256(destPath, expectedSha256))
+			{
+				try { if (FileSystem.exists(destPath)) FileSystem.deleteFile(destPath); } catch (_:Dynamic) {}
+				lastRes = {ok: false, error: 'SHA-256 verification failed.'};
+				trace('[InAppUpdater] Mirror ${idx + 1} SHA-256 mismatch');
+				continue;
+			}
+			return {ok: true, error: ''};
+		}
+		return lastRes;
+	}
+
+	static function runLinuxUpdateWorker(url:String, fallbackUrl:String, expectedSha256:String, assetName:String, expectedSize:Float, usePatch:Bool)
 	{
 		try
 		{
@@ -618,12 +709,13 @@ class InAppUpdater
 			deleteDirRecursive(stageDir);
 			FileSystem.createDirectory(stageDir);
 
-			var isZipArchive = url.toLowerCase().indexOf('.zip') >= 0;
+			var hintStr = ((assetName != null ? assetName : '') + ' ' + url + ' ' + (fallbackUrl != null ? fallbackUrl : '')).toLowerCase();
+			var isZipArchive = hintStr.indexOf('.zip') >= 0;
 			var archivePath = stageDir + (isZipArchive ? '/update.zip' : '/update.tar.xz');
 			var extractDir = stageDir + '/extracted';
 			FileSystem.createDirectory(extractDir);
 
-			var dl = downloadHttpsToFile(url, archivePath, expectedSize);
+			var dl = downloadWithMirrors(url, fallbackUrl, archivePath, expectedSize, expectedSha256);
 			if (!dl.ok)
 			{
 				deleteDirRecursive(stageDir);
@@ -899,7 +991,7 @@ class InAppUpdater
 		return {ok: false, error: errTxt.length > 0 ? errTxt : 'tar exited with code $exitCode'};
 	}
 
-	static function runWindowsUpdateWorker(url:String, expectedSize:Float, usePatch:Bool)
+	static function runWindowsUpdateWorker(url:String, fallbackUrl:String, expectedSha256:String, assetName:String, expectedSize:Float, usePatch:Bool)
 	{
 		try
 		{
@@ -913,12 +1005,13 @@ class InAppUpdater
 			deleteDirRecursive(stageDir);
 			FileSystem.createDirectory(stageDir);
 
-			var isZipArchive = url.toLowerCase().indexOf('.zip') >= 0;
+			var hintStr = ((assetName != null ? assetName : '') + ' ' + url + ' ' + (fallbackUrl != null ? fallbackUrl : '')).toLowerCase();
+			var isZipArchive = hintStr.indexOf('.zip') >= 0;
 			var archivePath = stageDir + (isZipArchive ? '\\update.zip' : '\\update.tar.xz');
 			var extractDir = stageDir + '\\extracted';
 			FileSystem.createDirectory(extractDir);
 
-			var dl = downloadHttpsToFile(url, archivePath, expectedSize);
+			var dl = downloadWithMirrors(url, fallbackUrl, archivePath, expectedSize, expectedSha256);
 			if (!dl.ok)
 			{
 				deleteDirRecursive(stageDir);

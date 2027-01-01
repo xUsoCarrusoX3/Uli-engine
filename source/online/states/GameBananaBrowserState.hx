@@ -1,14 +1,22 @@
 package online.states;
 
+import backend.ClientPrefs;
 import backend.ModImporter;
 import backend.ui.MiuixUI;
 import backend.ui.MiuixUI.MiuixButton;
 import backend.ui.MiuixUI.MiuixInputField;
+import flixel.FlxCamera;
 import flixel.FlxG;
 import flixel.FlxSprite;
 import flixel.group.FlxGroup;
 import flixel.text.FlxText;
 import flixel.util.FlxColor;
+import haxe.crypto.Sha256;
+import openfl.display.BitmapData;
+import openfl.display.GradientType;
+import openfl.display.Shape;
+import openfl.geom.Matrix;
+import online.OnlineManager;
 import online.OnlineServerInfo;
 import online.OnlineServerInfo.ServerModSource;
 import online.OnlineUiKit;
@@ -18,6 +26,7 @@ import online.mods.GameBananaClient;
 import online.mods.GameBananaClient.GBModSummary;
 import online.substates.ModDownloadFilesSubState;
 import online.substates.OnlineConfirmSubState;
+import online.substates.OnlineUnlockCodeSubState;
 
 using StringTools;
 
@@ -31,12 +40,26 @@ class GameBananaBrowserState extends MusicBeatState
 	var _returnToFreeplay:Bool;
 	var _searchInput:MiuixInputField;
 	var _gridGroup:FlxGroup;
+	var _gridCam:FlxCamera = null;
+	var _gridItems:Array<{obj:flixel.FlxObject, baseY:Float}> = [];
+	var _gridScrollY:Float = 0;
+	var _gridMaxScroll:Float = 0;
+	var _gridDragActive:Bool = false;
+	var _gridDragStartY:Float = 0;
+	var _gridDragStartScroll:Float = 0;
+	var _gridDragMoved:Bool = false;
+	var _iconCache:Map<String, BitmapData> = new Map();
 	var _catBtns:Array<MiuixButton> = [];
 	var _sortBtns:Array<MiuixButton> = [];
+	var _sourceGroup:FlxGroup;
 	var _sourceBtns:Array<MiuixButton> = [];
+	var _sourceBtnMap:Array<Int> = [];
+	var _unlockBtn:MiuixButton = null;
 	var _serverSources:Array<ServerModSource> = [];
 	var _activeServerSourceIdx:Int = -1;
 	var _serverCardMeta:Array<{downloadUrl:String, sha256:String, pageUrl:String}> = [];
+	var _hintTxt:FlxText = null;
+	var _prevOnServerInfoUpdated:Void->Void = null;
 	var _statusTxt:FlxText;
 	var _pageTxt:FlxText;
 	var _prevBtn:MiuixButton;
@@ -74,6 +97,160 @@ class GameBananaBrowserState extends MusicBeatState
 		return sp;
 	}
 
+	static inline function iconSegDist(px:Float, py:Float, ax:Float, ay:Float, bx:Float, by:Float):Float
+	{
+		var vx = bx - ax;
+		var vy = by - ay;
+		var wx = px - ax;
+		var wy = py - ay;
+		var denom = vx * vx + vy * vy;
+		var t = denom > 0.0001 ? Math.max(0.0, Math.min(1.0, (wx * vx + wy * vy) / denom)) : 0.0;
+		var dx = px - (ax + vx * t);
+		var dy = py - (ay + vy * t);
+		return Math.sqrt(dx * dx + dy * dy);
+	}
+
+	function getDownloadIconBmp(col:Int = 0xFFFFFF, size:Int = 16):BitmapData
+	{
+		var key = 'dl_' + StringTools.hex(col, 6) + '_' + size;
+		if (_iconCache.exists(key)) return _iconCache.get(key);
+		var pw = size * 2;
+		var bmp = new BitmapData(pw, pw, true, 0x00000000);
+		var s = pw / 16.0;
+		var strokeHalf = 1.08 * s;
+		var r0 = (col >> 16) & 0xFF;
+		var g0 = (col >> 8) & 0xFF;
+		var b0 = col & 0xFF;
+		bmp.lock();
+		for (py in 0...pw)
+		{
+			for (px in 0...pw)
+			{
+				var x = px + 0.5;
+				var y = py + 0.5;
+				var d = Math.min(
+					iconSegDist(x, y, 8.0 * s, 2.2 * s, 8.0 * s, 10.1 * s),
+					Math.min(
+						iconSegDist(x, y, 4.7 * s, 7.1 * s, 8.0 * s, 10.4 * s),
+						Math.min(
+							iconSegDist(x, y, 8.0 * s, 10.4 * s, 11.3 * s, 7.1 * s),
+							Math.min(
+								iconSegDist(x, y, 2.6 * s, 10.8 * s, 2.6 * s, 13.0 * s),
+								Math.min(
+									iconSegDist(x, y, 2.6 * s, 13.0 * s, 13.4 * s, 13.0 * s),
+									iconSegDist(x, y, 13.4 * s, 13.0 * s, 13.4 * s, 10.8 * s)
+								)
+							)
+						)
+					)
+				);
+				var cov = Math.max(0.0, Math.min(1.0, strokeHalf - d + 0.5));
+				if (cov > 0.004)
+					bmp.setPixel32(px, py, (Std.int(Math.min(255, Math.round(cov * 255))) << 24) | (r0 << 16) | (g0 << 8) | b0);
+			}
+		}
+		bmp.unlock();
+		_iconCache.set(key, bmp);
+		return bmp;
+	}
+
+	function getHeartIconBmp(col:Int = 0xFB7185, size:Int = 16):BitmapData
+	{
+		var key = 'hf_' + StringTools.hex(col, 6) + '_' + size;
+		if (_iconCache.exists(key)) return _iconCache.get(key);
+		var pw = size * 2;
+		var bmp = new BitmapData(pw, pw, true, 0x00000000);
+		var r0 = (col >> 16) & 0xFF;
+		var g0 = (col >> 8) & 0xFF;
+		var b0 = col & 0xFF;
+		// Implicit heart SDF supersampled 2x2 per pixel for smooth anti-aliased edges on Linux & Android
+		bmp.lock();
+		for (py in 0...pw)
+		{
+			for (px in 0...pw)
+			{
+				var inside = 0;
+				for (sy in 0...2)
+				{
+					for (sx in 0...2)
+					{
+						var u = ((px + (sx + 0.5) * 0.5) / pw - 0.5) * 2.55;
+						var v = (0.47 - (py + (sy + 0.5) * 0.5) / pw) * 2.65;
+						var t = u * u + v * v - 1.0;
+						if (t * t * t - u * u * v * v * v <= 0.0)
+							inside++;
+					}
+				}
+				if (inside > 0)
+				{
+					var ai = Std.int(Math.round((inside / 4.0) * 255));
+					bmp.setPixel32(px, py, (ai << 24) | (r0 << 16) | (g0 << 8) | b0);
+				}
+			}
+		}
+		bmp.unlock();
+		_iconCache.set(key, bmp);
+		return bmp;
+	}
+
+	function makeRoundedThumbBitmap(src:BitmapData, targetW:Int, targetH:Int, topRadius:Float = 17, fadeToCol:Int = 0x161B26):BitmapData
+	{
+		var out = new BitmapData(targetW, targetH, true, 0x00000000);
+		var sh = new Shape();
+		if (src != null && src.width > 0 && src.height > 0)
+		{
+			var sc = Math.max(targetW / src.width, targetH / src.height);
+			var dw = src.width * sc;
+			var dh = src.height * sc;
+			var mat = new Matrix();
+			mat.scale(sc, sc);
+			mat.translate((targetW - dw) * 0.5, (targetH - dh) * 0.5);
+			sh.graphics.beginBitmapFill(src, mat, false, true);
+		}
+		else
+		{
+			sh.graphics.beginFill(MiuixUI.isDarkMode ? 0x1F2636 : 0xDFE5EE, 1.0);
+		}
+		sh.graphics.drawRoundRectComplex(0, 0, targetW, targetH, topRadius, topRadius, 0, 0);
+		sh.graphics.endFill();
+
+		// Subtle bottom vignette so artwork blends smoothly into the frosted glass card body
+		var gm = new Matrix();
+		gm.createGradientBox(targetW, targetH * 0.48, Math.PI * 0.5, 0, targetH * 0.52);
+		sh.graphics.beginGradientFill(GradientType.LINEAR, [fadeToCol, fadeToCol], [0.0, MiuixUI.isDarkMode ? 0.85 : 0.45], [0, 255], gm);
+		sh.graphics.drawRect(0, targetH * 0.52, targetW, targetH * 0.48);
+		sh.graphics.endFill();
+
+		out.draw(sh, null, null, null, null, true);
+		return out;
+	}
+
+	static inline final GRID_TOP_Y:Float = 166;
+	static inline final GRID_BOT_PAD:Float = 62;
+
+	function isPointInGridViewport(screenX:Float, screenY:Float):Bool
+	{
+		return screenY >= GRID_TOP_Y && screenY <= FlxG.height - GRID_BOT_PAD && screenX >= 0 && screenX <= FlxG.width;
+	}
+
+	function addGridItem(obj:flixel.FlxObject, baseY:Float)
+	{
+		if (_gridCam != null) obj.cameras = [_gridCam];
+		_gridGroup.add(obj);
+		_gridItems.push({obj: obj, baseY: baseY});
+	}
+
+	function applyGridScroll(newY:Float)
+	{
+		var clamped = Math.max(0.0, Math.min(_gridMaxScroll, newY));
+		_gridScrollY = clamped;
+		for (entry in _gridItems)
+		{
+			if (entry != null && entry.obj != null && entry.obj.exists)
+				entry.obj.y = entry.baseY - _gridScrollY;
+		}
+	}
+
 	override function create()
 	{
 		super.create();
@@ -91,120 +268,79 @@ class GameBananaBrowserState extends MusicBeatState
 		add(OnlineUiKit.makeGlowOrb(FlxG.width - 360, FlxG.height - 320, 480, 0xFF8B5CF6, 0.14, null));
 
 		// Top frosted Miuix glass header
-		var hdrTint = MiuixUI.isDarkMode ? 0xB0161B26 : 0xCCFFFFFF;
-		var rimCol = MiuixUI.isDarkMode ? 0x34FFFFFF : 0x26000000;
-		add(makeFrostedRect(20, 14, FlxG.width - 40, 48, 16, hdrTint, rimCol));
+		var hdrTint = MiuixUI.isDarkMode ? 0xB4151B28 : 0xD2FFFFFF;
+		var rimCol = MiuixUI.isDarkMode ? 0x36FFFFFF : 0x26000000;
+		add(makeFrostedRect(20, 12, FlxG.width - 40, 50, 18, hdrTint, rimCol));
 
 		add(new MiuixButton(
-			30, 22, 78, 32,
-			'Back',
+			30, 20, 88, 34,
+			'← Back',
 			goBack,
-			MiuixUI.isDarkMode ? 0x30FFFFFF : 0x18000000,
-			MiuixUI.isDarkMode ? 0x48FFFFFF : 0x2A000000,
-			MiuixUI.COL_ON_SURFACE, 10, 12
+			MiuixUI.isDarkMode ? 0x2BFFFFFF : 0x16000000,
+			MiuixUI.isDarkMode ? 0x45FFFFFF : 0x28000000,
+			MiuixUI.COL_ON_SURFACE, 17, 13
 		));
 
-		add(MiuixUI.makeText(124, 26, 260, 'Downloader', 18, MiuixUI.COL_ON_SURFACE, true, LEFT));
-		_serverSources = OnlineServerInfo.getModSources();
-		if (_serverSources.length > 0)
-		{
-			var sxTab:Float = 248;
-			var gbBtn = new MiuixButton(
-				sxTab, 23, 98, 30,
-				'GameBanana',
-				function() {
-					_activeServerSourceIdx = -1;
-					_page = 1;
-					refreshFilterStyles();
-					fetchPage();
-				},
-				MiuixUI.isDarkMode ? 0x2CFFFFFF : 0x18000000,
-				MiuixUI.COL_PRIMARY,
-				MiuixUI.COL_ON_SURFACE, 9, 10
-			);
-			_sourceBtns.push(gbBtn);
-			add(gbBtn);
-			sxTab += 104;
-			for (si in 0..._serverSources.length)
-			{
-				if (sxTab > FlxG.width - 240) break;
-				var src = _serverSources[si];
-				if (src.replaceDefault && _activeServerSourceIdx < 0)
-					_activeServerSourceIdx = si;
-				var sbw = Std.int(Math.min(130, Math.max(66, src.label.length * 8 + 22)));
-				var capSi = si;
-				var srcBtn = new MiuixButton(
-					sxTab, 23, sbw, 30,
-					src.label,
-					function() {
-						_activeServerSourceIdx = capSi;
-						_page = 1;
-						refreshFilterStyles();
-						fetchPage();
-					},
-					MiuixUI.isDarkMode ? 0x2CFFFFFF : 0x18000000,
-					MiuixUI.COL_PRIMARY,
-					MiuixUI.COL_ON_SURFACE, 9, 10
-				);
-				_sourceBtns.push(srcBtn);
-				add(srcBtn);
-				sxTab += sbw + 6;
-			}
-			_activeBadgeTxt = MiuixUI.makeText(FlxG.width - 280, 30, 150, '', 11, MiuixUI.COL_PRIMARY, true, RIGHT);
-			add(_activeBadgeTxt);
-		}
-		else
-		{
-			_activeBadgeTxt = MiuixUI.makeText(260, 30, 280, '', 11, MiuixUI.COL_PRIMARY, true, LEFT);
-			add(_activeBadgeTxt);
-		}
+		add(MiuixUI.makeText(132, 24, 150, 'Downloader', 19, MiuixUI.COL_ON_SURFACE, true, LEFT));
+		_sourceGroup = new FlxGroup();
+		add(_sourceGroup);
+		_activeBadgeTxt = MiuixUI.makeText(FlxG.width - 280, 28, 150, '', 11, MiuixUI.COL_PRIMARY, true, RIGHT);
+		add(_activeBadgeTxt);
+		_hintTxt = MiuixUI.makeText(FlxG.width - 480, 28, 346, 'Paste a mod URL or Drive file/folder link', 11, MiuixUI.COL_SUMMARY, false, RIGHT);
+		add(_hintTxt);
 
 		// Header page arrows (clean replacement for removed Q/E hotkeys)
 		_headerPrevBtn = new MiuixButton(
-			FlxG.width - 118, 22, 36, 32,
+			FlxG.width - 118, 20, 38, 34,
 			'<',
 			function() { if (!_loading && _page > 1) { _page--; fetchPage(); } },
 			MiuixUI.isDarkMode ? 0x28FFFFFF : 0x18000000,
 			MiuixUI.COL_PRIMARY,
-			MiuixUI.COL_ON_SURFACE, 10, 14
+			MiuixUI.COL_ON_SURFACE, 17, 15
 		);
 		add(_headerPrevBtn);
 
 		_headerNextBtn = new MiuixButton(
-			FlxG.width - 74, 22, 36, 32,
+			FlxG.width - 72, 20, 38, 34,
 			'>',
 			function() { if (!_loading) { _page++; fetchPage(); } },
 			MiuixUI.isDarkMode ? 0x28FFFFFF : 0x18000000,
 			MiuixUI.COL_PRIMARY,
-			MiuixUI.COL_ON_SURFACE, 10, 14
+			MiuixUI.COL_ON_SURFACE, 17, 15
 		);
 		add(_headerNextBtn);
 
-		if (_serverSources.length == 0)
-			add(MiuixUI.makeText(FlxG.width - 470, 30, 338, 'Paste a mod URL or Drive file/folder link', 11, MiuixUI.COL_SUMMARY, false, RIGHT));
+		rebuildSourceTabs();
+		_prevOnServerInfoUpdated = OnlineServerInfo.onUpdated;
+		OnlineServerInfo.onUpdated = function() {
+			if (_prevOnServerInfoUpdated != null) _prevOnServerInfoUpdated();
+			if (!_destroyed) rebuildSourceTabs();
+		};
+		if (!OnlineManager.isLanMode && OnlineServerInfo.current == null && (OnlineServerInfo.liveModSources == null || OnlineServerInfo.liveModSources.length == 0))
+			OnlineServerInfo.fetchAsync(OnlineManager.getConnectedHttpBaseUrl());
 
 		// Search row
-		_searchInput = new MiuixInputField(20, 72, FlxG.width - 160, 40, '', 'Search mods, or paste a mod / Google Drive file or folder...', 13);
+		_searchInput = new MiuixInputField(20, 70, FlxG.width - 158, 42, '', 'Search mods, or paste a mod / Google Drive file or folder...', 13);
 		_searchInput.onSubmit = function() triggerSearch(true);
 		add(_searchInput);
 
 		add(new MiuixButton(
-			FlxG.width - 130, 72, 110, 40,
+			FlxG.width - 128, 70, 108, 42,
 			'Search',
 			function() triggerSearch(true),
-			MiuixUI.COL_PRIMARY, MiuixUI.COL_PRIMARY_HOVER, FlxColor.WHITE, 12, 13
+			MiuixUI.COL_PRIMARY, MiuixUI.COL_PRIMARY_HOVER, FlxColor.WHITE, 16, 13
 		));
 
-		// Filter strip
+		// Filter strip (larger pill chips for PC & touch)
 		var fx:Float = 20;
 		var fy:Float = 122;
 		for (i in 0...GameBananaClient.CATEGORIES.length)
 		{
 			var cat = GameBananaClient.CATEGORIES[i];
-			var bw = Math.max(60, cat.label.length * 8 + 22);
+			var bw = Math.max(66, cat.label.length * 8.4 + 26);
 			var idx = i;
 			var btn = new MiuixButton(
-				fx, fy, Std.int(bw), 30,
+				fx, fy, Std.int(bw), 34,
 				cat.label,
 				function() {
 					_catIdx = idx;
@@ -215,11 +351,11 @@ class GameBananaBrowserState extends MusicBeatState
 					fetchPage();
 				},
 				MiuixUI.isDarkMode ? 0x8A1A202E : 0xB8FFFFFF,
-				MiuixUI.COL_CARD_HOVER, MiuixUI.COL_SUMMARY, 10, 11
+				MiuixUI.COL_CARD_HOVER, MiuixUI.COL_SUMMARY, 17, 12
 			);
 			_catBtns.push(btn);
 			add(btn);
-			fx += bw + 6;
+			fx += bw + 7;
 		}
 
 		// Sort buttons aligned right
@@ -228,11 +364,11 @@ class GameBananaBrowserState extends MusicBeatState
 		while (iSort >= 0)
 		{
 			var sInfo = GameBananaClient.SORTS[iSort];
-			var sbw = 78;
+			var sbw = 84;
 			sx -= sbw;
 			var sIdx = iSort;
 			var sBtn = new MiuixButton(
-				sx, fy, sbw, 30,
+				sx, fy, sbw, 34,
 				sInfo.label,
 				function() {
 					_sortIdx = sIdx;
@@ -242,51 +378,221 @@ class GameBananaBrowserState extends MusicBeatState
 					fetchPage();
 				},
 				MiuixUI.isDarkMode ? 0x8A1A202E : 0xB8FFFFFF,
-				MiuixUI.COL_CARD_HOVER, MiuixUI.COL_SUMMARY, 10, 11
+				MiuixUI.COL_CARD_HOVER, MiuixUI.COL_SUMMARY, 17, 12
 			);
 			_sortBtns.insert(0, sBtn);
 			add(sBtn);
-			sx -= 6;
+			sx -= 7;
 			iSort--;
 		}
 		refreshFilterStyles();
 
-		_statusTxt = MiuixUI.makeText(24, 158, FlxG.width - 48, 'Loading catalog...', 12, MiuixUI.COL_SUMMARY, false, LEFT);
-		add(_statusTxt);
+		// Clipped sub-viewport camera for smooth card scrolling under frosted header & footer
+		var gridH = Std.int(FlxG.height - GRID_TOP_Y - GRID_BOT_PAD);
+		_gridCam = new FlxCamera(0, Std.int(GRID_TOP_Y), FlxG.width, gridH, 1.0);
+		_gridCam.bgColor = 0x00000000;
+		FlxG.cameras.add(_gridCam, false);
 
 		_gridGroup = new FlxGroup();
 		add(_gridGroup);
 
-		// Frosted footer pagination (click / arrows / Tab, no Q/E)
-		add(makeFrostedRect(20, FlxG.height - 54, FlxG.width - 40, 42, 14, hdrTint, rimCol));
+		// Frosted floating footer pagination dock
+		var dockW = 312;
+		var dockX = (FlxG.width - dockW) * 0.5;
+		add(makeFrostedRect(dockX, FlxG.height - 54, dockW, 44, 22, hdrTint, rimCol));
 		_prevBtn = new MiuixButton(
-			32, FlxG.height - 47, 114, 28,
-			'< Prev (Q)',
+			dockX + 8, FlxG.height - 48, 92, 32,
+			'← Prev',
 			function() { if (!_loading && _page > 1) { _page--; fetchPage(); } },
-			MiuixUI.isDarkMode ? 0x2CFFFFFF : 0x18000000,
+			MiuixUI.isDarkMode ? 0x26FFFFFF : 0x16000000,
 			MiuixUI.COL_PRIMARY,
-			MiuixUI.COL_ON_SURFACE, 9, 11
+			MiuixUI.COL_ON_SURFACE, 16, 12
 		);
 		add(_prevBtn);
 
-		_pageTxt = MiuixUI.makeText(FlxG.width * 0.5 - 80, FlxG.height - 42, 160, 'Page 1', 12, MiuixUI.COL_ON_SURFACE, true, CENTER);
+		_pageTxt = MiuixUI.makeText(dockX + 100, FlxG.height - 42, dockW - 200, 'Page 1', 12, MiuixUI.COL_ON_SURFACE, true, CENTER);
 		add(_pageTxt);
 
 		_nextBtn = new MiuixButton(
-			FlxG.width - 146, FlxG.height - 47, 114, 28,
-			'Next (E) >',
+			dockX + dockW - 100, FlxG.height - 48, 92, 32,
+			'Next →',
 			function() { if (!_loading) { _page++; fetchPage(); } },
-			MiuixUI.isDarkMode ? 0x2CFFFFFF : 0x18000000,
+			MiuixUI.isDarkMode ? 0x26FFFFFF : 0x16000000,
 			MiuixUI.COL_PRIMARY,
-			MiuixUI.COL_ON_SURFACE, 9, 11
+			MiuixUI.COL_ON_SURFACE, 16, 12
 		);
 		add(_nextBtn);
 
-		_toastTxt = MiuixUI.makeText(154, FlxG.height - 42, 420, '', 11, MiuixUI.COL_SUCCESS, true, LEFT);
+		_statusTxt = MiuixUI.makeText(24, FlxG.height - 40, Std.int(dockX - 36), 'Loading catalog...', 11, MiuixUI.COL_SUMMARY, false, LEFT);
+		add(_statusTxt);
+
+		_toastTxt = MiuixUI.makeText(Std.int(dockX + dockW + 14), FlxG.height - 40, Std.int(FlxG.width - dockX - dockW - 34), '', 11, MiuixUI.COL_SUCCESS, true, RIGHT);
 		add(_toastTxt);
 
 		if (_activeServerSourceIdx >= 0) refreshFilterStyles();
 		triggerSearch(true);
+	}
+
+	function isSourceVisible(src:ServerModSource):Bool
+	{
+		if (src == null) return false;
+		if (src.unlockHash == null || src.unlockHash.length == 0) return true;
+		return ClientPrefs.isModSourceUnlocked(src.id);
+	}
+
+	function openExternalSource(src:ServerModSource)
+	{
+		if (src == null) return;
+		var targetUrl = GameBananaClient.sanitizeExternalMirrorUrl(src.searchUrl);
+		if (targetUrl.length == 0)
+		{
+			if (_toastTxt != null) { _toastTxt.text = 'Invalid external site URL.'; _toastTimer = 4.0; }
+			return;
+		}
+		var baseWarn = (src.warning != null && src.warning.trim().length > 0)
+			? src.warning.trim()
+			: 'You are about to open an external website in an isolated window. Downloads will import into mods/ automatically.';
+		var body = baseWarn + '\n\n' + targetUrl;
+		openSubState(new OnlineConfirmSubState(
+			src.label + ' (External Site)',
+			body,
+			'OK',
+			function(ok:Bool) {
+				if (!ok || _destroyed) return;
+				openSubState(new ModDownloadFilesSubState(0, src.label, targetUrl, onModInstalled, null, targetUrl, src.saveUrlContains != null ? src.saveUrlContains : ''));
+			},
+			'Cancel',
+			true
+		));
+	}
+
+	function openUnlockDialog()
+	{
+		openSubState(new OnlineUnlockCodeSubState(
+			'Unlock',
+			'Enter a code to unlock a server repository.',
+			function(rawCode:String):String {
+				var norm = rawCode.trim().toLowerCase();
+				var digest = Sha256.encode(norm);
+				var unlockedNames:Array<String> = [];
+				for (src in _serverSources)
+				{
+					if (src == null || src.unlockHash == null || src.unlockHash.length != 64) continue;
+					if (src.unlockHash == digest)
+					{
+						ClientPrefs.unlockModSource(src.id);
+						unlockedNames.push(src.label);
+					}
+				}
+				if (unlockedNames.length == 0)
+					return 'Invalid code.';
+				rebuildSourceTabs();
+				if (!_destroyed && _toastTxt != null)
+				{
+					_toastTxt.text = 'Unlocked: ' + unlockedNames.join(', ');
+					_toastTimer = 4.5;
+				}
+				return '';
+			}
+		));
+	}
+
+	function rebuildSourceTabs()
+	{
+		if (_sourceGroup == null) return;
+		var members = _sourceGroup.members;
+		if (members != null)
+		{
+			for (i in 0...members.length)
+				if (members[i] != null) try { members[i].destroy(); } catch (_:Dynamic) {}
+		}
+		_sourceGroup.clear();
+		_sourceBtns = [];
+		_sourceBtnMap = [];
+		_unlockBtn = null;
+
+		_serverSources = OnlineServerInfo.getModSources();
+		if (_activeServerSourceIdx >= _serverSources.length || (_activeServerSourceIdx >= 0 && !isSourceVisible(_serverSources[_activeServerSourceIdx])))
+			_activeServerSourceIdx = -1;
+
+		var hasLocked = false;
+		var hasVisible = false;
+		for (src in _serverSources)
+		{
+			if (isSourceVisible(src)) hasVisible = true;
+			else hasLocked = true;
+		}
+		if (_hintTxt != null) _hintTxt.visible = (!hasVisible && !hasLocked);
+
+		if (hasVisible || hasLocked)
+		{
+			var sxTab:Float = 256;
+			var gbBtn = new MiuixButton(
+				sxTab, 21, 108, 32,
+				'GameBanana',
+				function() {
+					_activeServerSourceIdx = -1;
+					_page = 1;
+					refreshFilterStyles();
+					fetchPage();
+				},
+				MiuixUI.isDarkMode ? 0x2CFFFFFF : 0x18000000,
+				MiuixUI.COL_PRIMARY,
+				MiuixUI.COL_ON_SURFACE, 16, 11
+			);
+			_sourceBtns.push(gbBtn);
+			_sourceBtnMap.push(-1);
+			_sourceGroup.add(gbBtn);
+			sxTab += 115;
+
+			for (si in 0..._serverSources.length)
+			{
+				var src = _serverSources[si];
+				if (!isSourceVisible(src)) continue;
+				if (sxTab > FlxG.width - 310) break;
+				if (src.replaceDefault && src.kind != 'external_site' && _activeServerSourceIdx < 0)
+					_activeServerSourceIdx = si;
+				var sbw = Std.int(Math.min(136, Math.max(72, src.label.length * 8.4 + 26)));
+				var capSi = si;
+				var capSrc = src;
+				var srcBtn = new MiuixButton(
+					sxTab, 21, sbw, 32,
+					src.label,
+					function() {
+						if (capSrc.kind == 'external_site')
+						{
+							openExternalSource(capSrc);
+							return;
+						}
+						_activeServerSourceIdx = capSi;
+						_page = 1;
+						refreshFilterStyles();
+						fetchPage();
+					},
+					MiuixUI.isDarkMode ? 0x2CFFFFFF : 0x18000000,
+					MiuixUI.COL_PRIMARY,
+					MiuixUI.COL_ON_SURFACE, 16, 11
+				);
+				_sourceBtns.push(srcBtn);
+				_sourceBtnMap.push(si);
+				_sourceGroup.add(srcBtn);
+				sxTab += sbw + 7;
+			}
+
+			if (hasLocked && sxTab <= FlxG.width - 280)
+			{
+				_unlockBtn = new MiuixButton(
+					sxTab, 21, 82, 32,
+					'Unlock',
+					openUnlockDialog,
+					MiuixUI.isDarkMode ? 0x2CFFFFFF : 0x18000000,
+					MiuixUI.COL_PRIMARY,
+					MiuixUI.COL_ON_SURFACE, 16, 11
+				);
+				_sourceGroup.add(_unlockBtn);
+			}
+		}
+		refreshFilterStyles();
 	}
 
 	function refreshFilterStyles()
@@ -294,7 +600,8 @@ class GameBananaBrowserState extends MusicBeatState
 		var inServerSrc = (_activeServerSourceIdx >= 0 && _activeServerSourceIdx < _serverSources.length);
 		for (i in 0..._sourceBtns.length)
 		{
-			var act = (i == 0 ? !inServerSrc : (i - 1) == _activeServerSourceIdx);
+			var mappedIdx = (i < _sourceBtnMap.length) ? _sourceBtnMap[i] : -1;
+			var act = (mappedIdx == -1 ? !inServerSrc : mappedIdx == _activeServerSourceIdx);
 			_sourceBtns[i].setColors(
 				act ? 0xFF277AF7 : (MiuixUI.isDarkMode ? 0x28FFFFFF : 0x18000000),
 				act ? MiuixUI.COL_PRIMARY_HOVER : MiuixUI.COL_CARD_HOVER,
@@ -388,6 +695,7 @@ class GameBananaBrowserState extends MusicBeatState
 			return;
 		}
 		if (resetPage) _page = 1;
+		refreshFilterStyles();
 		fetchPage();
 	}
 
@@ -465,6 +773,9 @@ class GameBananaBrowserState extends MusicBeatState
 
 	function destroyGrid()
 	{
+		_gridItems = [];
+		_gridScrollY = 0;
+		_gridMaxScroll = 0;
 		if (_gridGroup == null) return;
 		var members = _gridGroup.members;
 		if (members != null)
@@ -482,16 +793,29 @@ class GameBananaBrowserState extends MusicBeatState
 	function rebuildGrid()
 	{
 		destroyGrid();
-		var cols = 5;
-		var gapX = 12;
-		var gapY = 12;
+		// Concept B: spacious 4-column Miuix frosted-glass grid with split Download + Heart row
+		var cols = 4;
+		var gapX = 14;
+		var gapY = 14;
 		var padX = 20;
-		var topY:Float = 178;
+		var topY:Float = 4;
 		var availW = FlxG.width - padX * 2;
 		var cardW = Std.int((availW - gapX * (cols - 1)) / cols);
 		var cardH = 232;
-		var cardTint = MiuixUI.isDarkMode ? 0xA8161B26 : 0xCCFFFFFF;
-		var rimCol = MiuixUI.isDarkMode ? 0x2CFFFFFF : 0x22000000;
+		var cardRadius:Float = 18;
+		var isDark = MiuixUI.isDarkMode;
+		var cardTint = isDark ? 0xB2151B28 : 0xD8FFFFFF;
+		var rimCol = isDark ? 0x32FFFFFF : 0x22000000;
+		var thumbFadeCol = isDark ? 0x151B28 : 0xFFFFFF;
+		var thumbW = cardW - 2;
+		var thumbH = 128;
+		var dlIconBmp = getDownloadIconBmp(0xFFFFFF, 16);
+		var heartIconBmp = getHeartIconBmp(0xFB7185, 15);
+
+		var totalRows = Std.int(Math.ceil(_mods.length / cols));
+		var contentH = topY + totalRows * cardH + Math.max(0, totalRows - 1) * gapY + 8;
+		var viewH = FlxG.height - GRID_TOP_Y - GRID_BOT_PAD;
+		_gridMaxScroll = Math.max(0.0, contentH - viewH);
 
 		for (i in 0..._mods.length)
 		{
@@ -501,55 +825,71 @@ class GameBananaBrowserState extends MusicBeatState
 			var cx:Float = padX + col * (cardW + gapX);
 			var cy:Float = topY + row * (cardH + gapY);
 
-			_gridGroup.add(makeFrostedRect(cx, cy, cardW, cardH, 14, cardTint, rimCol));
+			var cardBg = makeFrostedRect(cx, cy, cardW, cardH, cardRadius, cardTint, rimCol);
+			addGridItem(cardBg, cy);
 
-			var thumbW = cardW - 14;
-			var thumbH = 118;
-			var thumb = new FlxSprite(cx + 7, cy + 7).makeGraphic(thumbW, thumbH, MiuixUI.isDarkMode ? 0x9923293A : 0xFFDFE5EE);
+			var thumb = new FlxSprite(cx + 1, cy + 1);
+			thumb.loadGraphic(makeRoundedThumbBitmap(null, thumbW, thumbH, cardRadius - 1, thumbFadeCol));
 			thumb.antialiasing = true;
-			_gridGroup.add(thumb);
+			thumb.scrollFactor.set();
+			addGridItem(thumb, cy + 1);
 
 			if (mod.thumbUrl != null && mod.thumbUrl.length > 0)
 			{
 				var capThumb = thumb;
 				var capW = thumbW;
 				var capH = thumbH;
+				var capRad = cardRadius - 1;
+				var capFade = thumbFadeCol;
 				GameBananaClient.loadThumb(mod.thumbUrl, function(bmp) {
 					if (_destroyed || capThumb == null || !capThumb.exists || bmp == null) return;
 					try
 					{
-						capThumb.loadGraphic(bmp);
-						var sx = capW / bmp.width;
-						var sy = capH / bmp.height;
-						var sc = Math.min(sx, sy);
-						capThumb.scale.set(sc, sc);
+						var rounded = makeRoundedThumbBitmap(bmp, capW, capH, capRad, capFade);
+						capThumb.loadGraphic(rounded);
 						capThumb.updateHitbox();
-						capThumb.setPosition(cx + 7 + (capW - capThumb.width) * 0.5, cy + 7 + (capH - capThumb.height) * 0.5);
 					}
 					catch (_:Dynamic) {}
 				});
 			}
 
 			var nameStr = mod.name.length > 34 ? (mod.name.substr(0, 32) + '..') : mod.name;
-			_gridGroup.add(MiuixUI.makeText(cx + 10, cy + 132, cardW - 20, nameStr, 12, MiuixUI.COL_ON_SURFACE, true, LEFT));
+			var titleTxt = MiuixUI.makeText(cx + 12, cy + 135, cardW - 24, nameStr, 13, MiuixUI.COL_ON_SURFACE, true, LEFT);
+			addGridItem(titleTxt, cy + 135);
 
 			var catLabel = mod.category.length > 0 ? mod.category : 'Mod';
-			if (mod.version.length > 0) catLabel += ' · v${mod.version}';
-			_gridGroup.add(MiuixUI.makeText(cx + 10, cy + 166, cardW - 20, catLabel, 10, MiuixUI.COL_SUMMARY, false, LEFT));
+			if (mod.version.length > 0)
+			{
+				var cleanVer = mod.version.trim();
+				if (cleanVer.toLowerCase().startsWith('v')) cleanVer = cleanVer.substr(1);
+				if (cleanVer.length > 0) catLabel += ' · v$cleanVer';
+			}
+			var metaTxt = MiuixUI.makeText(cx + 12, cy + 157, cardW - 24, catLabel, 10, MiuixUI.COL_SUMMARY, false, LEFT);
+			addGridItem(metaTxt, cy + 157);
 
-			var likesTxt = mod.likes > 0 ? ('${mod.likes} likes') : '';
-			if (likesTxt.length > 0)
-				_gridGroup.add(MiuixUI.makeText(cx + 10, cy + 182, cardW - 20, likesTxt, 10, MiuixUI.COL_SUMMARY, false, LEFT));
+			// Action row: primary Download pill + read-only likes badge (only when mod has likes)
+			var rowY = cy + cardH - 48;
+			var rowH = 38;
+			var btnGap = 8;
+			var hasLikes = mod.likes > 0;
+			var likesStr = hasLikes ? Std.string(mod.likes) : '';
+			var likesW = hasLikes ? Std.int(Math.max(66, Math.min(84, 34 + likesStr.length * 9))) : 0;
+			var dlW = hasLikes ? (cardW - 20 - likesW - btnGap) : (cardW - 20);
+			var dlX = cx + 10;
+			var likesX = dlX + dlW + btnGap;
 
 			var capMod = mod;
 			var metaIdx = i;
 			var isServerSrc = (_activeServerSourceIdx >= 0 && metaIdx < _serverCardMeta.length);
 			var sMeta = isServerSrc ? _serverCardMeta[metaIdx] : null;
-			var btnLbl = isServerSrc ? (sMeta.downloadUrl.length > 0 ? 'Install' : 'Open Link') : 'Get Files';
-			_gridGroup.add(new MiuixButton(
-				cx + 8, cy + cardH - 36, cardW - 16, 28,
-				btnLbl,
+			var btnLbl = isServerSrc ? (sMeta.downloadUrl.length > 0 ? 'Install' : 'Open') : 'Download';
+
+			var dlBtn = new MiuixButton(
+				dlX, rowY, dlW, rowH,
+				'    ' + btnLbl,
 				function() {
+					var ptr = MiuixUI.getPointerPos();
+					if (!isPointInGridViewport(ptr.x, ptr.y) || _gridDragMoved) return;
 					if (isServerSrc && sMeta != null)
 					{
 						if (sMeta.downloadUrl.length > 0)
@@ -582,9 +922,41 @@ class GameBananaBrowserState extends MusicBeatState
 						openSubState(new ModDownloadFilesSubState(capMod.id, capMod.name, capMod.profileUrl, onModInstalled));
 					}
 				},
-				MiuixUI.COL_PRIMARY, MiuixUI.COL_PRIMARY_HOVER, FlxColor.WHITE, 9, 11
-			));
+				MiuixUI.COL_PRIMARY, MiuixUI.COL_PRIMARY_HOVER, FlxColor.WHITE, 14, 13, _gridCam
+			);
+			addGridItem(dlBtn, rowY);
+
+			var dlIconShift:Float = btnLbl.length * 3.8 + 14.0;
+			var dlIcon = new FlxSprite(dlX + (dlW * 0.5) - dlIconShift, rowY + (rowH - 16) * 0.5);
+			dlIcon.loadGraphic(dlIconBmp);
+			dlIcon.setGraphicSize(16, 16);
+			dlIcon.updateHitbox();
+			dlIcon.antialiasing = true;
+			dlIcon.scrollFactor.set();
+			addGridItem(dlIcon, rowY + (rowH - 16) * 0.5);
+
+			if (hasLikes)
+			{
+				var likesBg = makeFrostedRect(likesX, rowY, likesW, rowH, 14, isDark ? 0x22FFFFFF : 0x14000000, isDark ? 0x2EFFFFFF : 0x1E000000);
+				addGridItem(likesBg, rowY);
+
+				var textW = likesStr.length * 8.0;
+				var groupW = 15.0 + 6.0 + textW;
+				var startX = likesX + (likesW - groupW) * 0.5;
+
+				var heartIconSpr = new FlxSprite(startX, rowY + (rowH - 15) * 0.5);
+				heartIconSpr.loadGraphic(heartIconBmp);
+				heartIconSpr.setGraphicSize(15, 15);
+				heartIconSpr.updateHitbox();
+				heartIconSpr.antialiasing = true;
+				heartIconSpr.scrollFactor.set();
+				addGridItem(heartIconSpr, rowY + (rowH - 15) * 0.5);
+
+				var likesNumTxt = MiuixUI.makeText(startX + 20, rowY + Math.floor((rowH - 16) * 0.5), Std.int(likesW - (startX - likesX) - 20), likesStr, 12, MiuixUI.COL_ON_SURFACE, true, LEFT);
+				addGridItem(likesNumTxt, rowY + Math.floor((rowH - 16) * 0.5));
+			}
 		}
+		applyGridScroll(0);
 	}
 
 	function fetchServerSourcePage(src:ServerModSource, query:String)
@@ -715,6 +1087,38 @@ class GameBananaBrowserState extends MusicBeatState
 
 		if (subState != null) return;
 
+		// Smooth grid scrolling (mouse wheel + touch drag inside clipped viewport)
+		if (_gridMaxScroll > 0.5)
+		{
+			var wheel = MiuixUI.getPointerWheel();
+			var ptr = MiuixUI.getPointerPos();
+			if (wheel != 0 && isPointInGridViewport(ptr.x, ptr.y))
+				applyGridScroll(_gridScrollY - wheel * 52.0);
+			if (FlxG.mouse.justPressed && isPointInGridViewport(ptr.x, ptr.y))
+			{
+				_gridDragActive = true;
+				_gridDragStartY = ptr.y;
+				_gridDragStartScroll = _gridScrollY;
+				_gridDragMoved = false;
+			}
+			else if (_gridDragActive && FlxG.mouse.pressed)
+			{
+				var dy = _gridDragStartY - ptr.y;
+				if (Math.abs(dy) > 8.0) _gridDragMoved = true;
+				if (_gridDragMoved) applyGridScroll(_gridDragStartScroll + dy);
+			}
+			else if (_gridDragActive)
+			{
+				_gridDragActive = false;
+				_gridDragMoved = false;
+			}
+		}
+		else
+		{
+			_gridDragActive = false;
+			_gridDragMoved = false;
+		}
+
 		var typing = (_searchInput != null && _searchInput.input != null && backend.ui.PsychUIInputText.focusOn == _searchInput.input);
 		if (!typing)
 		{
@@ -746,7 +1150,17 @@ class GameBananaBrowserState extends MusicBeatState
 	override function destroy()
 	{
 		_destroyed = true;
+		OnlineServerInfo.onUpdated = _prevOnServerInfoUpdated;
+		_prevOnServerInfoUpdated = null;
 		destroyGrid();
+		if (_gridCam != null)
+		{
+			try { FlxG.cameras.remove(_gridCam, true); } catch (_:Dynamic) {}
+			_gridCam = null;
+		}
+		for (bmp in _iconCache)
+			if (bmp != null) try { bmp.dispose(); } catch (_:Dynamic) {}
+		_iconCache.clear();
 		super.destroy();
 		GameBananaClient.clearThumbCache();
 		#if cpp

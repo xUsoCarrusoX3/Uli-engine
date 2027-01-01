@@ -24,9 +24,13 @@ typedef UpdateCheckResult =
 	var assetUpdatedAt:String;
 	var remoteCommitShort:String;
 	var directDownloadUrl:String;
+	var fallbackDownloadUrl:String;
+	var downloadSha256:String;
 	var downloadSizeBytes:Float;
 	var patchAssetName:String;
 	var patchDownloadUrl:String;
+	var fallbackPatchDownloadUrl:String;
+	var patchSha256:String;
 	var patchSizeBytes:Float;
 	var canUseDeltaPatch:Bool;
 }
@@ -39,6 +43,7 @@ class UpdateChecker
 	static inline function get_CURRENT_RELEASE_TAG():String
 		return states.MainMenuState.ulisegasVersion;
 	public static inline final RELEASES_URL:String = 'https://github.com/xUsoCarrusoX3/Uli-engine/releases/latest';
+	public static inline final EDGE_MANIFEST_URL:String = 'https://edge.739204.best/api/version.json';
 	public static inline final MANIFEST_FALLBACK_URL:String = 'https://raw.githubusercontent.com/xUsoCarrusoX3/Uli-engine/main/version.json';
 
 	public static final BUILD_UTC_EPOCH:Float = BuildInfoMacro.getBuildUtcEpoch();
@@ -107,9 +112,13 @@ class UpdateChecker
 			assetUpdatedAt: '',
 			remoteCommitShort: '',
 			directDownloadUrl: '',
+			fallbackDownloadUrl: '',
+			downloadSha256: '',
 			downloadSizeBytes: 0,
 			patchAssetName: '',
 			patchDownloadUrl: '',
+			fallbackPatchDownloadUrl: '',
+			patchSha256: '',
 			patchSizeBytes: 0,
 			canUseDeltaPatch: false
 		};
@@ -154,9 +163,13 @@ class UpdateChecker
 			assetUpdatedAt: result.assetUpdatedAt,
 			remoteCommitShort: result.remoteCommitShort,
 			directDownloadUrl: result.directDownloadUrl,
+			fallbackDownloadUrl: result.fallbackDownloadUrl,
+			downloadSha256: result.downloadSha256,
 			downloadSizeBytes: result.downloadSizeBytes,
 			patchAssetName: result.patchAssetName,
 			patchDownloadUrl: result.patchDownloadUrl,
+			fallbackPatchDownloadUrl: result.fallbackPatchDownloadUrl,
+			patchSha256: result.patchSha256,
 			patchSizeBytes: result.patchSizeBytes,
 			canUseDeltaPatch: result.canUseDeltaPatch
 		};
@@ -633,9 +646,98 @@ class UpdateChecker
 		return out;
 	}
 
+	static function checkViaEdgeManifest():UpdateCheckResult
+	{
+		var out = makeEmptyResult();
+		var m:Dynamic = httpsGetJsonFollowUrl(EDGE_MANIFEST_URL, 3);
+		if (m == null || m.ok != true) return out;
+
+		var tag:String = m.tag != null ? Std.string(m.tag).trim() : (m.version != null ? Std.string(m.version).trim() : '');
+		if (tag.length == 0) return out;
+
+		out.checked = true;
+		out.latestTag = tag;
+		out.releaseUrl = RELEASES_URL;
+		var remoteSha:String = m.commit != null ? Std.string(m.commit).trim().toLowerCase() : '';
+		if (remoteSha.length >= 7) out.remoteCommitShort = remoteSha.substr(0, 7);
+
+		var dls:Dynamic = Reflect.field(m, 'downloads');
+		if (dls != null)
+		{
+			#if windows
+			var patchObj:Dynamic = Reflect.field(dls, 'windows-patch');
+			var platObj:Dynamic = Reflect.field(dls, 'windows');
+			#elseif linux
+			var patchObj:Dynamic = Reflect.field(dls, 'linux-patch');
+			var platObj:Dynamic = Reflect.field(dls, 'linux');
+			#elseif android
+			var patchObj:Dynamic = null;
+			var platObj:Dynamic = Reflect.field(dls, 'apk');
+			#else
+			var patchObj:Dynamic = null;
+			var platObj:Dynamic = null;
+			#end
+
+			if (patchObj != null)
+			{
+				var pEdge:String = patchObj.url != null ? Std.string(patchObj.url).trim() : '';
+				var pGh:String = patchObj.githubUrl != null ? Std.string(patchObj.githubUrl).trim() : '';
+				var pReady:Bool = (patchObj.ready == true) && pEdge.startsWith('https://');
+				out.patchAssetName = patchObj.fileName != null ? Std.string(patchObj.fileName) : '';
+				out.patchDownloadUrl = pReady ? pEdge : (pGh.startsWith('https://') ? pGh : '');
+				out.fallbackPatchDownloadUrl = (pReady && pGh.startsWith('https://')) ? pGh : '';
+				out.patchSha256 = patchObj.sha256 != null ? Std.string(patchObj.sha256).trim().toLowerCase() : '';
+				out.patchSizeBytes = patchObj.size != null ? Std.parseFloat(Std.string(patchObj.size)) : 0;
+			}
+
+			if (platObj != null)
+			{
+				var dEdge:String = platObj.url != null ? Std.string(platObj.url).trim() : '';
+				var dGh:String = platObj.githubUrl != null ? Std.string(platObj.githubUrl).trim() : '';
+				var dReady:Bool = (platObj.ready == true) && dEdge.startsWith('https://');
+				out.assetName = platObj.fileName != null ? Std.string(platObj.fileName) : '';
+				out.directDownloadUrl = dReady ? dEdge : (dGh.startsWith('https://') ? dGh : '');
+				out.fallbackDownloadUrl = (dReady && dGh.startsWith('https://')) ? dGh : '';
+				out.downloadSha256 = platObj.sha256 != null ? Std.string(platObj.sha256).trim().toLowerCase() : '';
+				out.downloadSizeBytes = platObj.size != null ? Std.parseFloat(Std.string(platObj.size)) : 0;
+			}
+		}
+
+		var tagCmp:Int = compareVersionTags(tag, CURRENT_RELEASE_TAG);
+		if (tagCmp < 0)
+		{
+			out.updateAvailable = false;
+			out.isHotfixSameTag = false;
+			return out;
+		}
+		out.canUseDeltaPatch = #if (windows || linux) (out.patchDownloadUrl.length > 0 && checkLocalInstallSupportsDeltaPatch()) #else false #end;
+		if (tagCmp > 0)
+		{
+			out.updateAvailable = true;
+			out.isHotfixSameTag = false;
+			return out;
+		}
+		if (remoteSha.length >= 7 && BUILD_GIT_HASH.length >= 7)
+		{
+			var same = remoteSha.startsWith(BUILD_GIT_HASH) || BUILD_GIT_HASH.startsWith(remoteSha);
+			if (!same)
+			{
+				out.updateAvailable = true;
+				out.isHotfixSameTag = true;
+				return out;
+			}
+		}
+		return out;
+	}
+
 	static function performCheckSync():UpdateCheckResult
 	{
-		// primary: read raw version.json from the public repo
+		// primary: tablet/Cloudflare edge manifest (fast worldwide + China, caches immutable ?v=<commit> downloads)
+		var edgeRes = checkViaEdgeManifest();
+		if (edgeRes.checked && (edgeRes.directDownloadUrl.length > 0 || !edgeRes.updateAvailable))
+			return edgeRes;
+
+		// secondary: read raw version.json from the public repo
 		var manifestRes = checkViaManifestFallback();
 		if (manifestRes.checked && (manifestRes.directDownloadUrl.length > 0 || !manifestRes.updateAvailable))
 			return manifestRes;

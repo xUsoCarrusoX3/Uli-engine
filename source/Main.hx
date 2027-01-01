@@ -68,6 +68,7 @@ class Main extends Sprite
 	static var _handlingFatal:Bool = false;
 	public static var _playStateConsecutiveFrameErrors:Int = 0;
 	static var _lastSoftErrLogged:Map<String, Float> = new Map();
+	static var _lastSoftErrLoggedCount:Int = 0;
 
 	public static function trySoftRecoverInPlayState(err:Dynamic, context:String, isFrameLoop:Bool):Bool
 	{
@@ -115,6 +116,15 @@ class Main extends Sprite
 		var lastT:Null<Float> = _lastSoftErrLogged.get(msg);
 		if (lastT == null || (now - lastT) >= 3.0)
 		{
+			if (lastT == null)
+			{
+				if (_lastSoftErrLoggedCount >= 128)
+				{
+					_lastSoftErrLogged.clear();
+					_lastSoftErrLoggedCount = 0;
+				}
+				_lastSoftErrLoggedCount++;
+			}
 			_lastSoftErrLogged.set(msg, now);
 			trace('[SOFT_RECOVER] ' + msg);
 			#if sys

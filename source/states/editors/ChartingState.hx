@@ -5838,6 +5838,7 @@ class ChartingState extends MusicBeatState implements PsychUIEventHandler.PsychU
 		}
 		else
 		{
+			backend.VSliceModCompat.restoreSongContextIfMissing(PlayState.SONG != null ? PlayState.SONG.song : null, getActiveDifficultyName());
 			StageData.loadDirectory(PlayState.SONG);
 		}
 		LoadingState.loadAndSwitchState(new PlayState());

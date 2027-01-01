@@ -4087,6 +4087,10 @@ class OnlineModSync
 						addChar(baseNoExt);
 						break;
 					}
+				}
+				// Check noteStyles separately so a character with the same id cannot skip it.
+				for (sp in subPrefixes)
+				{
 					var dynNsRel = lowerMap.get((sp + 'data/notestyles/$baseNoExt.json').toLowerCase());
 					if (dynNsRel != null && !selected.exists(dynNsRel))
 					{
@@ -7884,31 +7888,29 @@ class OnlineModSync
 				var entry = manifest[i];
 				if (entry == null || !isSafeRelativePath(entry.p)) continue;
 
-				var matches = false;
-				var abs = resolveRelFileInRootCI(targetRoot, entry.p);
-				if (abs != null)
+				// if local permanent mod already matches this file bit-for-bit, skip redundant targetRoot stat/CRC
+				var matches = permMatches[i];
+				if (!matches)
 				{
-					try
+					var abs = resolveRelFileInRootCI(targetRoot, entry.p);
+					if (abs != null)
 					{
-						var st = FileSystem.stat(abs);
-						var nonEmptyOk = (entry.s == 0 || st.size > 0);
-						if (nonEmptyOk)
+						try
 						{
-							if (streamOptimized && isOptPairIntact(i, st.size))
-								matches = true;
-							if (!matches && st.size == entry.s && (entry.c == null || entry.c.length == 0 || computeFileCrc(abs) == entry.c))
-								matches = true;
-							if (!matches && entry.c != null && entry.c.length > 0 && isTextLikeFile(entry.p) && matchesTextNormalizedCrc(abs, entry.s, entry.c))
-								matches = true;
+							var st = FileSystem.stat(abs);
+							var nonEmptyOk = (entry.s == 0 || st.size > 0);
+							if (nonEmptyOk)
+							{
+								if (streamOptimized && isOptPairIntact(i, st.size))
+									matches = true;
+								if (!matches && st.size == entry.s && (entry.c == null || entry.c.length == 0 || computeFileCrc(abs) == entry.c))
+									matches = true;
+								if (!matches && entry.c != null && entry.c.length > 0 && isTextLikeFile(entry.p) && matchesTextNormalizedCrc(abs, entry.s, entry.c))
+									matches = true;
+							}
 						}
+						catch (_:Dynamic) {}
 					}
-					catch (_:Dynamic) {}
-				}
-
-				// if local permanent mod already matches this file bit-for-bit, reuse at 0B network cost
-				if (!matches && permMatches[i])
-				{
-					matches = true;
 				}
 				// if a previous release cached matching files in modsCache/<mod>/, migrate cleanly into mods/<mod>/ at 0B network cost
 				if (!matches && !effectiveTemp && FileSystem.exists(cacheRoot))

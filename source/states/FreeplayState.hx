@@ -4415,13 +4415,14 @@ updateTexts(elapsed);
 					#if sys
 					var vsModRoot = (modFolder.length > 0) ? (mobile.StorageUtil.getModsDirectory() + modFolder + '/') : '';
 					var vsRel = 'data/songs/' + songSlug + '/';
-					var vsExists = (vsModRoot.length > 0 && sys.FileSystem.exists(vsModRoot + vsRel));
-					var vsHasSongsDir = (vsModRoot.length > 0 && sys.FileSystem.exists(vsModRoot + 'data/songs/'));
+					var vsRel08 = 'gameplay/songs/' + songSlug + '/';
+					var vsExists = (vsModRoot.length > 0 && (sys.FileSystem.exists(vsModRoot + vsRel) || sys.FileSystem.exists(vsModRoot + vsRel08)));
+					var vsHasSongsDir = (vsModRoot.length > 0 && (sys.FileSystem.exists(vsModRoot + 'data/songs/') || sys.FileSystem.exists(vsModRoot + 'gameplay/songs/')));
 					#if (sys && !windows)
 					if (!vsExists && vsModRoot.length > 0)
-						vsExists = (Paths.resolveCaseInsensitiveInRoot(vsModRoot, vsRel) != null);
+						vsExists = (Paths.resolveCaseInsensitiveInRoot(vsModRoot, vsRel) != null || Paths.resolveCaseInsensitiveInRoot(vsModRoot, vsRel08) != null);
 					if (!vsHasSongsDir && vsModRoot.length > 0)
-						vsHasSongsDir = (Paths.resolveCaseInsensitiveInRoot(vsModRoot, 'data/songs/') != null);
+						vsHasSongsDir = (Paths.resolveCaseInsensitiveInRoot(vsModRoot, 'data/songs/') != null || Paths.resolveCaseInsensitiveInRoot(vsModRoot, 'gameplay/songs/') != null);
 					#end
 					if (vsExists || vsHasSongsDir || hasActiveVt)
 					{
@@ -5649,8 +5650,16 @@ updateTexts(elapsed);
 			chartCandidates.push(Paths.json('$songSlug/$formatted'));
 
 			var metaCandidates:Array<String> = (diffSlug.length > 0)
-				? ['data/songs/$songSlug/$songSlug-metadata-$diffSlug.json', 'data/songs/$songSlug/$songSlug-metadata.json']
-				: ['data/songs/$songSlug/$songSlug-metadata.json'];
+				? [
+					'data/songs/$songSlug/$songSlug-metadata-$diffSlug.json',
+					'data/songs/$songSlug/$songSlug-metadata.json',
+					'gameplay/songs/$songSlug/$songSlug-metadata-$diffSlug.json',
+					'gameplay/songs/$songSlug/$songSlug-metadata.json'
+				]
+				: [
+					'data/songs/$songSlug/$songSlug-metadata.json',
+					'gameplay/songs/$songSlug/$songSlug-metadata.json'
+				];
 			var metaPathsAll:Array<String> = [];
 			for (mc in metaCandidates)
 			{

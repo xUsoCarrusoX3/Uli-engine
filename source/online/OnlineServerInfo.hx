@@ -30,6 +30,10 @@ typedef ServerModSource =
 	var label:String;
 	var searchUrl:String;
 	var replaceDefault:Bool;
+	@:optional var kind:String;
+	@:optional var unlockHash:String;
+	@:optional var warning:String;
+	@:optional var saveUrlContains:String;
 }
 
 typedef ServerLayoutButton =
@@ -146,6 +150,7 @@ typedef ServerInfoData =
 class OnlineServerInfo
 {
 	public static var current:ServerInfoData = null;
+	public static var liveModSources:Array<ServerModSource> = null;
 	public static var fetchedForUrl:String = '';
 	public static var fetching:Bool = false;
 	public static var onUpdated:Void->Void = null;
@@ -153,6 +158,7 @@ class OnlineServerInfo
 	public static function reset(notify:Bool = false):Void
 	{
 		current = null;
+		liveModSources = null;
 		fetchedForUrl = '';
 		fetching = false;
 		if (notify && onUpdated != null) onUpdated();
@@ -196,11 +202,14 @@ class OnlineServerInfo
 
 	public static function getModSources():Array<ServerModSource>
 	{
-		if (current == null || OnlineManager.isLanMode) return [];
+		if (OnlineManager.isLanMode) return [];
+		if (liveModSources != null && liveModSources.length > 0)
+			return liveModSources;
+		if (current == null) return [];
 		if (current.modSources != null && current.modSources.length > 0)
 			return current.modSources;
 		if (current.modsSearchUrl != null && current.modsSearchUrl.length > 0)
-			return [{id: 'server', label: 'Server', searchUrl: current.modsSearchUrl, replaceDefault: false}];
+			return [{id: 'server', label: 'Server', searchUrl: current.modsSearchUrl, replaceDefault: false, kind: 'json_api'}];
 		return [];
 	}
 
@@ -525,19 +534,28 @@ class OnlineServerInfo
 		};
 	}
 
-	static function parseModSources(raw:Dynamic):Array<ServerModSource>
+	public static function parseModSources(raw:Dynamic):Array<ServerModSource>
 	{
 		var out:Array<ServerModSource> = [];
 		if (raw == null || !Std.isOfType(raw, Array)) return out;
 		for (item in (cast raw : Array<Dynamic>))
 		{
 			if (out.length >= 8) break;
-			if (item == null || item.id == null || item.label == null || item.searchUrl == null) continue;
+			if (item == null || item.id == null || item.label == null) continue;
 			var id = Std.string(item.id).trim().substr(0, 32);
 			var label = Std.string(item.label).trim().substr(0, 24);
-			var sUrl = Std.string(item.searchUrl).trim();
+			var rawKind = item.kind != null ? Std.string(item.kind).trim().toLowerCase() : 'json_api';
+			var isExt = (rawKind == 'external_site' || rawKind == 'external' || rawKind == 'browser');
+			var kind = isExt ? 'external_site' : 'json_api';
+			var rawUrl:Dynamic = item.searchUrl != null ? item.searchUrl : (item.siteUrl != null ? item.siteUrl : item.url);
+			var sUrl = rawUrl != null ? Std.string(rawUrl).trim() : '';
 			if (id.length == 0 || label.length == 0 || sUrl.length == 0) continue;
-			if (sUrl.startsWith('/api/'))
+			if (isExt)
+			{
+				sUrl = online.mods.GameBananaClient.sanitizeExternalMirrorUrl(sUrl);
+				if (sUrl.length == 0 || sUrl.length > 300) continue;
+			}
+			else if (sUrl.startsWith('/api/'))
 			{
 				sUrl = sanitizeRelativeApiPath(sUrl);
 				if (sUrl.length == 0) continue;
@@ -548,11 +566,29 @@ class OnlineServerInfo
 				if (parsed == null) continue;
 				sUrl = parsed.cleanUrl;
 			}
+			var unlockHash = '';
+			if (item.unlockHash != null)
+			{
+				var h = Std.string(item.unlockHash).trim().toLowerCase();
+				if (~/^[0-9a-f]{64}$/.match(h)) unlockHash = h;
+			}
+			var warning = item.warning != null ? Std.string(item.warning).trim().substr(0, 240) : '';
+			var saveUrlContains = '';
+			if (item.saveUrlContains != null)
+			{
+				var f = Std.string(item.saveUrlContains).trim();
+				if (f.length > 0 && f.length <= 64 && f.indexOf(' ') < 0 && f.indexOf('\r') < 0 && f.indexOf('\n') < 0)
+					saveUrlContains = f;
+			}
 			out.push({
 				id: id,
 				label: label,
 				searchUrl: sUrl,
-				replaceDefault: item.replaceDefault == true
+				replaceDefault: (!isExt && item.replaceDefault == true),
+				kind: kind,
+				unlockHash: unlockHash,
+				warning: warning,
+				saveUrlContains: saveUrlContains
 			});
 		}
 		return out;

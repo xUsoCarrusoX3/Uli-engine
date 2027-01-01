@@ -711,6 +711,11 @@ class Paths
 			if (FileSystem.exists(file)) return file;
 			var nestedFile:String = modFolders('videos/videos/' + baseNoExt + '.' + ext);
 			if (FileSystem.exists(nestedFile)) return nestedFile;
+			if (baseNoExt.startsWith('gameplay/') || baseNoExt.startsWith('ui/'))
+			{
+				var direct08:String = modFolders(baseNoExt + '.' + ext);
+				if (FileSystem.exists(direct08)) return direct08;
+			}
 		}
 		#end
 		#if android
@@ -1532,7 +1537,7 @@ class Paths
 		var file:String = modFolders(folderKey);
 		if(FileSystem.exists(file)) return file;
 		#end
-		if (isCJKLanguage() && (key == 'vcr.ttf' || key == 'pixel-latin.ttf' || key == 'loadScreen.ttf'))
+		if (isCJKLanguage() && (key == 'vcr.ttf' || key == 'pixel-latin.ttf' || key == 'loadScreen.ttf' || key == 'loadScreenBold.ttf'))
 		{
 			var cjkFont:Null<String> = resolveCJKFontPath();
 			if (cjkFont != null) return cjkFont;
@@ -2381,6 +2386,12 @@ class Paths
 						return wkPath;
 				}
 			}
+			if (key.startsWith('images/gameplay/') || key.startsWith('images/ui/'))
+			{
+				var direct08:String = mods(prefixDir + key.substr(7));
+				if (FileSystem.exists(direct08))
+					return direct08;
+			}
 		}
 		return null;
 	}
@@ -2525,6 +2536,11 @@ class Paths
 					var nestedVidCache = cacheRoot + 'videos/' + key;
 					if (FileSystem.exists(nestedVidCache)) return storeAndReturn(nestedVidCache);
 				}
+				if (key.startsWith('images/gameplay/') || key.startsWith('images/ui/'))
+				{
+					var directCache08 = cacheRoot + key.substr(7);
+					if (FileSystem.exists(directCache08)) return storeAndReturn(directCache08);
+				}
 			}
 			#if (sys && !windows)
 			var ciCache:String = resolveCaseInsensitiveInRoot(cacheRoot, key);
@@ -2539,6 +2555,11 @@ class Paths
 				{
 					var ciNestedVid:String = resolveCaseInsensitiveInRoot(cacheRoot, 'videos/' + key);
 					if (ciNestedVid != null) return storeAndReturn(ciNestedVid);
+				}
+				if (key.startsWith('images/gameplay/') || key.startsWith('images/ui/'))
+				{
+					var ciCache08:String = resolveCaseInsensitiveInRoot(cacheRoot, key.substr(7));
+					if (ciCache08 != null) return storeAndReturn(ciCache08);
 				}
 			}
 			#end
@@ -2575,6 +2596,11 @@ class Paths
 						var ciModWk:String = resolveCaseInsensitiveInRoot(mods(cleanMod + '/'), wkLib + '/' + key);
 						if (ciModWk != null) return storeAndReturn(ciModWk);
 					}
+				}
+				if (key.startsWith('images/gameplay/') || key.startsWith('images/ui/'))
+				{
+					var ciMod08:String = resolveCaseInsensitiveInRoot(mods(cleanMod + '/'), key.substr(7));
+					if (ciMod08 != null) return storeAndReturn(ciMod08);
 				}
 			}
 			#else

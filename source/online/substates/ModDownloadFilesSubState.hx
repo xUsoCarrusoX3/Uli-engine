@@ -46,6 +46,9 @@ class ModDownloadFilesSubState extends MusicBeatSubstate
 	var _folderStack:Array<{url:String, title:String}> = [];
 	var _onInstalled:String->Void;
 	var _onFailed:String->Void;
+	var _saveHostUrl:String = '';
+	var _saveUrlContains:String = '';
+	var _capturedExternalUrl:String = '';
 
 	var _camModal:FlxCamera;
 	var _headerTitleTxt:FlxText;
@@ -68,10 +71,12 @@ class ModDownloadFilesSubState extends MusicBeatSubstate
 	var _panelW:Int = 760;
 	var _panelH:Int = 520;
 
-	public function new(modId:Int, modTitle:String, modUrl:String, ?onInstalled:String->Void, ?onFailed:String->Void)
+	public function new(modId:Int, modTitle:String, modUrl:String, ?onInstalled:String->Void, ?onFailed:String->Void, ?saveHostUrl:String = '', ?saveUrlContains:String = '')
 	{
 		super();
 		_modId = modId;
+		_saveHostUrl = saveHostUrl != null ? saveHostUrl.trim() : '';
+		_saveUrlContains = saveUrlContains != null ? saveUrlContains.trim() : '';
 		var cleanExt = GameBananaClient.isExternalBrowserMirrorUrl(modUrl) ? GameBananaClient.sanitizeExternalMirrorUrl(modUrl) : '';
 		var cleanFolder = GameBananaClient.sanitizeGoogleDriveFolderUrl(modUrl);
 		_isMediaFire = (cleanExt.length > 0);
@@ -640,7 +645,18 @@ class ModDownloadFilesSubState extends MusicBeatSubstate
 		_mfImported = true;
 		_failNotified = false;
 		var gbOverride = (_modId > 0) ? GameBananaClient.sanitizeModPageUrl(_modUrl) : '';
+		var directExtSave = false;
 		var sourceMirrorUrl = (gbOverride.length > 0) ? gbOverride : GameBananaClient.sanitizeMirrorUrl(_mfUrl);
+		if (gbOverride.length == 0 && _capturedExternalUrl.length > 0)
+		{
+			sourceMirrorUrl = _capturedExternalUrl;
+			directExtSave = true;
+		}
+		else if (gbOverride.length == 0 && sourceMirrorUrl.length == 0 && _saveUrlContains.length > 0 && _mfUrl.toLowerCase().indexOf(_saveUrlContains.toLowerCase()) >= 0)
+		{
+			sourceMirrorUrl = _mfUrl;
+			directExtSave = true;
+		}
 		var useTitle = (gbOverride.length > 0) ? _modTitle : haxe.io.Path.withoutDirectory(filePath);
 		var sessionToClean = _mfSessionDir;
 		_mfSessionDir = '';
@@ -651,7 +667,7 @@ class ModDownloadFilesSubState extends MusicBeatSubstate
 		}
 		_activeTask = GameBananaClient.startLocalArchiveImport(filePath, useTitle, sourceMirrorUrl, _onInstalled, function(err:String) {
 			notifyFailure(err);
-		}, sessionToClean);
+		}, sessionToClean, _saveHostUrl, _saveUrlContains, directExtSave);
 		_progressGroup.visible = true;
 		_progressBar.progress = _activeTask.progress;
 		_progressTxt.text = _activeTask.phase;
@@ -702,6 +718,25 @@ class ModDownloadFilesSubState extends MusicBeatSubstate
 		}
 		else if (state == 'done' && st.path != null)
 		{
+			if (_saveHostUrl.length > 0)
+			{
+				var targetHost = GameBananaClient.getUrlHost(_saveHostUrl);
+				var filt = _saveUrlContains.toLowerCase();
+				var cands = [
+					st.sourceUrl != null ? Std.string(st.sourceUrl) : '',
+					st.downloadUrl != null ? Std.string(st.downloadUrl) : ''
+				];
+				for (rawCand in cands)
+				{
+					var cleanCand = GameBananaClient.sanitizeExternalMirrorUrl(rawCand);
+					if (cleanCand.length == 0 || GameBananaClient.getUrlHost(cleanCand) != targetHost) continue;
+					if (filt.length == 0 || cleanCand.toLowerCase().indexOf(filt) >= 0)
+					{
+						_capturedExternalUrl = cleanCand;
+						break;
+					}
+				}
+			}
 			var dlPath = Std.string(st.path);
 			if (dlPath.length > 0 && sys.FileSystem.exists(dlPath))
 				beginMediaFireImport(dlPath);
