@@ -43,7 +43,6 @@ class UpdateChecker
 	static inline function get_CURRENT_RELEASE_TAG():String
 		return states.MainMenuState.ulisegasVersion;
 	public static inline final RELEASES_URL:String = 'https://github.com/xUsoCarrusoX3/Uli-engine/releases/latest';
-	public static inline final EDGE_MANIFEST_URL:String = 'https://edge.739204.best/api/version.json';
 	public static inline final MANIFEST_FALLBACK_URL:String = 'https://raw.githubusercontent.com/xUsoCarrusoX3/Uli-engine/main/version.json';
 
 	public static final BUILD_UTC_EPOCH:Float = BuildInfoMacro.getBuildUtcEpoch();
@@ -646,10 +645,44 @@ class UpdateChecker
 		return out;
 	}
 
-	static function checkViaEdgeManifest():UpdateCheckResult
+	static function resolveServerEdgeManifestUrl():String
+	{
+		try
+		{
+			var base:String = online.OnlineManager.getConnectedHttpBaseUrl();
+			if (base == null) return '';
+			base = base.trim();
+			while (base.endsWith('/'))
+				base = base.substr(0, base.length - 1);
+			if (!base.startsWith('https://') || base.length <= 8)
+				return '';
+
+			var info:Dynamic = httpsGetJsonFollowUrl(base + '/api/server/info', 2);
+			if (info == null || info.ok != true)
+				return '';
+
+			var rawUrl:String = info.updateManifestUrl != null ? Std.string(info.updateManifestUrl).trim() : '';
+			if (rawUrl.startsWith('https://'))
+				return rawUrl;
+
+			// Fallback for servers that advertise netPolicy.dropRelayUrl ending in /api/drop
+			var np:Dynamic = Reflect.field(info, 'netPolicy');
+			if (np != null && np.dropRelayUrl != null)
+			{
+				var relay:String = Std.string(np.dropRelayUrl).trim();
+				if (relay.startsWith('https://') && relay.endsWith('/api/drop'))
+					return relay.substr(0, relay.length - '/api/drop'.length) + '/api/version.json';
+			}
+		}
+		catch (_:Dynamic) {}
+		return '';
+	}
+
+	static function checkViaEdgeManifest(manifestUrl:String):UpdateCheckResult
 	{
 		var out = makeEmptyResult();
-		var m:Dynamic = httpsGetJsonFollowUrl(EDGE_MANIFEST_URL, 3);
+		if (manifestUrl == null || !manifestUrl.startsWith('https://')) return out;
+		var m:Dynamic = httpsGetJsonFollowUrl(manifestUrl, 3);
 		if (m == null || m.ok != true) return out;
 
 		var tag:String = m.tag != null ? Std.string(m.tag).trim() : (m.version != null ? Std.string(m.version).trim() : '');
@@ -732,10 +765,14 @@ class UpdateChecker
 
 	static function performCheckSync():UpdateCheckResult
 	{
-		// primary: tablet/Cloudflare edge manifest (fast worldwide + China, caches immutable ?v=<commit> downloads)
-		var edgeRes = checkViaEdgeManifest();
-		if (edgeRes.checked && (edgeRes.directDownloadUrl.length > 0 || !edgeRes.updateAvailable))
-			return edgeRes;
+		// primary: ask the online server if it exposes an edge update manifest (e.g. tablet + Cloudflare cache)
+		var edgeUrl:String = resolveServerEdgeManifestUrl();
+		if (edgeUrl.length > 0)
+		{
+			var edgeRes = checkViaEdgeManifest(edgeUrl);
+			if (edgeRes.checked && (edgeRes.directDownloadUrl.length > 0 || !edgeRes.updateAvailable))
+				return edgeRes;
+		}
 
 		// secondary: read raw version.json from the public repo
 		var manifestRes = checkViaManifestFallback();

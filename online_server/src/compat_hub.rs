@@ -419,6 +419,10 @@ fn build_server_info(state: &AppState) -> Value {
     };
     let legacy_basic = std::env::var("ENABLE_LEGACY_BASIC_AUTH").as_deref() == Ok("1");
     let net_policy_val = state.wt_cfg.read().net_policy.to_json();
+    let update_manifest_url = std::env::var("UPDATE_MANIFEST_URL")
+        .ok()
+        .map(|s| sanitize_https_url(&s, 300))
+        .unwrap_or_default();
     let mod_sources = build_server_mod_sources();
 
     json!({
@@ -428,6 +432,7 @@ fn build_server_info(state: &AppState) -> Value {
         "protocol": util::PROTOCOL_VERSION,
         "transports": transports,
         "netPolicy": net_policy_val,
+        "updateManifestUrl": update_manifest_url,
         "theme": {
             "accent": sanitize_hex_color(&std::env::var("SERVER_THEME_ACCENT").unwrap_or_default(), "#3b82f6"),
             "background": sanitize_hex_color(&std::env::var("SERVER_THEME_BG").unwrap_or_default(), "#0b0e18"),
