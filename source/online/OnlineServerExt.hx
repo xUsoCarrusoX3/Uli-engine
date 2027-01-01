@@ -1,6 +1,6 @@
 package online;
 
-import flixel.group.FlxGroup.FlxTypedGroup;
+import flixel.group.FlxGroup;
 import flixel.FlxCamera;
 import flixel.FlxBasic;
 import flixel.FlxSprite;
@@ -85,21 +85,21 @@ class OnlineServerExt
 	}
 
 	public static function attachAuthHeaderControls(
-		cardGroup:FlxTypedGroup<FlxBasic>,
-		mx:Float,
-		my:Float,
-		mw:Float,
-		cam:FlxCamera,
 		openSub:MusicBeatSubstate->Void,
-		closeParent:Void->Void
+		pauseUpdate:Void->Void,
+		grp:FlxGroup,
+		mx:Float,
+		mw:Float,
+		my:Float,
+		cam:FlxCamera
 	):Void {}
 
 	public static function attachAccountSettingRows(
-		bodyGroup:FlxTypedGroup<FlxBasic>,
+		grp:FlxGroup,
 		mx:Float,
 		mw:Float,
 		curY:Float,
-		innerW:Float,
+		innerW:Int,
 		cam:FlxCamera
 	):Float
 	{
@@ -107,21 +107,20 @@ class OnlineServerExt
 	}
 
 	public static function attachRoomListExtraButton(
-		listGroup:FlxTypedGroup<FlxSprite>,
-		rx:Float,
-		ry:Float,
-		rowW:Float,
-		rowH:Float,
-		joinW:Float,
-		roomId:String,
-		clip:FlxRect,
-		cam:FlxCamera,
 		openSub:MusicBeatSubstate->Void,
-		?btnList:Array<Dynamic> = null
-	):Float
-	{
-		return 0;
-	}
+		pauseUpdate:Void->Void,
+		notify:String->Int->Void,
+		hasOpenSub:Void->Bool,
+		grp:FlxGroup,
+		roomId:String,
+		roomTitle:String,
+		hostName:String,
+		playersLbl:String,
+		btnX:Float,
+		ry:Float,
+		btnW:Int,
+		cam:FlxCamera
+	):Void {}
 
 	public static function getExtraEditorLabel():String
 	{
