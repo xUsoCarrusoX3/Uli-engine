@@ -462,11 +462,20 @@ async fn run_uli_session(
         }
     });
 
-    // Main outbound loop
-    while let Some(cmd) = rx.recv().await {
+    // Main outbound loop (also exits immediately when the QUIC connection closes)
+    loop {
+        let cmd = tokio::select! {
+            _ = conn.closed() => break,
+            maybe_cmd = rx.recv() => match maybe_cmd {
+                Some(c) => c,
+                None => break,
+            }
+        };
         match cmd {
             OutCmd::Datagram(data) => {
-                let _ = conn.send_datagram(data);
+                if let Err(wtransport::error::SendDatagramError::NotConnected) = conn.send_datagram(data) {
+                    break;
+                }
             }
             OutCmd::StreamMsg(data) => {
                 if data.len() <= MAX_STREAM_FRAME {
