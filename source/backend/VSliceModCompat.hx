@@ -166,6 +166,7 @@ class VSliceModCompat
 
 	public static var vsliceZIndexMap:Map<flixel.FlxBasic, Int> = new Map();
 	public static var vsliceScriptStageObjs:Map<flixel.FlxBasic, Bool> = new Map();
+	public static var vsliceOtherChars:Array<objects.Character> = [];
 	public static var activeStageZIndices:Map<String, {bf:Int, dad:Int, gf:Int}> = new Map();
 	public static var activeStagePropZIndices:Map<String, Map<String, Int>> = new Map();
 	public static var activeStageDancingProps:Map<String, Array<{name:String, danceEvery:Int, anims:Array<String>, idx:Int}>> = new Map();
@@ -811,6 +812,7 @@ class VSliceModCompat
 		activeStageDancingProps.clear();
 		vsliceZIndexMap.clear();
 		vsliceScriptStageObjs.clear();
+		vsliceOtherChars = [];
 		songDisplayToSlug.clear();
 		scannedSongAliases = false;
 		_resolvedSlugCache.clear();
@@ -845,6 +847,30 @@ class VSliceModCompat
 		if (ps == null || curBeat < 0) return;
 		VSliceConductorProxy.dispatchBeatHit();
 		if (_conductorProxy != null) try { _conductorProxy.onBeatHit.dispatch(); } catch (_:Dynamic) {}
+		if (vsliceOtherChars.length > 0)
+		{
+			for (ch in vsliceOtherChars)
+			{
+				if (ch == null || !ch.exists || !ch.alive || !ch.active || !ch.visible) continue;
+				if (ch == ps.boyfriend || ch == ps.dad || ch == ps.gf) continue;
+				if (ps.isOnlineMatch() && ps.onlineExtraChars != null)
+				{
+					var isOnlineExtra:Bool = false;
+					for (ex in ps.onlineExtraChars)
+					{
+						if (ex == ch) { isOnlineExtra = true; break; }
+					}
+					if (isOnlineExtra) continue;
+				}
+				if (ps.members == null || ps.members.indexOf(ch) < 0) continue;
+				if (ch.danceEveryNumBeats > 0 && curBeat % ch.danceEveryNumBeats == 0 && !ch.stunned)
+				{
+					var animName:String = ch.getAnimationName();
+					if (animName == null || !StringTools.startsWith(animName, 'sing'))
+						ch.dance();
+				}
+			}
+		}
 		var list = activeStageDancingProps.get(states.PlayState.curStage);
 		if (ps.gfGroup != null && ps.gfGroup.members != null)
 		{
@@ -1994,6 +2020,7 @@ class VSliceModCompat
 		VSliceModStore.clear();
 		vsliceZIndexMap.clear();
 		vsliceScriptStageObjs.clear();
+		vsliceOtherChars = [];
 		activeStageChars.clear();
 		activeStageZIndices.clear();
 		activeStagePropZIndices.clear();
@@ -11712,6 +11739,9 @@ class VSliceGRhythmUtil
 			: backend.Conductor.songPosition;
 		if (Math.isNaN(songPos)) songPos = backend.Conductor.songPosition;
 		var effSpeed:Float = (Math.isNaN(scrollSpeed) || scrollSpeed == 0) ? 1.0 : scrollSpeed;
+		var ps = states.PlayState.instance;
+		if (ps != null && !ps.isOnlineMatch() && ps.playbackRate > 0.01)
+			effSpeed /= ps.playbackRate;
 		return 0.45 * (noteTimeMs - songPos) * effSpeed * (isDownscroll ? -1.0 : 1.0);
 	}
 	public static function processWindow(note:Dynamic, ?conductor:Dynamic = null):Void
@@ -12126,6 +12156,8 @@ class VSliceStageProxy
 			}
 			if (ch.curCharacter != null && ch.curCharacter.length > 0 && ps.variables != null)
 				ps.variables.set(ch.curCharacter, ch);
+			if (!VSliceModCompat.vsliceOtherChars.contains(ch))
+				VSliceModCompat.vsliceOtherChars.push(ch);
 			VSliceModCompat.applyStageZOrder(ps);
 			return;
 		}
@@ -13212,11 +13244,90 @@ class VSliceFlxTweenUtil
 {
 	static var _groupAlphaTweens:haxe.ds.ObjectMap<flixel.FlxBasic, flixel.tweens.FlxTween> = new haxe.ds.ObjectMap();
 	static var _groupPropTweens:haxe.ds.ObjectMap<flixel.FlxBasic, Array<flixel.tweens.FlxTween>> = new haxe.ds.ObjectMap();
+	static var _proxyTweens:haxe.ds.ObjectMap<Dynamic, Array<{proxy:Dynamic, tw:flixel.tweens.FlxTween, fields:Array<String>}>> = new haxe.ds.ObjectMap();
 
 	public static function clearAll()
 	{
 		_groupAlphaTweens.clear();
 		_groupPropTweens.clear();
+		_proxyTweens.clear();
+	}
+
+	public static function registerProxyTween(obj:Dynamic, proxy:Dynamic, tw:flixel.tweens.FlxTween, fields:Array<String>)
+	{
+		if (obj == null || proxy == null || tw == null) return;
+		var list = _proxyTweens.get(obj);
+		if (list == null)
+		{
+			list = [];
+			_proxyTweens.set(obj, list);
+		}
+		else
+		{
+			var i = list.length;
+			while (i-- > 0)
+			{
+				if (list[i] == null || list[i].tw == null || list[i].tw.finished)
+					list.splice(i, 1);
+			}
+		}
+		list.push({proxy: proxy, tw: tw, fields: (fields != null) ? fields.copy() : []});
+	}
+
+	static function entryMatchesFields(entry:{proxy:Dynamic, tw:flixel.tweens.FlxTween, fields:Array<String>}, ?fieldPaths:Array<String>):Bool
+	{
+		if (entry == null || entry.tw == null || entry.tw.finished) return false;
+		if (fieldPaths == null || fieldPaths.length == 0) return true;
+		for (fp in fieldPaths)
+		{
+			if (entry.fields.indexOf(fp) != -1) return true;
+		}
+		return false;
+	}
+
+	public static function cancelProxyTweens(obj:Dynamic, ?fieldPaths:Array<String>)
+	{
+		if (obj == null) return;
+		var list = _proxyTweens.get(obj);
+		if (list == null) return;
+		var i = list.length;
+		while (i-- > 0)
+		{
+			var entry = list[i];
+			if (entry == null || entry.tw == null || entry.tw.finished)
+			{
+				list.splice(i, 1);
+				continue;
+			}
+			if (entryMatchesFields(entry, fieldPaths))
+			{
+				flixel.tweens.FlxTween.cancelTweensOf(entry.proxy, fieldPaths);
+				if (entry.tw.finished) list.splice(i, 1);
+			}
+		}
+		if (list.length == 0) _proxyTweens.remove(obj);
+	}
+
+	public static function completeTweensOf(obj:Dynamic, ?fieldPaths:Array<String>)
+	{
+		if (obj == null) return;
+		var list = _proxyTweens.get(obj);
+		if (list != null)
+		{
+			for (entry in list.copy())
+			{
+				if (entryMatchesFields(entry, fieldPaths))
+					flixel.tweens.FlxTween.completeTweensOf(entry.proxy, fieldPaths);
+			}
+			var i = list.length;
+			while (i-- > 0)
+			{
+				if (list[i] == null || list[i].tw == null || list[i].tw.finished)
+					list.splice(i, 1);
+			}
+			if (list.length == 0) _proxyTweens.remove(obj);
+		}
+		flixel.tweens.FlxTween.completeTweensOf(obj, fieldPaths);
 	}
 
 	public static function registerGroupAlphaTween(grp:flixel.group.FlxGroup.FlxTypedGroup<Dynamic>, tw:flixel.tweens.FlxTween)
@@ -13289,6 +13400,15 @@ class VSliceFlxTweenUtil
 				if (m != null) targets.push(m);
 			}
 		}
+		var pList = _proxyTweens.get(obj);
+		if (pList != null)
+		{
+			for (entry in pList)
+			{
+				if (entryMatchesFields(entry, fieldPaths))
+					entry.tw.active = active;
+			}
+		}
 		flixel.tweens.FlxTween.globalManager.forEach(function(t:flixel.tweens.FlxTween)
 		{
 			for (target in targets)
@@ -13342,6 +13462,7 @@ class VSliceFlxTweenUtil
 					flixel.tweens.FlxTween.cancelTweensOf(m, fieldPaths);
 			}
 		}
+		cancelProxyTweens(obj, fieldPaths);
 		flixel.tweens.FlxTween.cancelTweensOf(obj, fieldPaths);
 	}
 }
@@ -13392,7 +13513,177 @@ class VSliceFunkinTween
 		if (easeFn != null) flxOpts.ease = cast easeFn;
 		if (onComp != null) flxOpts.onComplete = cast onComp;
 		if (onStartFn != null) flxOpts.onStart = cast onStartFn;
-		return flixel.tweens.FlxTween.tween(object, values, durSec, flxOpts);
+		var tweenVals:Dynamic = values;
+		if (Std.isOfType(object, flixel.FlxCamera) && tweenVals != null && Reflect.hasField(tweenVals, 'scrollAngle'))
+		{
+			var remapped:Dynamic = {};
+			for (k in Reflect.fields(tweenVals))
+				Reflect.setField(remapped, (k == 'scrollAngle') ? 'angle' : k, Reflect.field(tweenVals, k));
+			tweenVals = remapped;
+		}
+		if (Std.isOfType(object, flixel.addons.display.FlxRuntimeShader))
+			return createShaderTween(object, tweenVals, durSec, flxOpts);
+		return flixel.tweens.FlxTween.tween(object, tweenVals, durSec, flxOpts);
+	}
+
+	static function readShaderTweenValue(sh:flixel.addons.display.FlxRuntimeShader, field:String):Float
+	{
+		if (sh == null || field == null) return 0.0;
+		#if HSCRIPT_ALLOWED
+		if (Std.isOfType(sh, shaders.ErrorHandledShader.CompatRuntimeShader))
+		{
+			var csh:shaders.ErrorHandledShader.CompatRuntimeShader = cast sh;
+			if (Std.isOfType(csh.vsliceScript, psychlua.HScript))
+			{
+				var hs:psychlua.HScript = cast csh.vsliceScript;
+				var getterName = 'get_' + field;
+				if (hs.exists(getterName))
+				{
+					try
+					{
+						var gFn:Dynamic = hs.get(getterName);
+						if (Reflect.isFunction(gFn))
+						{
+							var gv:Dynamic = Reflect.callMethod(null, gFn, []);
+							if (gv != null && (Std.isOfType(gv, Float) || Std.isOfType(gv, Int)))
+							{
+								var gf:Float = gv * 1.0;
+								if (!Math.isNaN(gf)) return gf;
+							}
+						}
+					}
+					catch (_:Dynamic) {}
+				}
+			}
+		}
+		var uMap = psychlua.HScript.CustomInterp.shaderUniformMap.get(sh);
+		if (uMap != null && uMap.exists(field))
+		{
+			var mv:Dynamic = uMap.get(field);
+			if (mv != null && (Std.isOfType(mv, Float) || Std.isOfType(mv, Int)))
+			{
+				var mf:Float = mv * 1.0;
+				if (!Math.isNaN(mf)) return mf;
+			}
+		}
+		#end
+		try
+		{
+			var rv:Null<Float> = sh.getFloat(field);
+			if (rv != null && !Math.isNaN(rv)) return rv;
+		}
+		catch (_:Dynamic) {}
+		return 0.0;
+	}
+
+	static function writeShaderTweenValue(sh:flixel.addons.display.FlxRuntimeShader, field:String, val:Float):Void
+	{
+		if (sh == null || field == null || Math.isNaN(val)) return;
+		#if HSCRIPT_ALLOWED
+		var uMap = psychlua.HScript.CustomInterp.shaderUniformMap.get(sh);
+		if (uMap == null)
+		{
+			uMap = new Map<String, Dynamic>();
+			psychlua.HScript.CustomInterp.shaderUniformMap.set(sh, uMap);
+		}
+		uMap.set(field, val);
+		if (Std.isOfType(sh, shaders.ErrorHandledShader.CompatRuntimeShader))
+		{
+			var csh:shaders.ErrorHandledShader.CompatRuntimeShader = cast sh;
+			if (Std.isOfType(csh.vsliceScript, psychlua.HScript))
+			{
+				var hs:psychlua.HScript = cast csh.vsliceScript;
+				var setterName = 'set_' + field;
+				if (hs.exists(setterName))
+				{
+					try
+					{
+						var sFn:Dynamic = hs.get(setterName);
+						if (Reflect.isFunction(sFn))
+						{
+							Reflect.callMethod(null, sFn, [val]);
+							return;
+						}
+					}
+					catch (_:Dynamic) {}
+				}
+			}
+		}
+		#end
+		try { sh.setFloat(field, val); } catch (_:Dynamic) {}
+	}
+
+	public static function createShaderTween(object:Dynamic, values:Dynamic, durSec:Float, ?options:Dynamic):flixel.tweens.FlxTween
+	{
+		if (object == null || values == null || !Std.isOfType(object, flixel.addons.display.FlxRuntimeShader)) return null;
+		var sh:flixel.addons.display.FlxRuntimeShader = cast object;
+		var fields:Array<String> = [];
+		var startVals:Array<Float> = [];
+		var endVals:Array<Float> = [];
+		var proxy:Dynamic = {};
+		var targetVals:Dynamic = {};
+		for (k in Reflect.fields(values))
+		{
+			var raw:Dynamic = Reflect.field(values, k);
+			if (raw == null || !(Std.isOfType(raw, Float) || Std.isOfType(raw, Int))) continue;
+			var ev:Float = raw * 1.0;
+			if (Math.isNaN(ev)) continue;
+			var sv:Float = readShaderTweenValue(sh, k);
+			fields.push(k);
+			startVals.push(sv);
+			endVals.push(ev);
+			Reflect.setField(proxy, k, sv);
+			Reflect.setField(targetVals, k, ev);
+		}
+		if (fields.length == 0) return null;
+
+		var sd:Float = 0.0;
+		var userOnStart:Dynamic = null;
+		var userOnUpdate:Dynamic = null;
+		var userOnComplete:Dynamic = null;
+		var optsCopy:Dynamic = {};
+		if (options != null && Reflect.isObject(options))
+		{
+			for (k in Reflect.fields(options))
+				Reflect.setField(optsCopy, k, Reflect.field(options, k));
+			var sdRaw:Dynamic = Reflect.field(options, 'startDelay');
+			if (sdRaw != null)
+			{
+				var parsedSd:Float = Std.parseFloat(Std.string(sdRaw));
+				if (!Math.isNaN(parsedSd) && parsedSd > 0) sd = parsedSd;
+			}
+			userOnStart = Reflect.field(options, 'onStart');
+			userOnUpdate = Reflect.field(options, 'onUpdate');
+			userOnComplete = Reflect.field(options, 'onComplete');
+		}
+		if (sd <= 0)
+			VSliceFlxTweenUtil.cancelProxyTweens(object, fields);
+
+		Reflect.setField(optsCopy, 'onStart', function(tw:flixel.tweens.FlxTween)
+		{
+			for (i in 0...fields.length)
+				startVals[i] = readShaderTweenValue(sh, fields[i]);
+			if (userOnStart != null && Reflect.isFunction(userOnStart))
+				try { Reflect.callMethod(null, userOnStart, [tw]); } catch (_:Dynamic) {}
+		});
+		Reflect.setField(optsCopy, 'onUpdate', function(tw:flixel.tweens.FlxTween)
+		{
+			var s:Float = (tw != null) ? tw.scale : 0.0;
+			for (i in 0...fields.length)
+				writeShaderTweenValue(sh, fields[i], startVals[i] + (endVals[i] - startVals[i]) * s);
+			if (userOnUpdate != null && Reflect.isFunction(userOnUpdate))
+				try { Reflect.callMethod(null, userOnUpdate, [tw]); } catch (_:Dynamic) {}
+		});
+		Reflect.setField(optsCopy, 'onComplete', function(tw:flixel.tweens.FlxTween)
+		{
+			for (i in 0...fields.length)
+				writeShaderTweenValue(sh, fields[i], endVals[i]);
+			if (userOnComplete != null && Reflect.isFunction(userOnComplete))
+				try { Reflect.callMethod(null, userOnComplete, [tw]); } catch (_:Dynamic) {}
+		});
+		var tw = flixel.tweens.FlxTween.tween(proxy, targetVals, Math.max(0.001, durSec), cast optsCopy);
+		VSliceFlxTweenUtil.registerProxyTween(object, proxy, tw, fields);
+		return tw;
 	}
 }
 

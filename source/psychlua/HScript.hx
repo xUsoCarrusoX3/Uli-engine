@@ -1308,7 +1308,7 @@ class HScript extends Iris
 			set('Layer', backend.VSliceModCompat.VSliceAnimateLayer);
 			set('Frame', backend.VSliceModCompat.VSliceAnimateFrame);
 			set('FlxTypedSpriteGroup', flixel.group.FlxSpriteGroup);
-			set('Constants', { STEPS_PER_BEAT: 4, MS_PER_SEC: 1000, DEFAULT_BOP_INTENSITY: 1.015, DEFAULT_ZOOM_RATE: 4, HEALTH_MAX: 2.0, HEALTH_MIN: 0.0, HEALTH_STARTING: 1.0, HEALTH_SICK_BONUS: 0.03, HEALTH_GOOD_BONUS: 0.015, HEALTH_BAD_BONUS: 0.0, HEALTH_SHIT_BONUS: -0.02, HEALTH_MISS_PENALTY: -0.0475, HEALTH_GHOST_MISS_PENALTY: (ClientPrefs.data.ghostTapping ? 0.0 : -0.04), SCORE_GHOST_MISS_PENALTY: (ClientPrefs.data.ghostTapping ? 0 : -10), GHOST_TAPPING: ClientPrefs.data.ghostTapping, JUDGEMENT_SICK_COMBO_BREAK: false, JUDGEMENT_GOOD_COMBO_BREAK: false, JUDGEMENT_BAD_COMBO_BREAK: false, JUDGEMENT_SHIT_COMBO_BREAK: true, HEALTH_HOLD_BONUS_PER_SECOND: 0.15, SCORE_HOLD_BONUS_PER_SECOND: 250, COLOR_HEALTH_BAR_GREEN: 0xFF66FF33, COLOR_HEALTH_BAR_RED: 0xFFFF0000, TITLE: "Friday Night Funkin'", DEFAULT_VARIATION: 'default', STRUMLINE_X_OFFSET: 54 });
+			set('Constants', { STEPS_PER_BEAT: 4, MS_PER_SEC: 1000, DEFAULT_BOP_INTENSITY: 1.015, DEFAULT_ZOOM_RATE: 4, HEALTH_MAX: 2.0, HEALTH_MIN: 0.0, HEALTH_STARTING: 1.0, HEALTH_SICK_BONUS: 0.03, HEALTH_GOOD_BONUS: 0.015, HEALTH_BAD_BONUS: 0.0, HEALTH_SHIT_BONUS: -0.02, HEALTH_MISS_PENALTY: -0.08, HEALTH_GHOST_MISS_PENALTY: (ClientPrefs.data.ghostTapping ? 0.0 : -0.08), SCORE_GHOST_MISS_PENALTY: (ClientPrefs.data.ghostTapping ? 0 : -10), GHOST_TAPPING: ClientPrefs.data.ghostTapping, JUDGEMENT_SICK_COMBO_BREAK: false, JUDGEMENT_GOOD_COMBO_BREAK: false, JUDGEMENT_BAD_COMBO_BREAK: false, JUDGEMENT_SHIT_COMBO_BREAK: true, HEALTH_HOLD_BONUS_PER_SECOND: 0.15, SCORE_HOLD_BONUS_PER_SECOND: 250, COLOR_HEALTH_BAR_GREEN: 0xFF66FF33, COLOR_HEALTH_BAR_RED: 0xFFFF0000, TITLE: "Friday Night Funkin'", DEFAULT_VARIATION: 'default', STRUMLINE_X_OFFSET: 54 });
 			set('Strumline', backend.VSliceModCompat.VSliceStrumlineDummy);
 			set('StrumlineNote', backend.VSliceModCompat.VSliceStrumlineNote);
 			set('DpzKapiSong', { instance: null });
@@ -1498,7 +1498,7 @@ class HScript extends Iris
 			set('Layer', backend.VSliceModCompat.VSliceAnimateLayer);
 			set('Frame', backend.VSliceModCompat.VSliceAnimateFrame);
 			set('FlxTypedSpriteGroup', flixel.group.FlxSpriteGroup);
-			set('Constants', { STEPS_PER_BEAT: 4, MS_PER_SEC: 1000, DEFAULT_BOP_INTENSITY: 1.015, DEFAULT_ZOOM_RATE: 4, HEALTH_MAX: 2.0, HEALTH_MIN: 0.0, HEALTH_STARTING: 1.0, HEALTH_SICK_BONUS: 0.03, HEALTH_GOOD_BONUS: 0.015, HEALTH_BAD_BONUS: 0.0, HEALTH_SHIT_BONUS: -0.02, HEALTH_MISS_PENALTY: -0.0475, HEALTH_GHOST_MISS_PENALTY: (ClientPrefs.data.ghostTapping ? 0.0 : -0.04), SCORE_GHOST_MISS_PENALTY: (ClientPrefs.data.ghostTapping ? 0 : -10), GHOST_TAPPING: ClientPrefs.data.ghostTapping, JUDGEMENT_SICK_COMBO_BREAK: false, JUDGEMENT_GOOD_COMBO_BREAK: false, JUDGEMENT_BAD_COMBO_BREAK: false, JUDGEMENT_SHIT_COMBO_BREAK: true, HEALTH_HOLD_BONUS_PER_SECOND: 0.15, SCORE_HOLD_BONUS_PER_SECOND: 250, COLOR_HEALTH_BAR_GREEN: 0xFF66FF33, COLOR_HEALTH_BAR_RED: 0xFFFF0000, TITLE: "Friday Night Funkin'", DEFAULT_VARIATION: 'default', STRUMLINE_X_OFFSET: 54 });
+			set('Constants', { STEPS_PER_BEAT: 4, MS_PER_SEC: 1000, DEFAULT_BOP_INTENSITY: 1.015, DEFAULT_ZOOM_RATE: 4, HEALTH_MAX: 2.0, HEALTH_MIN: 0.0, HEALTH_STARTING: 1.0, HEALTH_SICK_BONUS: 0.03, HEALTH_GOOD_BONUS: 0.015, HEALTH_BAD_BONUS: 0.0, HEALTH_SHIT_BONUS: -0.02, HEALTH_MISS_PENALTY: -0.08, HEALTH_GHOST_MISS_PENALTY: (ClientPrefs.data.ghostTapping ? 0.0 : -0.08), SCORE_GHOST_MISS_PENALTY: (ClientPrefs.data.ghostTapping ? 0 : -10), GHOST_TAPPING: ClientPrefs.data.ghostTapping, JUDGEMENT_SICK_COMBO_BREAK: false, JUDGEMENT_GOOD_COMBO_BREAK: false, JUDGEMENT_BAD_COMBO_BREAK: false, JUDGEMENT_SHIT_COMBO_BREAK: true, HEALTH_HOLD_BONUS_PER_SECOND: 0.15, SCORE_HOLD_BONUS_PER_SECOND: 250, COLOR_HEALTH_BAR_GREEN: 0xFF66FF33, COLOR_HEALTH_BAR_RED: 0xFFFF0000, TITLE: "Friday Night Funkin'", DEFAULT_VARIATION: 'default', STRUMLINE_X_OFFSET: 54 });
 			set('Strumline', backend.VSliceModCompat.VSliceStrumlineDummy);
 			set('StrumlineNote', backend.VSliceModCompat.VSliceStrumlineNote);
 			set('DpzKapiSong', { instance: null });
@@ -5551,6 +5551,22 @@ class CustomInterp extends crowplexus.hscript.Interp
 			var fbGen:flixel.FlxBasic = cast o;
 			if (f == 'camera')
 			{
+				if (isVSliceInterp && states.PlayState.instance != null && v == states.PlayState.instance.camHUD)
+				{
+					var psHud = states.PlayState.instance;
+					if (psHud.noteGroup != null && psHud.members != null && !backend.VSliceModCompat.vsliceZIndexMap.exists(fbGen))
+					{
+						var objIdx:Int = psHud.members.indexOf(fbGen);
+						var ngIdx:Int = psHud.members.indexOf(psHud.noteGroup);
+						if (objIdx >= 0 && ngIdx >= 0 && objIdx < ngIdx)
+						{
+							// Sprite was added to PlayState before receiving camHUD and got sorted below noteGroup (e.g. VSVAMP spaceStrum).
+							psHud.remove(fbGen, true);
+							var insIdx:Int = psHud.members.indexOf(psHud.noteGroup);
+							psHud.insert((insIdx >= 0) ? (insIdx + 1) : psHud.members.length, fbGen);
+						}
+					}
+				}
 				if (v == null || !Std.isOfType(v, flixel.FlxCamera))
 				{
 					@:privateAccess
@@ -6028,6 +6044,12 @@ class CustomInterp extends crowplexus.hscript.Interp
 			backend.VSliceModCompat.VSliceFlxTweenUtil.cancelTweensOf(args[0], fp);
 			return null;
 		}
+		if (isVSliceInterp && backend.VSliceModCompat.isActive() && o == flixel.tweens.FlxTween && funcToRun == 'completeTweensOf' && args != null && args.length >= 1)
+		{
+			var fp:Array<String> = (args.length >= 2 && Std.isOfType(args[1], Array)) ? cast args[1] : null;
+			backend.VSliceModCompat.VSliceFlxTweenUtil.completeTweensOf(args[0], fp);
+			return null;
+		}
 		if (isVSliceInterp && backend.VSliceModCompat.isActive() && o == flixel.tweens.FlxTween && funcToRun == 'tween' && args != null && args.length >= 3)
 		{
 			var opts:Dynamic = (args.length > 3) ? args[3] : null;
@@ -6249,6 +6271,8 @@ class CustomInterp extends crowplexus.hscript.Interp
 					Reflect.setField(_twOptsT, 'startDelay', _tsd / _vsRateT);
 				}
 			}
+			if (args[0] != null && Std.isOfType(args[0], flixel.addons.display.FlxRuntimeShader) && tweenProps != null)
+				return backend.VSliceModCompat.VSliceFunkinTween.createShaderTween(args[0], tweenProps, _twDurT, _twOptsT);
 			return flixel.tweens.FlxTween.tween(args[0], tweenProps, _twDurT, _twOptsT);
 		}
 		if (isVSliceInterp && backend.VSliceModCompat.isActive() && funcToRun == 'screenCenter' && Std.isOfType(o, backend.VSliceModCompat.VSliceSprite))
