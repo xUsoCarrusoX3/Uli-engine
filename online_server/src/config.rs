@@ -54,14 +54,14 @@ impl Default for NetPolicy {
             drop_relay_url: String::new(),
             allowed_drop_hosts: Vec::new(),
             drop_mode: "store".to_string(),
-            drop_part_mb: 10,
-            drop_upload_concurrency: 3,
+            drop_part_mb: 8,
+            drop_upload_concurrency: 4,
             drop_stream_chunk_kb: 128,
             drop_timeout_sec: 120,
             drop_progress_ms: 120,
             drop_fallback_to_store: true,
-            drop_compress: true,
-            ready_timeout_ms: 35_000,
+            drop_compress: false,
+            ready_timeout_ms: 60_000,
         }
     }
 }

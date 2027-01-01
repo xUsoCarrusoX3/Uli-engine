@@ -46,7 +46,7 @@ use tower_http::cors::{Any, CorsLayer};
 const MAX_GLOBAL_CLIENTS: usize = 1200;
 const MAX_CONNS_PER_IP: usize = 6;
 const MAX_NEW_CONNS_PER_IP_60S: usize = 18;
-const MAX_IDLE_GUESTS_PER_IP: usize = 2;
+const MAX_IDLE_GUESTS_PER_IP: usize = 6;
 const SOFT_GLOBAL_GUEST_SHED: usize = 400;
 const MANIFEST_REFRESH_MS: u64 = 45 * 1000;
 const MAX_BINARY_CHUNK_BYTES: usize = 524288;
@@ -764,14 +764,17 @@ pub(crate) fn register_client(
         .collect();
     if same_ip_idle.len() >= MAX_IDLE_GUESTS_PER_IP {
         if let Some(oldest) = same_ip_idle.iter().min_by_key(|c| c.connected_at) {
+            tracing::info!("[ws:kick] id={} ip={} code=1008 reason=replaced_idle_guest", oldest.id, ip);
             oldest.close(1008, "Replaced by newer idle session");
         }
     }
 
     if state.clients.len() >= MAX_GLOBAL_CLIENTS {
+        tracing::warn!("[ws:reject] ip={ip} code=1013 reason=server_full");
         return Err((1013, "Server full"));
     }
     if state.ip_connection_count(ip) >= MAX_CONNS_PER_IP {
+        tracing::warn!("[ws:reject] ip={ip} code=1008 reason=too_many_conns_ip");
         return Err((1008, "Too many connections from this IP"));
     }
 
@@ -815,33 +818,52 @@ async fn serve_socket(mut socket: WebSocket, state: Arc<AppState>, ip: String) {
 
     let (mut sender, mut receiver) = socket.split();
     let mut writer = tokio::spawn(async move {
-        while let Some(msg) = rx.recv().await {
-            let out = match msg {
-                OutMessage::Text(s) => Message::Text(s.to_string().into()),
-                OutMessage::Binary(b) => Message::Binary(b),
-                OutMessage::Ping => Message::Ping(Bytes::new()),
-                OutMessage::Pong(b) => Message::Pong(b),
-                OutMessage::Close(code, reason) => {
-                    let _ = sender
-                        .send(Message::Close(Some(CloseFrame {
-                            code: code.into(),
-                            reason: reason.into(),
-                        })))
-                        .await;
-                    break;
+        let mut ping_tick = tokio::time::interval(Duration::from_secs(20));
+        ping_tick.tick().await;
+        loop {
+            tokio::select! {
+                _ = ping_tick.tick() => {
+                    if sender.send(Message::Ping(Bytes::new())).await.is_err() {
+                        break;
+                    }
                 }
-            };
-            if sender.send(out).await.is_err() {
-                break;
+                opt = rx.recv() => {
+                    let Some(msg) = opt else { break; };
+                    let out = match msg {
+                        OutMessage::Text(s) => Message::Text(s.to_string().into()),
+                        OutMessage::Binary(b) => Message::Binary(b),
+                        OutMessage::Ping => Message::Ping(Bytes::new()),
+                        OutMessage::Pong(b) => Message::Pong(b),
+                        OutMessage::Close(code, reason) => {
+                            let _ = sender
+                                .send(Message::Close(Some(CloseFrame {
+                                    code: code.into(),
+                                    reason: reason.into(),
+                                })))
+                                .await;
+                            break;
+                        }
+                    };
+                    if sender.send(out).await.is_err() {
+                        break;
+                    }
+                }
             }
         }
     });
 
+    let started = Instant::now();
+    let mut close_reason = "eof";
+    let mut peer_close_code: Option<u16> = None;
+    let mut ws_err_msg = String::new();
     let mut closed_rx = client.closed_rx();
     loop {
         tokio::select! {
             _ = closed_rx.changed() => {
-                if *closed_rx.borrow() { break; }
+                if *closed_rx.borrow() {
+                    close_reason = "server_closed";
+                    break;
+                }
             }
             msg = futures_util::StreamExt::next(&mut receiver) => {
                 match msg {
@@ -855,12 +877,39 @@ async fn serve_socket(mut socket: WebSocket, state: Arc<AppState>, ip: String) {
                             handle_binary_voice(&state, &client, &data);
                         }
                     }
-                    Some(Ok(Message::Close(_))) | None => break,
+                    Some(Ok(Message::Close(frame))) => {
+                        close_reason = "peer_close";
+                        peer_close_code = frame.map(|f| f.code);
+                        break;
+                    }
+                    None => {
+                        close_reason = "eof";
+                        break;
+                    }
                     Some(Ok(_)) => {}
-                    Some(Err(_)) => break,
+                    Some(Err(e)) => {
+                        close_reason = "ws_err";
+                        ws_err_msg = e.to_string();
+                        break;
+                    }
                 }
             }
         }
+    }
+
+    let dur_sec = started.elapsed().as_secs();
+    let room_label = client.room_id().unwrap_or_else(|| "-".to_string());
+    let verified = client.verified.load(Ordering::Relaxed);
+    if ws_err_msg.is_empty() {
+        tracing::info!(
+            "[ws:close] id={} ip={} room={} dur={}s verified={} reason={} code={:?}",
+            client.id, client.ip, room_label, dur_sec, verified, close_reason, peer_close_code
+        );
+    } else {
+        tracing::info!(
+            "[ws:close] id={} ip={} room={} dur={}s verified={} reason={} err={}",
+            client.id, client.ip, room_label, dur_sec, verified, close_reason, util::sanitize_text(&ws_err_msg, 120)
+        );
     }
 
     let _ = tokio::time::timeout(Duration::from_millis(500), &mut writer).await;

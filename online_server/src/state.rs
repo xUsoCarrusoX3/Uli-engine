@@ -20,7 +20,7 @@ pub const MAX_HOST_CONCURRENT_TRANSFERS: usize = 6;
 pub const HOST_DIRECT_SLOTS_BEFORE_SEED: usize = 2;
 pub const END_GRACE_MS: u64 = 6000;
 pub const READY_TIMEOUT_MS: u64 = 45000;
-pub const HELLO_TIMEOUT_MS: u64 = 6500;
+pub const HELLO_TIMEOUT_MS: u64 = 60_000;
 pub const TRANSFER_TIMEOUT_MS: u64 = 10 * 60 * 1000;
 
 #[derive(Default)]

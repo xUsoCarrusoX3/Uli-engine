@@ -9,7 +9,7 @@ Rust + `axum` + Tokio implementation of the Uli Engine online backend in `online
 - Full gameplay sync (`startMatch`, `enterPlayState`, `startSong`, `clockSync`, `fpsUpdate`, `playerEnded`, `matchResults`, `returnLobby`).
 - Accounts, recovery codes, friends, profiles, avatar moderation, reports, bug reports, net audits, suggestions, IP bans.
 - Competitive engine (`baseCharts.json`, chart fairness, replays, leaderboards, mod index/match, hub/compat APIs).
-- Optional backup persistence (set `GITHUB_BACKUP_REPO` + `GITHUB_BACKUP_TOKEN`), admin route placeholder (`admin_nsfw.rs`, `/admin`), and optional emergency drop relay.
+- Pluggable persistence adapter stub (`github_sync.rs`), admin route placeholder (`admin_nsfw.rs`, `/admin`), and optional emergency drop relay.
 - Declarative UI, Hub moderation actions, custom mod downloader sources (`SERVER_MOD_SOURCES_JSON`), and `netPolicy` routing — see [`EXTENSION_UI_TEMPLATE.md`](EXTENSION_UI_TEMPLATE.md).
 - Optional embedded WebTransport (`wtransport`) UDP relay when `WT_BIND` is set.
 
@@ -41,12 +41,11 @@ SERVER_CONFIG=./config.toml ./target/release/uli-online-server
 | `SERVER_CONFIG` | `./config.toml` (optional) | Path to TOML config file |
 | `WS_ENABLED` / `WS_BIND` | `true` / `0.0.0.0` | Toggle/bind WebSocket HTTP server |
 | `PORT` | `2567` | HTTP/WebSocket listen port |
-| `DATA_DIR` | `./data` | Local accounts, avatars, and reports directory |
+| `DATA_DIR` | `./data` | Local storage directory (plug in your own persistence via `github_sync.rs` stub) |
 | `TOKIO_WORKER_THREADS` | CPU count | Tokio worker thread count |
 | `VERSION_JSON` | auto-detect | Local `version.json` override |
 | `REQUIRE_OFFICIAL_HASH` | `0` | Require client source-hash / commit verification when set to `1` |
 | `ULI_BUILD_SIG_SALT` | unset | Optional HMAC/SHA-256 salt for custom release build signatures |
-| `GITHUB_BACKUP_REPO` | unset | Optional `owner/repo` for JSON backup sync (`GITHUB_BACKUP_TOKEN` required) |
 | `SERVER_MOD_SOURCES_JSON` | `[]` | JSON array of custom mod downloader sections (`{id, label, searchUrl, replaceDefault?}`) |
 | `SERVER_ALLOWED_MOD_HOSTS_JSON` | `[]` | JSON array of HTTPS domains allowed for `installMod` / custom sources |
 | `ADMIN_PANEL_KEY` | unset | Optional key protecting the `/admin` template endpoint |
