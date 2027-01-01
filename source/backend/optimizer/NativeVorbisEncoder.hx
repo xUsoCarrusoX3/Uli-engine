@@ -1,7 +1,5 @@
 package backend.optimizer;
 
-import haxe.io.Bytes;
-import lime.media.vorbis.VorbisFile;
 import sys.FileSystem;
 #if sys
 import sys.thread.Mutex;
@@ -13,9 +11,8 @@ import sys.thread.Mutex;
 #include <string>
 #include <string.h>
 extern "C" {
-	void* ulisegas_vorbis_open(const char* outPath, int channels, int sampleRate, float quality, int serialSeed);
-	int ulisegas_vorbis_write_pcm16(void* handle, const unsigned char* pcmBytes, int byteCount);
-	int ulisegas_vorbis_close(void* handle);
+	int ulisegas_vorbis_inspect(const char* path, int* outChannels, int* outRate, double* outDurationSec);
+	int ulisegas_vorbis_transcode_ogg(const char* inPath, const char* outPath, float quality, int serialSeed);
 }
 ')
 #end
@@ -29,47 +26,33 @@ class NativeVorbisEncoder
 	public static function inspectOgg(path:String):Null<{channels:Int, rate:Int, durationSec:Float, kbps:Float}>
 	{
 		if (path == null || !FileSystem.exists(path)) return null;
-		#if sys _vorbisMutex.acquire(); #end
-		try
-		{
-			NativePngOptimizer.acquireLimeCffiLock();
-			var vf:VorbisFile = null;
-			var info = null;
-			var dur = 0.0;
-			try
-			{
-				vf = VorbisFile.fromFile(path);
-				if (vf != null)
-				{
-					info = vf.info();
-					dur = vf.timeTotal();
-					vf.clear();
-				}
-				NativePngOptimizer.releaseLimeCffiLock();
-			}
-			catch (innerErr:Dynamic)
-			{
-				if (vf != null) try vf.clear() catch (_:Dynamic) {}
-				NativePngOptimizer.releaseLimeCffiLock();
-				throw innerErr;
-			}
-			#if sys _vorbisMutex.release(); #end
-			if (vf == null) return null;
-			if (info == null || info.rate <= 0 || dur <= 0.01) return null;
-			var fileSize:Int = FileSystem.stat(path).size;
-			var kbps = (fileSize * 8.0) / (dur * 1000.0);
-			return {
-				channels: info.channels,
-				rate: info.rate,
-				durationSec: dur,
-				kbps: kbps
-			};
-		}
-		catch (_:Dynamic)
-		{
-			#if sys _vorbisMutex.release(); #end
-			return null;
-		}
+		#if cpp
+		var ch:Int = 0;
+		var rate:Int = 0;
+		var dur:Float = 0.0;
+		var rc:Int = -1;
+		untyped __cpp__('
+			std::string _natPath({1}.c_str());
+			int _ch = 0, _rate = 0;
+			double _dur = 0.0;
+			hx::EnterGCFreeZone();
+			{0} = ulisegas_vorbis_inspect(_natPath.c_str(), &_ch, &_rate, &_dur);
+			hx::ExitGCFreeZone();
+			{2} = _ch; {3} = _rate; {4} = _dur;
+		', rc, path, ch, rate, dur);
+		if (rc != 0 || rate <= 0 || dur <= 0.01) return null;
+		var fileSize:Int = 0;
+		try { fileSize = FileSystem.stat(path).size; } catch (_:Dynamic) { return null; }
+		var kbps = (fileSize * 8.0) / (dur * 1000.0);
+		return {
+			channels: ch,
+			rate: rate,
+			durationSec: dur,
+			kbps: kbps
+		};
+		#else
+		return null;
+		#end
 	}
 
 	public static function optimizeOggFile(
@@ -93,12 +76,8 @@ class NativeVorbisEncoder
 		if (meta.kbps <= skipIfBelowKbps)
 			return {ok: true, origBytes: origBytes, newBytes: origBytes, replaced: false, skipped: true, error: null};
 
-		var vf:VorbisFile = null;
-		var encPtr:cpp.RawPointer<cpp.Void> = null;
 		var tmpPath = path + '.opt';
 		var serialSeed = 1;
-		var writeErr = 0;
-		var closeErr = 0;
 		var mutexHeld = false;
 
 		inline function releaseVorbisLock()
@@ -112,92 +91,29 @@ class NativeVorbisEncoder
 			#end
 		}
 
-		// is not locked under concurrent decode/encode (concurrent Inst+Voices threads drop
+		// Keep concurrent transcodes serialized to bound CPU/RAM spikes on low-end devices.
+		// Decoding runs purely via stb_vorbis in C++ (no lime.ndll CFFI / Bytes::Set null-ptr race).
 		#if sys
 		_vorbisMutex.acquire();
 		mutexHeld = true;
+		serialSeed = _serialCounter++;
 		#end
 		try
 		{
-			NativePngOptimizer.acquireLimeCffiLock();
-			try
-			{
-				vf = VorbisFile.fromFile(path);
-				NativePngOptimizer.releaseLimeCffiLock();
-			}
-			catch (openVorbisErr:Dynamic)
-			{
-				NativePngOptimizer.releaseLimeCffiLock();
-				throw openVorbisErr;
-			}
-			#if sys
-			serialSeed = _serialCounter++;
-			#end
-			if (vf == null)
-			{
-				releaseVorbisLock();
-				return {ok: false, origBytes: origBytes, newBytes: origBytes, replaced: false, skipped: true, error: 'Failed to reopen VorbisFile'};
-			}
-
+			var tcErr:Int = -1;
 			untyped __cpp__('
-				std::string _natPath({1}.c_str());
+				std::string _inPath({1}.c_str());
+				std::string _outPath({2}.c_str());
 				hx::EnterGCFreeZone();
-				{0} = ulisegas_vorbis_open(_natPath.c_str(), {2}, {3}, (float){4}, {5});
+				{0} = ulisegas_vorbis_transcode_ogg(_inPath.c_str(), _outPath.c_str(), (float){3}, {4});
 				hx::ExitGCFreeZone();
-			', encPtr, tmpPath, meta.channels, meta.rate, quality, serialSeed);
-			if (encPtr == null)
-			{
-				NativePngOptimizer.acquireLimeCffiLock();
-				try vf.clear() catch (_:Dynamic) {}
-				NativePngOptimizer.releaseLimeCffiLock();
-				vf = null;
-				releaseVorbisLock();
-				return {ok: false, origBytes: origBytes, newBytes: origBytes, replaced: false, skipped: false, error: 'vorbis_open failed'};
-			}
-
-			var pcmBuf:Bytes = Bytes.alloc(65536);
-			var pcmData = pcmBuf.getData();
-			var reads = 0;
-			while (reads < 20000)
-			{
-				reads++;
-				NativePngOptimizer.acquireLimeCffiLock();
-				var got = 0;
-				try
-				{
-					got = vf.read(pcmBuf, 0, 65536, false, 2, true);
-					NativePngOptimizer.releaseLimeCffiLock();
-				}
-				catch (readErr:Dynamic)
-				{
-					NativePngOptimizer.releaseLimeCffiLock();
-					throw readErr;
-				}
-				if (got <= 0) break;
-				if (got > 65536) got = 65536;
-				untyped __cpp__('
-					unsigned char _natPcm[65536];
-					memcpy(_natPcm, {2}->GetBase(), (size_t){3});
-					hx::EnterGCFreeZone();
-					{0} = ulisegas_vorbis_write_pcm16({1}, _natPcm, {3});
-					hx::ExitGCFreeZone();
-				', writeErr, encPtr, pcmData, got);
-				if (writeErr != 0) break;
-			}
-			cpp.vm.Gc.enterGCFreeZone();
-			closeErr = untyped __cpp__('ulisegas_vorbis_close({0})', encPtr);
-			cpp.vm.Gc.exitGCFreeZone();
-			encPtr = null;
-			NativePngOptimizer.acquireLimeCffiLock();
-			try vf.clear() catch (_:Dynamic) {}
-			NativePngOptimizer.releaseLimeCffiLock();
-			vf = null;
+			', tcErr, path, tmpPath, quality, serialSeed);
 			releaseVorbisLock();
 
-			if (writeErr != 0 || closeErr != 0 || !FileSystem.exists(tmpPath))
+			if (tcErr != 0 || !FileSystem.exists(tmpPath))
 			{
 				try if (FileSystem.exists(tmpPath)) FileSystem.deleteFile(tmpPath) catch (_:Dynamic) {}
-				return {ok: false, origBytes: origBytes, newBytes: origBytes, replaced: false, skipped: false, error: 'Encode error ($writeErr/$closeErr)'};
+				return {ok: false, origBytes: origBytes, newBytes: origBytes, replaced: false, skipped: false, error: 'Transcode error ($tcErr)'};
 			}
 
 			var newBytes:Int = FileSystem.stat(tmpPath).size;
@@ -218,20 +134,6 @@ class NativeVorbisEncoder
 		}
 		catch (e:Dynamic)
 		{
-			if (encPtr != null)
-			{
-				cpp.vm.Gc.enterGCFreeZone();
-				untyped __cpp__('ulisegas_vorbis_close({0})', encPtr);
-				cpp.vm.Gc.exitGCFreeZone();
-				encPtr = null;
-			}
-			if (vf != null)
-			{
-				NativePngOptimizer.acquireLimeCffiLock();
-				try vf.clear() catch (_:Dynamic) {}
-				NativePngOptimizer.releaseLimeCffiLock();
-				vf = null;
-			}
 			releaseVorbisLock();
 			try if (FileSystem.exists(tmpPath)) FileSystem.deleteFile(tmpPath) catch (_:Dynamic) {}
 			return {ok: false, origBytes: origBytes, newBytes: origBytes, replaced: false, skipped: false, error: 'Exception: $e'};

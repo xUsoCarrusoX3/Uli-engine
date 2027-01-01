@@ -7,6 +7,23 @@
 #include "vorbis/codec.h"
 #include "vorbis/vorbisenc.h"
 
+extern "C" {
+typedef struct stb_vorbis stb_vorbis;
+typedef struct {
+    unsigned int sample_rate;
+    int channels;
+    unsigned int setup_memory_required;
+    unsigned int setup_temp_memory_required;
+    unsigned int temp_memory_required;
+    int max_frame_size;
+} stb_vorbis_info;
+stb_vorbis* stb_vorbis_open_filename(const char* filename, int* error, const void* alloc_buffer);
+stb_vorbis_info stb_vorbis_get_info(stb_vorbis* f);
+float stb_vorbis_stream_length_in_seconds(stb_vorbis* f);
+int stb_vorbis_get_samples_short_interleaved(stb_vorbis* f, int channels, short* buffer, int num_shorts);
+void stb_vorbis_close(stb_vorbis* f);
+}
+
 struct UlisegasVorbisEnc {
     FILE* outFile = nullptr;
     ogg_stream_state os;
@@ -145,6 +162,63 @@ int ulisegas_vorbis_close(void* handle) {
     if (enc->outFile) fclose(enc->outFile);
     delete enc;
     return status;
+}
+
+int ulisegas_vorbis_inspect(const char* path, int* outChannels, int* outRate, double* outDurationSec) {
+    if (!path || !*path) return -1;
+    int err = 0;
+    stb_vorbis* dec = stb_vorbis_open_filename(path, &err, nullptr);
+    if (!dec) return -2;
+    stb_vorbis_info info = stb_vorbis_get_info(dec);
+    float dur = stb_vorbis_stream_length_in_seconds(dec);
+    stb_vorbis_close(dec);
+    if (info.channels <= 0 || info.sample_rate == 0 || dur <= 0.01f) return -3;
+    if (outChannels) *outChannels = info.channels;
+    if (outRate) *outRate = (int)info.sample_rate;
+    if (outDurationSec) *outDurationSec = (double)dur;
+    return 0;
+}
+
+int ulisegas_vorbis_transcode_ogg(const char* inPath, const char* outPath, float quality, int serialSeed) {
+    if (!inPath || !*inPath || !outPath || !*outPath) return -1;
+    int err = 0;
+    stb_vorbis* dec = stb_vorbis_open_filename(inPath, &err, nullptr);
+    if (!dec) return -2;
+    stb_vorbis_info info = stb_vorbis_get_info(dec);
+    if (info.channels < 1 || info.channels > 2 || info.sample_rate < 8000 || info.sample_rate > 192000) {
+        stb_vorbis_close(dec);
+        return -3;
+    }
+    void* enc = ulisegas_vorbis_open(outPath, info.channels, (int)info.sample_rate, quality, serialSeed);
+    if (!enc) {
+        stb_vorbis_close(dec);
+        return -4;
+    }
+    const int maxFrames = 16384;
+    const int bufShorts = maxFrames * info.channels;
+    short* pcmBuf = (short*)malloc((size_t)bufShorts * sizeof(short));
+    if (!pcmBuf) {
+        ulisegas_vorbis_close(enc);
+        stb_vorbis_close(dec);
+        return -5;
+    }
+    int writeErr = 0;
+    int64_t totalFrames = 0;
+    const int64_t maxTotalFrames = 100000000LL;
+    while (totalFrames < maxTotalFrames) {
+        int frames = stb_vorbis_get_samples_short_interleaved(dec, info.channels, pcmBuf, bufShorts);
+        if (frames <= 0) break;
+        totalFrames += frames;
+        writeErr = ulisegas_vorbis_write_pcm16(enc, (const unsigned char*)pcmBuf, frames * info.channels * 2);
+        if (writeErr != 0) break;
+    }
+    free(pcmBuf);
+    stb_vorbis_close(dec);
+    int closeErr = ulisegas_vorbis_close(enc);
+    if (totalFrames <= 0) return -6;
+    if (writeErr != 0) return -10 + writeErr;
+    if (closeErr != 0) return -20 + closeErr;
+    return 0;
 }
 
 } // extern "C"
