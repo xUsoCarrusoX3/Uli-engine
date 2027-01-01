@@ -719,6 +719,8 @@ class OnlineModSync
 						: (lowRel.endsWith('.extcrc') ? rel.substr(0, rel.length - 7) : rel));
 					if (baseRel.toLowerCase().startsWith('_norepack/'))
 						baseRel = baseRel.substr(10);
+					else if (baseRel.toLowerCase().startsWith('_pair/'))
+						baseRel = baseRel.substr(6);
 					var keep = realExists && FileSystem.exists(realRoot + '/' + baseRel) && !FileSystem.isDirectory(realRoot + '/' + baseRel);
 					if (!keep)
 					{
@@ -1323,6 +1325,18 @@ class OnlineModSync
 		return built;
 	}
 
+	static function isExtremeCharAtlas(srcRoot:String, relPath:String):Bool
+	{
+		if (srcRoot == null || srcRoot.length == 0 || relPath == null) return false;
+		var normRoot = srcRoot.replace('\\', '/');
+		while (normRoot.endsWith('/')) normRoot = normRoot.substr(0, normRoot.length - 1);
+		var low = relPath.toLowerCase();
+		if (!low.endsWith('.png') && !low.endsWith('.xml')) return false;
+		var pngRelLow = low.substr(0, low.length - 4) + '.png';
+		var idx = getExtremeCharIndex(normRoot);
+		return idx.byPngLower.exists(pngRelLow);
+	}
+
 	static function tryPrepareExtremeCharGroup(
 		srcRoot:String,
 		srcAbs:String,
@@ -1389,7 +1403,7 @@ class OnlineModSync
 
 		var crcParts:Array<String> = [computeFileCrc(pngAbs), computeFileCrc(xmlAbs)];
 		for (rf in refs) crcParts.push(computeFileCrc(rf.abs));
-		var expectedStamp = 'v4ext:' + crcParts.join('+');
+		var expectedStamp = 'v5ext:' + crcParts.join('+');
 
 		var reqOptAbs = optRoot + '/' + relPath;
 		var reqOrigBytes = 0;
@@ -1398,8 +1412,8 @@ class OnlineModSync
 		var groupLock = getFileOptMutex(optPngAbs);
 		groupLock.acquire();
 
-		// cache hit check across PNG + XML + all referencing character JSONs
-		if (FileSystem.exists(optPngAbs) && FileSystem.exists(optXmlAbs) && FileSystem.exists(stampPath))
+		// cache hit check across PNG + XML + all referencing character JSONs (reject if stale .paircrc clobbered this slot)
+		if (FileSystem.exists(optPngAbs) && FileSystem.exists(optXmlAbs) && FileSystem.exists(stampPath) && !FileSystem.exists(optPngAbs + '.paircrc'))
 		{
 			var allReady = true;
 			for (rf in refs)
@@ -1521,6 +1535,9 @@ class OnlineModSync
 					if (FileSystem.exists(tc.dst)) FileSystem.deleteFile(tc.dst);
 					FileSystem.rename(tc.tmp, tc.dst);
 				}
+				var stalePairStamp = optPngAbs + '.paircrc';
+				if (FileSystem.exists(stalePairStamp))
+					try FileSystem.deleteFile(stalePairStamp) catch (_:Dynamic) {}
 				File.saveContent(stampPath, expectedStamp + '|' + grpKind);
 			}
 			catch (_:Dynamic)
@@ -1561,7 +1578,8 @@ class OnlineModSync
 		relPath:String,
 		srcCrc:String,
 		optRoot:String,
-		extreme:Bool = false
+		extreme:Bool = false,
+		?isolateSubdir:String
 	):Null<{path:String, origBytes:Int, optBytes:Int, kind:String}>
 	{
 		var low = relPath.toLowerCase();
@@ -1593,13 +1611,17 @@ class OnlineModSync
 		try { origPngBytes = FileSystem.stat(pngAbs).size; } catch (_:Dynamic) {}
 		try { origXmlBytes = FileSystem.stat(xmlAbs).size; } catch (_:Dynamic) {}
 
-		var optPngAbs = optRoot + '/' + pngRel;
-		var optXmlAbs = optRoot + '/' + xmlRel;
+		var rawOptPngAbs = optRoot + '/' + pngRel;
+		if ((isolateSubdir == null || isolateSubdir.length == 0) && extreme && FileSystem.exists(rawOptPngAbs + '.extcrc'))
+			isolateSubdir = '_pair';
+		var pairRoot:String = (isolateSubdir != null && isolateSubdir.length > 0) ? (optRoot + '/' + isolateSubdir) : optRoot;
+		var optPngAbs = pairRoot + '/' + pngRel;
+		var optXmlAbs = pairRoot + '/' + xmlRel;
 		var pairStampPath = optPngAbs + '.paircrc';
 
 		var pngCrc:String = isPng ? srcCrc : computeFileCrc(pngAbs);
 		var xmlCrc:String = isXml ? srcCrc : computeFileCrc(xmlAbs);
-		var expectedStamp = (extreme ? 'v4pair_ext:' : 'v4pair:') + pngCrc + '+' + xmlCrc;
+		var expectedStamp = (extreme ? 'v5pair_ext:' : 'v4pair:') + pngCrc + '+' + xmlCrc;
 
 		var pairLock = getFileOptMutex(optPngAbs);
 		pairLock.acquire();
@@ -1917,9 +1939,13 @@ class OnlineModSync
 		}
 
 		// lossless Sparrow atlas pair repacking (only when both .png and .xml are synced together)
+		// isolate into _pair/ when extreme char-group declined a character atlas (e.g. sibling char JSON not requested)
+		// so unscaled k=1.0 frames can never overwrite an .extcrc-owned downscaled PNG/XML
+		var pairIsolate:String = null;
 		if (allowRepack)
 		{
-			var pairRes = tryPrepareOptimizedSparrowPair(srcAbs, relPath, srcCrc, optRoot, extreme);
+			pairIsolate = (extreme && !isFallbackSrc && srcRoot != null && srcRoot.length > 0 && requestedRelSet != null && isExtremeCharAtlas(srcRoot, relPath)) ? '_pair' : null;
+			var pairRes = tryPrepareOptimizedSparrowPair(srcAbs, relPath, srcCrc, optRoot, extreme, pairIsolate);
 			if (pairRes != null)
 				return pairRes;
 		}
@@ -1932,7 +1958,7 @@ class OnlineModSync
 			return {path: srcAbs, origBytes: origBytes, optBytes: origBytes, kind: 'copy'};
 
 		// isolate non-repacked PNGs so they never overwrite a repacked Sparrow atlas sharing the same optRoot
-		var optAbs = allowRepack ? (optRoot + '/' + relPath) : (optRoot + '/_norepack/' + relPath);
+		var optAbs = (allowRepack && pairIsolate == null) ? (optRoot + '/' + relPath) : (optRoot + '/_norepack/' + relPath);
 		var stampPath = optAbs + '.srccrc';
 		// Version.png,.ogg & video stamps (v4: / v4e: for PNG lossless+alpha fix, v3: for audio/video)
 		var relLowForStamp = relPath.toLowerCase();
