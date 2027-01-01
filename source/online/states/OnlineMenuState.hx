@@ -2355,7 +2355,7 @@ class OnlineMenuState extends MusicBeatState
 			setCreateAdvOpen(false);
 			_cloudAutoConnectSilent = false;
 			FlxG.sound.play(Paths.sound('confirmMenu'));
-			var syncMode = (syncModeSeg != null && syncModeSeg.selectedIndex == 1) ? 'full' : 'song';
+			var syncMode = 'song';
 			var maxP = _createMaxPlayers;
 			var winCond = switch (_createWinCondIdx)
 			{
@@ -2445,28 +2445,10 @@ class OnlineMenuState extends MusicBeatState
 		createAdvGroup.add(makeHubGlassCard(advRx, topY, aColW, 134, 16, 0x20FFFFFF, 0x2EFFFFFF, 1.0, 0.06));
 		createAdvGroup.add(makeHubText(advRx + 16, topY + 14, aColW - 32, tr('online_sync_policy_lbl', 'Song Sharing Mode'), 13, 0xFFF4F7FC, true, LEFT));
 		syncModeSeg = new MiuixSegmented(advRx + 16, topY + 42, aColW - 32, 36, [
-			tr('online_sync_fast', 'Quick Stream'),
-			tr('online_sync_full_short', 'Full Mod Pack')
-		], 0, function(idx)
+			tr('online_sync_fast', 'Quick Stream')
+		], 0, function(_idx)
 		{
-			if (idx == 1)
-			{
-				syncModeSeg.selectedIndex = 0;
-				refreshSyncModeDesc();
-				PsychUIInputText.focusOn = null;
-				openSubState(new OnlineFullModConfirmSubState(function(accepted:Bool)
-				{
-					if (!exists || !alive) return;
-					if (accepted)
-					{
-						syncModeSeg.selectedIndex = 1;
-					}
-					refreshSyncModeDesc();
-					refreshStreamOptDesc();
-					refreshCreateRulesSummary();
-				}));
-				return;
-			}
+			syncModeSeg.selectedIndex = 0;
 			refreshSyncModeDesc();
 			refreshCreateRulesSummary();
 		}, 11, camUI);
@@ -2546,9 +2528,7 @@ class OnlineMenuState extends MusicBeatState
 			case 2: tr('online_shaders_off', 'Force OFF');
 			default: tr('online_shaders_on', 'Force ON');
 		};
-		var syncTxt:String = (syncModeSeg != null && syncModeSeg.selectedIndex == 1)
-			? tr('online_sync_full_short', 'Full Mod Pack')
-			: tr('online_sync_fast', 'Quick Stream');
+		var syncTxt:String = tr('online_sync_fast', 'Quick Stream');
 		var fairTxt:String = (fairLockSwitch != null && !fairLockSwitch.checked) ? 'OFF' : 'ON';
 		createRulesSummaryTxt.text = 'Fair play: $fairTxt  |  Shaders: $shTxt  |  $syncTxt';
 	}

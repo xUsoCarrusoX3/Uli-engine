@@ -84,7 +84,7 @@ class WeekData {
 	static var _reloadCacheMap:Map<String, WeekData> = null;
 	static var _reloadCacheAt:Float = 0.0;
 	#if sys
-	static inline final DISK_CACHE_VERSION:Int = 5;
+	static inline final DISK_CACHE_VERSION:Int = 6;
 	static var _diskCacheMutex:sys.thread.Mutex = new sys.thread.Mutex();
 	static var _diskCacheBlob:Dynamic = null;
 	static var _diskCacheLoaded:Bool = false;

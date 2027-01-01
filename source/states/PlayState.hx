@@ -96,6 +96,7 @@ class PlayState extends MusicBeatState
 	public var isCameraOnForcedPos:Bool = false;
 
 	public var boyfriendMap:Map<String, Character> = new Map<String, Character>();
+	var _charPreSwapVisible:haxe.ds.ObjectMap<Character, Bool> = new haxe.ds.ObjectMap<Character, Bool>();
 	public var dadMap:Map<String, Character> = new Map<String, Character>();
 	public var gfMap:Map<String, Character> = new Map<String, Character>();
 
@@ -3195,6 +3196,12 @@ class PlayState extends MusicBeatState
 		uiGroup.add(timeBar);
 		uiGroup.add(timeTxt);
 
+		if (!isNotesOnlyMode())
+		{
+			laneUnderlay = new backend.LaneUnderlay();
+			laneUnderlay.setCameras([camHUD]);
+			noteGroup.add(laneUnderlay);
+		}
 		noteGroup.add(strumLineNotes);
 
 		if(ClientPrefs.data.timeBarType == 'Song Name')
@@ -3672,6 +3679,19 @@ class PlayState extends MusicBeatState
 		_psMark('pre_create_post');
 		stagesFunc(function(stage:BaseStage) stage.createPost());
 		callOnScripts('onCreatePost');
+		// General V-Slice parity: dispatch onStateChangeEnd only to helper Modules explicitly scoped to { state: PlayState }.
+		// Kept disabled in online matches during staged rollout.
+		if (isVSliceSession() && !isOnlineMatch())
+		{
+			for (hEntry in vsliceLoadedHelpers)
+			{
+				if (hEntry == null || hEntry.inst == null || !hEntry.inst.exists('onStateChangeEnd')) continue;
+				if (backend.VSliceModCompat.isPlayStateScopedModuleFile(hEntry.inst.filePath))
+				{
+					try { hEntry.inst.call('onStateChangeEnd', [{ targetState: this }]); } catch (_:Dynamic) {}
+				}
+			}
+		}
 		_psMark('on_create_post_done');
 		syncAutoABotShader();
 		captureVSliceInitialShaders();
@@ -5276,7 +5296,7 @@ class PlayState extends MusicBeatState
 		}
 		else
 		{
-			var gfIsTankNene = (gf.curCharacter == 'nene-tankmen');
+			var gfIsTankNene = (gf.curCharacter == 'nene-tankmen' || gf.curCharacter == 'otis-speaker');
 			backend.VSliceModCompat.applyABotPartnerShader(
 				gf.shader,
 				[_autoABot.speaker, _autoABot.darkSpeaker, _autoABot.bg, _autoABot.eyes, _autoABot.eyeBg],
@@ -6484,6 +6504,7 @@ class PlayState extends MusicBeatState
 			}
 			ch.recalculateDanceIdle();
 		}
+		_charPreSwapVisible.clear();
 		_autoHidGfForDad = false;
 		if (dad != null && dad.alive && dad.curCharacter.startsWith('gf') && gf != null && gf.alive)
 		{
@@ -12012,6 +12033,21 @@ class PlayState extends MusicBeatState
 				}
 			}
 		}
+		if (laneUnderlay != null)
+		{
+			laneUnderlay.beginSync();
+			var _luShow:Bool = !isNotesOnlyMode() && camHUD != null && camHUD.visible;
+			if (_luShow)
+			{
+				var _luStrums = getLocalStrums();
+				if (_luStrums != null && _luStrums.members != null)
+				{
+					for (_luS in _luStrums.members)
+						laneUnderlay.pushStrum(_luS);
+				}
+			}
+			laneUnderlay.endSync(_luShow);
+		}
 		if (edgeMirrors != null)
 		{
 			edgeMirrors.sync(this.members);
@@ -12960,14 +12996,16 @@ case 'Change Character':
 								}
 
 								var lastAlpha:Float = boyfriend.alpha;
-								var lastVis:Bool = boyfriend.visible;
+								_charPreSwapVisible.set(boyfriend, boyfriend.visible);
 								boyfriend.alpha = 0.00001;
 								boyfriend.visible = false;
 								boyfriend.active = false;
 								boyfriend = boyfriendMap.get(value2);
+								var forceHideBf:Bool = isNotesOnlyMode() || (backend.VSliceModCompat.isActive() && backend.VSliceModCompat.activeHideBoyfriend);
+								var nextVis:Bool = forceHideBf ? false : (_charPreSwapVisible.exists(boyfriend) ? _charPreSwapVisible.get(boyfriend) : true);
 								boyfriend.alpha = lastAlpha;
-								boyfriend.visible = lastVis;
-								boyfriend.active = true;
+								boyfriend.visible = nextVis;
+								boyfriend.active = !forceHideBf;
 								iconP1.changeIcon(boyfriend.healthIcon);
 								lastChangedCharacter = boyfriend.curCharacter;
 								if (isOnlineMatch() && _onlineExtraTrackCount > 0)
@@ -13008,11 +13046,13 @@ case 'Change Character':
 
 								var wasGf = dad.curCharacter.startsWith('gf-') || dad.curCharacter == 'gf';
 								var lastAlpha:Float = dad.alpha;
-								var lastVis:Bool = dad.visible;
+								_charPreSwapVisible.set(dad, dad.visible);
 								dad.alpha = 0.00001;
 								dad.visible = false;
 								dad.active = false;
 								dad = dadMap.get(value2);
+								var forceHideDad:Bool = isNotesOnlyMode() || (backend.VSliceModCompat.isActive() && backend.VSliceModCompat.activeHideOpponent);
+								var nextVis:Bool = forceHideDad ? false : (_charPreSwapVisible.exists(dad) ? _charPreSwapVisible.get(dad) : true);
 								if(!dad.curCharacter.startsWith('gf-') && dad.curCharacter != 'gf') {
 									_autoHidGfForDad = false;
 									if(wasGf && gf != null) {
@@ -13025,8 +13065,8 @@ case 'Change Character':
 									gf.active = false;
 								}
 								dad.alpha = lastAlpha;
-								dad.visible = lastVis;
-								dad.active = true;
+								dad.visible = nextVis;
+								dad.active = !forceHideDad;
 								iconP2.changeIcon(dad.healthIcon);
 								lastChangedCharacter = dad.curCharacter;
 								if (isOnlineMatch() && _onlineExtraTrackCount > 0)
@@ -14594,6 +14634,7 @@ public var transitioning = false;
 	public var uiGroup:FlxSpriteGroup;
 	// Stores Note Objects in a Group
 	public var noteGroup:FlxTypedGroup<FlxBasic>;
+	public var laneUnderlay:backend.LaneUnderlay = null;
 
 	private function cachePopUpScore()
 	{
@@ -15984,7 +16025,7 @@ public var transitioning = false;
 		if(result == LuaUtils.Function_Stop && !legacyPreStop) return;
 
 		var vsliceDispatchedPre = false;
-		if (!isRightSideNote && backend.VSliceModCompat.isActive())
+		if (!isRightSideNote && !note.isSustainNote && backend.VSliceModCompat.isActive())
 		{
 			// official funkin dispatches onNoteHit before opponent singing, strum confirm, hold covers, and vocal unmute
 			// so scripts (e.g. dead-opponent cutscene easter eggs) can call event.cancelEvent
@@ -16073,7 +16114,7 @@ public var transitioning = false;
 			stagesFunc(function(stage:BaseStage) stage.opponentNoteHit(note));
 			var res:Dynamic = callLuaNoteCallback('opponentNoteHit', notes.members.indexOf(note), note.noteData, note.noteType, note.isSustainNote, false);
 			if(res != LuaUtils.Function_Stop && res != LuaUtils.Function_StopHScript && res != LuaUtils.Function_StopAll) callOnHScript('opponentNoteHit', [note]);
-			if (backend.VSliceModCompat.isActive() && !vsliceDispatchedPre)
+			if (backend.VSliceModCompat.isActive() && !note.isSustainNote && !vsliceDispatchedPre)
 				callOnHScript('onNoteHit', [backend.VSliceModCompat.makeNoteHitEvent(note, false)]);
 		}
 
@@ -16107,7 +16148,7 @@ public var transitioning = false;
 		}
 
 		var vslicePlayerDispatchedPre = false;
-		if (!isOnlineDadHit && backend.VSliceModCompat.isActive())
+		if (!isOnlineDadHit && !note.isSustainNote && backend.VSliceModCompat.isActive())
 		{
 			// Official Funkin dispatches onNoteHit before singing, strum confirm, combo, vocals, and health changes
 			// so NoteKind/song scripts can cancel the normal hit (and optionally call strumline.hitNote themselves).
@@ -16302,7 +16343,7 @@ public var transitioning = false;
 			// that only implement goodNoteHit and not opponentNoteHit
 			if (!note.hitCausesMiss)
 				callHudOnlyGlobalScriptsGoodNoteHit(note);
-			if (backend.VSliceModCompat.isActive())
+			if (backend.VSliceModCompat.isActive() && !note.isSustainNote)
 				callOnHScript('onNoteHit', [backend.VSliceModCompat.makeNoteHitEvent(note, false)]);
 		}
 		else
@@ -16314,7 +16355,7 @@ public var transitioning = false;
 				result = callLuaNoteCallback('goodNoteHit', notes.members.indexOf(note), leData, leType, isSus, !_onlineInLocalGoodNoteHit);
 			});
 			if(result != LuaUtils.Function_Stop && result != LuaUtils.Function_StopHScript && result != LuaUtils.Function_StopAll) callOnHScript('goodNoteHit', [note]);
-			if (backend.VSliceModCompat.isActive() && !vslicePlayerDispatchedPre)
+			if (backend.VSliceModCompat.isActive() && !note.isSustainNote && !vslicePlayerDispatchedPre)
 				callOnHScript('onNoteHit', [backend.VSliceModCompat.makeNoteHitEvent(note, true)]);
 		}
 		if (vsliceSustains && !note.isSustainNote && !note.hitCausesMiss && note.vsliceTrail != null && note.vsliceTrail.alive)

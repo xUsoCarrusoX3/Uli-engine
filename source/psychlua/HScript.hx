@@ -983,6 +983,8 @@ class HScript extends Iris
 		set('FlxEase', flixel.tweens.FlxEase);
 		set('FlxColor', CustomFlxColor);
 		Iris.proxyImports.set('flixel.util.FlxColor', CustomFlxColor);
+		set('FlxKey', CustomFlxKey.getProxy());
+		Iris.proxyImports.set('flixel.input.keyboard.FlxKey', CustomFlxKey.getProxy());
 		set('Countdown', backend.BaseStage.Countdown);
 		set('PlayState', PlayState);
 		set('Paths', Paths);
@@ -1271,7 +1273,11 @@ class HScript extends Iris
 				hasEntry: function(?id:String):Bool return id != null && id.length > 0,
 				listEntryIds: function() return []
 			}});
+			set('CreditsDataHandler', { CREDITS_DATA: { entries: ([] : Array<Dynamic>) } });
 			set('NoteSplash', objects.NoteSplash);
+			set('NoteSprite', backend.VSliceModCompat.VSliceNoteSprite);
+			set('SongNoteData', backend.VSliceModCompat.VSliceSongNoteData);
+			set('GRhythmUtil', backend.VSliceModCompat.VSliceGRhythmUtil);
 			set('Strumline', backend.VSliceModCompat.VSliceStrumlineDummy);
 			set('StrumlineNote', backend.VSliceModCompat.VSliceStrumlineNote);
 			set('NoteDirection', {LEFT: 0, DOWN: 1, UP: 2, RIGHT: 3});
@@ -1302,7 +1308,7 @@ class HScript extends Iris
 			set('Layer', backend.VSliceModCompat.VSliceAnimateLayer);
 			set('Frame', backend.VSliceModCompat.VSliceAnimateFrame);
 			set('FlxTypedSpriteGroup', flixel.group.FlxSpriteGroup);
-			set('Constants', { STEPS_PER_BEAT: 4, MS_PER_SEC: 1000, DEFAULT_BOP_INTENSITY: 1.015, DEFAULT_ZOOM_RATE: 4, HEALTH_MAX: 2.0, HEALTH_MIN: 0.0, HEALTH_STARTING: 1.0, HEALTH_MISS_PENALTY: 0.0475, HEALTH_HOLD_BONUS_PER_SECOND: 0.15, SCORE_HOLD_BONUS_PER_SECOND: 250, COLOR_HEALTH_BAR_GREEN: 0xFF66FF33, COLOR_HEALTH_BAR_RED: 0xFFFF0000, TITLE: "Friday Night Funkin'", DEFAULT_VARIATION: 'default', STRUMLINE_X_OFFSET: 54 });
+			set('Constants', { STEPS_PER_BEAT: 4, MS_PER_SEC: 1000, DEFAULT_BOP_INTENSITY: 1.015, DEFAULT_ZOOM_RATE: 4, HEALTH_MAX: 2.0, HEALTH_MIN: 0.0, HEALTH_STARTING: 1.0, HEALTH_SICK_BONUS: 0.03, HEALTH_GOOD_BONUS: 0.015, HEALTH_BAD_BONUS: 0.0, HEALTH_SHIT_BONUS: -0.02, HEALTH_MISS_PENALTY: -0.0475, HEALTH_GHOST_MISS_PENALTY: (ClientPrefs.data.ghostTapping ? 0.0 : -0.04), SCORE_GHOST_MISS_PENALTY: (ClientPrefs.data.ghostTapping ? 0 : -10), GHOST_TAPPING: ClientPrefs.data.ghostTapping, JUDGEMENT_SICK_COMBO_BREAK: false, JUDGEMENT_GOOD_COMBO_BREAK: false, JUDGEMENT_BAD_COMBO_BREAK: false, JUDGEMENT_SHIT_COMBO_BREAK: true, HEALTH_HOLD_BONUS_PER_SECOND: 0.15, SCORE_HOLD_BONUS_PER_SECOND: 250, COLOR_HEALTH_BAR_GREEN: 0xFF66FF33, COLOR_HEALTH_BAR_RED: 0xFFFF0000, TITLE: "Friday Night Funkin'", DEFAULT_VARIATION: 'default', STRUMLINE_X_OFFSET: 54 });
 			set('Strumline', backend.VSliceModCompat.VSliceStrumlineDummy);
 			set('StrumlineNote', backend.VSliceModCompat.VSliceStrumlineNote);
 			set('DpzKapiSong', { instance: null });
@@ -1492,7 +1498,7 @@ class HScript extends Iris
 			set('Layer', backend.VSliceModCompat.VSliceAnimateLayer);
 			set('Frame', backend.VSliceModCompat.VSliceAnimateFrame);
 			set('FlxTypedSpriteGroup', flixel.group.FlxSpriteGroup);
-			set('Constants', { STEPS_PER_BEAT: 4, MS_PER_SEC: 1000, DEFAULT_BOP_INTENSITY: 1.015, DEFAULT_ZOOM_RATE: 4, HEALTH_MAX: 2.0, HEALTH_MIN: 0.0, HEALTH_STARTING: 1.0, HEALTH_MISS_PENALTY: 0.0475, HEALTH_HOLD_BONUS_PER_SECOND: 0.15, SCORE_HOLD_BONUS_PER_SECOND: 250, COLOR_HEALTH_BAR_GREEN: 0xFF66FF33, COLOR_HEALTH_BAR_RED: 0xFFFF0000, TITLE: "Friday Night Funkin'", DEFAULT_VARIATION: 'default', STRUMLINE_X_OFFSET: 54 });
+			set('Constants', { STEPS_PER_BEAT: 4, MS_PER_SEC: 1000, DEFAULT_BOP_INTENSITY: 1.015, DEFAULT_ZOOM_RATE: 4, HEALTH_MAX: 2.0, HEALTH_MIN: 0.0, HEALTH_STARTING: 1.0, HEALTH_SICK_BONUS: 0.03, HEALTH_GOOD_BONUS: 0.015, HEALTH_BAD_BONUS: 0.0, HEALTH_SHIT_BONUS: -0.02, HEALTH_MISS_PENALTY: -0.0475, HEALTH_GHOST_MISS_PENALTY: (ClientPrefs.data.ghostTapping ? 0.0 : -0.04), SCORE_GHOST_MISS_PENALTY: (ClientPrefs.data.ghostTapping ? 0 : -10), GHOST_TAPPING: ClientPrefs.data.ghostTapping, JUDGEMENT_SICK_COMBO_BREAK: false, JUDGEMENT_GOOD_COMBO_BREAK: false, JUDGEMENT_BAD_COMBO_BREAK: false, JUDGEMENT_SHIT_COMBO_BREAK: true, HEALTH_HOLD_BONUS_PER_SECOND: 0.15, SCORE_HOLD_BONUS_PER_SECOND: 250, COLOR_HEALTH_BAR_GREEN: 0xFF66FF33, COLOR_HEALTH_BAR_RED: 0xFFFF0000, TITLE: "Friday Night Funkin'", DEFAULT_VARIATION: 'default', STRUMLINE_X_OFFSET: 54 });
 			set('Strumline', backend.VSliceModCompat.VSliceStrumlineDummy);
 			set('StrumlineNote', backend.VSliceModCompat.VSliceStrumlineNote);
 			set('DpzKapiSong', { instance: null });
@@ -1919,6 +1925,9 @@ class HScript extends Iris
 			case 'Reflect': if (isVSlice && backend.VSliceModCompat.isActive()) return backend.VSliceModCompat.VSliceReflect;
 			case 'CutsceneType': if (isVSlice && backend.VSliceModCompat.isActive()) return { STARTING: 0, ENDING: 1, MIDSONG: 2, VIDEO: 3, DIALOGUE: 4 };
 			case 'CutsceneQueue': if (isVSlice && backend.VSliceModCompat.isActive()) return backend.VSliceModCompat.VSliceCutsceneQueue;
+			case 'NoteSprite': if (pkg.startsWith('funkin.') || (isVSlice && backend.VSliceModCompat.isActive())) return backend.VSliceModCompat.VSliceNoteSprite;
+			case 'SongNoteData': if (pkg.startsWith('funkin.') || (isVSlice && backend.VSliceModCompat.isActive())) return backend.VSliceModCompat.VSliceSongNoteData;
+			case 'GRhythmUtil': if (pkg.startsWith('funkin.') || (isVSlice && backend.VSliceModCompat.isActive())) return backend.VSliceModCompat.VSliceGRhythmUtil;
 			case 'ErrorHandledRuntimeShader': return shaders.ErrorHandledShader.ErrorHandledRuntimeShader;
 			case 'CompatRuntimeShader': return shaders.ErrorHandledShader.CompatRuntimeShader;
 			case 'ErrorHandledShader': return shaders.ErrorHandledShader;
@@ -1950,6 +1959,7 @@ class HScript extends Iris
 			case 'StageData': if (pkg == '' || pkg == 'backend.') return backend.StageData;
 			case 'PsychCamera': return backend.PsychCamera;
 			case 'FlxColor': return CustomFlxColor;
+			case 'FlxKey': return CustomFlxKey.getProxy();
 			case 'FlxAxes': return {
 				X: flixel.util.FlxAxes.X,
 				Y: flixel.util.FlxAxes.Y,
@@ -2284,6 +2294,32 @@ class CustomFlxColor {
 	{
 		var parsed:Null<FlxColor> = backend.CoolUtil.parseFlxColorSafe(str);
 		return parsed != null ? cast parsed : 0;
+	}
+}
+
+class CustomFlxKey {
+	static var _proxy:Dynamic = null;
+	public static function getProxy():Dynamic {
+		if (_proxy != null) return _proxy;
+		var obj:Dynamic = {
+			NONE: cast(flixel.input.keyboard.FlxKey.NONE, Int),
+			ANY: cast(flixel.input.keyboard.FlxKey.ANY, Int),
+			fromStringMap: flixel.input.keyboard.FlxKey.fromStringMap,
+			toStringMap: flixel.input.keyboard.FlxKey.toStringMap,
+			fromString: function(s:String):Int {
+				if (s == null) return cast(flixel.input.keyboard.FlxKey.NONE, Int);
+				return cast(flixel.input.keyboard.FlxKey.fromString(s), Int);
+			},
+			toString: function(k:Dynamic):String {
+				if (k == null) return 'NONE';
+				var s:String = flixel.input.keyboard.FlxKey.toStringMap.get(Std.int(k));
+				return s != null ? s : 'NONE';
+			}
+		};
+		for (k => v in flixel.input.keyboard.FlxKey.fromStringMap)
+			Reflect.setField(obj, k, cast(v, Int));
+		_proxy = obj;
+		return obj;
 	}
 }
 
@@ -3498,6 +3534,63 @@ class CustomInterp extends crowplexus.hscript.Interp
 					}
 				};
 				if (f == 'songEvents') return (backend.VSliceModCompat.activeChartEvents != null) ? backend.VSliceModCompat.activeChartEvents : [];
+				if (f == 'conductorInUse') return backend.VSliceModCompat.VSliceConductorProxy.instance;
+				if (f == 'startingSong') return states.PlayState.instance != null ? states.PlayState.instance.startingSong : false;
+				if (f == 'isChartingMode') return states.PlayState.chartingMode;
+				if (f == 'isGameOverState') return states.PlayState.instance != null ? states.PlayState.instance.isDead : false;
+				if (f == 'refresh') return function():Void {};
+				if (f == 'applyScore') return function(?score:Dynamic, ?rating:Dynamic, ?healthChange:Dynamic, ?isComboBreak:Dynamic):Void {
+					var ps = states.PlayState.instance;
+					if (ps == null) return;
+					var sc:Int = (score != null && (Std.isOfType(score, Int) || Std.isOfType(score, Float))) ? Std.int(score) : 0;
+					var hc:Float = (healthChange != null && (Std.isOfType(healthChange, Int) || Std.isOfType(healthChange, Float))) ? Std.parseFloat(Std.string(healthChange)) : 0.0;
+					if (sc != 0) ps.songScore += sc;
+					if (hc != 0.0) ps.health += hc;
+					var rLow:String = (rating != null) ? Std.string(rating).toLowerCase().trim() : '';
+					var ratingMod:Float = 1.0;
+					if (rLow.length > 0 && ps.ratingsData != null)
+					{
+						var matchKey:String = (rLow == 'marv' || rLow == 'marvelous') ? 'sick' : rLow;
+						var foundRating = false;
+						for (rd in ps.ratingsData)
+						{
+							if (rd != null && rd.name != null && rd.name.toLowerCase() == matchKey)
+							{
+								ratingMod = rd.ratingMod;
+								rd.hits++;
+								foundRating = true;
+								break;
+							}
+						}
+						if (!foundRating)
+						{
+							ratingMod = switch (matchKey) {
+								case 'sick': 1.0;
+								case 'good': 0.67;
+								case 'bad': 0.34;
+								case 'shit' | 'miss': 0.0;
+								default: (isComboBreak == true ? 0.0 : 1.0);
+							};
+						}
+					}
+					else if (isComboBreak == true)
+					{
+						ratingMod = 0.0;
+					}
+					ps.totalPlayed++;
+					ps.totalNotesHit += ratingMod;
+					if (isComboBreak == true)
+					{
+						@:privateAccess ps.combo = 0;
+						ps.songMisses++;
+					}
+					else
+					{
+						@:privateAccess ps.combo++;
+						ps.songHits++;
+					}
+					ps.RecalculateRating(isComboBreak == true);
+				};
 				if (f == 'hudCameraZoomIntensity') return states.PlayState.instance != null ? states.PlayState.instance.hudCameraZoomIntensity : 0.03;
 				if (f == 'defaultHUDCameraZoom') return states.PlayState.instance != null ? states.PlayState.instance.defaultHUDCameraZoom : 1.0;
 				if (f == 'cameraBopMultiplier') return states.PlayState.instance != null ? states.PlayState.instance.cameraBopMultiplier : 1.0;
@@ -3996,7 +4089,7 @@ class CustomInterp extends crowplexus.hscript.Interp
 						}
 						if (!foundAny) return 0.0;
 						if (f == 'x') return minX;
-						if (f == 'y') return minY;
+						if (f == 'y') return isStrumGrp ? (minY + backend.VSliceModCompat.VSliceStrumlineDummy.INITIAL_OFFSET) : minY;
 						if (f == 'width') return Math.max(0.0, maxR - minX);
 						return Math.max(0.0, maxB - minY);
 					}
@@ -4061,6 +4154,37 @@ class CustomInterp extends crowplexus.hscript.Interp
 					}
 					if (f == 'zIndex') return 0.0;
 					if (f == 'isDownscroll') return (states.PlayState.instance != null) ? states.PlayState.isEffectiveDownScroll() : ClientPrefs.data.downScroll;
+					if (f == 'strumlineNotes')
+					{
+						var grpNotes:flixel.group.FlxGroup.FlxTypedGroup<Dynamic> = cast o;
+						return grpNotes;
+					}
+					if (f == 'holdNotes') return [];
+					if (f == 'noteSplashes') return (states.PlayState.instance != null && states.PlayState.instance.grpNoteSplashes != null) ? states.PlayState.instance.grpNoteSplashes : { members: [] };
+					if (f == 'showNotesplash') return !ClientPrefs.data.hideHud;
+					if (f == 'noteStyle') return backend.VSliceModCompat.VSliceNoteStyleRegistry.instance.fetchEntry(backend.VSliceModCompat.activeNoteStyle);
+					if (f == 'constructNoteHoldCover') return function():Dynamic return null;
+					if (f == 'getXPos') return function(dir:Int):Float return dir * 112.0;
+					if (f == 'onNoteIncoming')
+					{
+						var niKey:String = (states.PlayState.instance != null && o == states.PlayState.instance.playerStrums)
+							? '__vslice_onNoteIncoming_ply' : '__vslice_onNoteIncoming_opp';
+						var niObj:Dynamic = (states.PlayState.instance != null && states.PlayState.instance.variables != null)
+							? states.PlayState.instance.variables.get(niKey) : null;
+						if (niObj == null)
+						{
+							var listeners:Array<Dynamic> = [];
+							niObj = {
+								add: function(?fn:Dynamic):Void { if (fn != null) listeners.push(fn); },
+								addOnce: function(?fn:Dynamic):Void { if (fn != null) listeners.push(fn); },
+								remove: function(?fn:Dynamic):Void { if (fn != null) listeners.remove(fn); },
+								_listeners: listeners
+							};
+							if (states.PlayState.instance != null && states.PlayState.instance.variables != null)
+								states.PlayState.instance.variables.set(niKey, niObj);
+						}
+						return niObj;
+					}
 					if (f == 'noteData') return [];
 					if (f == 'applyNoteData') return function(?d:Dynamic):Void {};
 					if (f == 'fadeInArrows') return function():Void {};
@@ -4098,6 +4222,8 @@ class CustomInterp extends crowplexus.hscript.Interp
 							if (realNote != null && realNote.alive && realNote.exists)
 							{
 								realNote.wasGoodHit = true;
+								if (!realNote.isSustainNote && !realNote.hitCausesMiss && realNote.vsliceTrail != null && realNote.vsliceTrail.alive)
+									@:privateAccess psRef.onVSliceHoldStart(realNote.vsliceTrail, realNote.mustPress);
 								if (removeNote != false && !realNote.isSustainNote)
 									psRef.invalidateNote(realNote);
 							}
@@ -4615,6 +4741,17 @@ class CustomInterp extends crowplexus.hscript.Interp
 		if (o == null)
 		{
 			recordNullAccess('writing', f);
+			return v;
+		}
+
+		if (isVSliceInterp && f == 'currentStage' && states.PlayState.instance != null && o == states.PlayState.instance)
+		{
+			if (v != null && Std.isOfType(v, backend.VSliceModCompat.VSliceStageProxy))
+			{
+				var stProxy:backend.VSliceModCompat.VSliceStageProxy = cast v;
+				if (stProxy.stageId != null && stProxy.stageId.length > 0)
+					backend.VSliceModCompat.switchRuntimeStage(stProxy.stageId);
+			}
 			return v;
 		}
 

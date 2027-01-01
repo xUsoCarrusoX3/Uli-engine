@@ -781,6 +781,8 @@ class OnlineP2PSession
 	var _onFrame:Bytes->Void;
 
 	var _sock:UdpSocket = null;
+	var _runLoopActive:Bool = false;
+	var _closePktSent:Bool = false;
 	var _mutex:Mutex = new Mutex();
 	var _peerCandidates:Array<Address> = [];
 	var _peerPublicCandidates:Array<Address> = [];
@@ -936,6 +938,7 @@ class OnlineP2PSession
 		var sockToClose:UdpSocket = null;
 		var remote:Address = null;
 		var releaseTimer = false;
+		var closeHere = false;
 		_mutex.acquire();
 		if (explicitCancel) _cancelledExplicitly = true;
 		if (closed)
@@ -947,7 +950,10 @@ class OnlineP2PSession
 		connected = false;
 		sockToClose = _sock;
 		remote = _remoteAddr;
-		_sock = null;
+		// Do not close or send on _sock from another thread while runLoop() is in readFrom/sendTo/STUN;
+		// closing concurrently causes native SIGSEGV on Android. runLoop() closes its local sock on exit.
+		closeHere = !_runLoopActive;
+		if (closeHere) _sock = null;
 		_unacked.clear();
 		_ackDirty = false;
 		if (_highResTimerHeld)
@@ -962,10 +968,11 @@ class OnlineP2PSession
 		OnlineP2PTransfer.removeSession(transferId, this);
 		if (releaseTimer) OnlineP2PTransfer.setHighResTimer(false);
 
-		if (sockToClose != null)
+		if (closeHere && sockToClose != null)
 		{
-			if (remote != null)
+			if (remote != null && !_closePktSent)
 			{
+				_closePktSent = true;
 				try
 				{
 					var closePkt = buildHeader(0x05, 0);
@@ -1138,9 +1145,13 @@ class OnlineP2PSession
 
 	function runLoop()
 	{
+		var sock:UdpSocket = null;
+		_mutex.acquire();
+		_runLoopActive = true;
+		_mutex.release();
 		try
 		{
-			var sock = new UdpSocket();
+			sock = new UdpSocket();
 			sock.bind(new Host('0.0.0.0'), 0);
 			localPort = sock.host().port;
 			sock.setBlocking(false);
@@ -1152,9 +1163,8 @@ class OnlineP2PSession
 			if (closed)
 			{
 				_mutex.release();
-				try { sock.close(); } catch (_:Dynamic) {}
 				notifyHandshake(false);
-				return;
+				throw 'closed_before_start';
 			}
 			_sock = sock;
 			_mutex.release();
@@ -1627,9 +1637,43 @@ class OnlineP2PSession
 		}
 		catch (e:Dynamic)
 		{
-			diagLastErr = Std.string(e);
+			if (Std.string(e) != 'closed_before_start')
+				diagLastErr = Std.string(e);
 			close();
 			notifyHandshake(false);
+		}
+		var finalRemote:Address = null;
+		var sendClose = false;
+		var releaseTimerFinal = false;
+		_mutex.acquire();
+		_runLoopActive = false;
+		_sock = null;
+		if (!_closePktSent && _remoteAddr != null)
+		{
+			_closePktSent = true;
+			finalRemote = _remoteAddr;
+			sendClose = true;
+		}
+		if (_highResTimerHeld)
+		{
+			_highResTimerHeld = false;
+			releaseTimerFinal = true;
+		}
+		_unacked.clear();
+		_mutex.release();
+		if (releaseTimerFinal) OnlineP2PTransfer.setHighResTimer(false);
+		if (sock != null)
+		{
+			if (sendClose && finalRemote != null)
+			{
+				try
+				{
+					var closePkt = buildHeader(0x05, 0);
+					sock.sendTo(closePkt, 0, closePkt.length, finalRemote);
+				}
+				catch (_:Dynamic) {}
+			}
+			try { sock.close(); } catch (_:Dynamic) {}
 		}
 		// release session buffers only after runLoop exits so there is zero thread contention on _streamBuf / _oooBuf
 		_oooBuf.clear();
@@ -1637,9 +1681,6 @@ class OnlineP2PSession
 		_oooMaxSeq = 0;
 		_streamBuf = Bytes.alloc(65536);
 		_streamLen = 0;
-		_mutex.acquire();
-		_unacked.clear();
-		_mutex.release();
 		OnlineP2PTransfer.removeSession(transferId, this);
 	}
 

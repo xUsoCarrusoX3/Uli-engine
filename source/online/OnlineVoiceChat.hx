@@ -280,16 +280,24 @@ namespace uli_voice_win {
 namespace uli_voice_and {
 	static const int FRAME_BYTES = 164;
 	static const int MAX_QUEUE = 10;
-	static std::mutex g_mtx;
-	static std::deque<std::array<unsigned char, FRAME_BYTES>> g_queue;
+	// Intentionally heap-leaked so JNI capture thread can never lock a destroyed mutex during exit().
+	static std::mutex& queueMutex() {
+		static std::mutex* m = new std::mutex();
+		return *m;
+	}
+	static std::deque<std::array<unsigned char, FRAME_BYTES>>& queueRef() {
+		static auto* q = new std::deque<std::array<unsigned char, FRAME_BYTES>>();
+		return *q;
+	}
 
 	static int pollFrame(unsigned char* dst, int maxLen) {
 		if (!dst || maxLen < FRAME_BYTES) return 0;
-		std::lock_guard<std::mutex> lock(g_mtx);
-		if (g_queue.empty()) return 0;
-		const auto& front = g_queue.front();
+		std::lock_guard<std::mutex> lock(queueMutex());
+		auto& q = queueRef();
+		if (q.empty()) return 0;
+		const auto& front = q.front();
 		std::memcpy(dst, front.data(), FRAME_BYTES);
-		g_queue.pop_front();
+		q.pop_front();
 		return FRAME_BYTES;
 	}
 }
@@ -300,15 +308,16 @@ Java_com_ulisegas_ulisegasengine_AndroidVoiceCapture_nativePushFrame(JNIEnv* env
 	std::array<unsigned char, uli_voice_and::FRAME_BYTES> pkt;
 	env->GetByteArrayRegion(data, 0, uli_voice_and::FRAME_BYTES, reinterpret_cast<jbyte*>(pkt.data()));
 	if (env->ExceptionCheck()) { env->ExceptionClear(); return; }
-	std::lock_guard<std::mutex> lock(uli_voice_and::g_mtx);
-	while ((int)uli_voice_and::g_queue.size() >= uli_voice_and::MAX_QUEUE) uli_voice_and::g_queue.pop_front();
-	uli_voice_and::g_queue.push_back(pkt);
+	std::lock_guard<std::mutex> lock(uli_voice_and::queueMutex());
+	auto& q = uli_voice_and::queueRef();
+	while ((int)q.size() >= uli_voice_and::MAX_QUEUE) q.pop_front();
+	q.push_back(pkt);
 }
 
 extern "C" JNIEXPORT __attribute__((visibility("default"))) void JNICALL
 Java_com_ulisegas_ulisegasengine_AndroidVoiceCapture_nativeClearFrames(JNIEnv* env, jclass clazz) {
-	std::lock_guard<std::mutex> lock(uli_voice_and::g_mtx);
-	uli_voice_and::g_queue.clear();
+	std::lock_guard<std::mutex> lock(uli_voice_and::queueMutex());
+	uli_voice_and::queueRef().clear();
 }
 ')
 #elseif (cpp && linux)

@@ -582,8 +582,8 @@ class OnlineModSync
 		{
 			if (currentLabel != null && currentLabel.length > 0)
 				progress.currentFile = currentLabel;
-			if (speedBps > 0 && progress.speedBps <= 512)
-				progress.speedBps = speedBps;
+			if (speedBps > 0)
+				progress.speedBps = (progress.speedBps <= 512) ? speedBps : (progress.speedBps * 0.45 + speedBps * 0.55);
 			progress.transport = 'DROP';
 		}
 		_progMutex.release();
@@ -9503,7 +9503,8 @@ class OnlineModSync
 		progress.wireBytesDone = _downloadWireBytesDone;
 		progress.pngOptCount = _downloadPngOptCount;
 		progress.oggOptCount = _downloadOggOptCount;
-		progress.speedBps = repDlSpeed;
+		if (progress.transport != 'DROP' || progress.speedBps <= 512.0)
+			progress.speedBps = repDlSpeed;
 		if (lastPath.length > 0) progress.currentFile = lastPath;
 		progress.percent = pct;
 		_progMutex.release();
@@ -9707,7 +9708,8 @@ class OnlineModSync
 			progress.wireBytesDone = _downloadWireBytesDone;
 			progress.pngOptCount = _downloadPngOptCount;
 			progress.oggOptCount = _downloadOggOptCount;
-			progress.speedBps = repDlSpeed;
+			if (progress.transport != 'DROP' || progress.speedBps <= 512.0)
+				progress.speedBps = repDlSpeed;
 			progress.currentFile = entry.p;
 			progress.percent = pct;
 			_progMutex.release();

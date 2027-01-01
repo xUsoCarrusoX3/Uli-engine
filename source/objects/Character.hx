@@ -202,6 +202,14 @@ class Character extends FlxSprite
 		_inVSlicePlayAnim = prevIn;
 	}
 
+	public function __vsliceSuperDance(?force:Bool = false):Void
+	{
+		var prevIn:Bool = _inVSliceDance;
+		_inVSliceDance = true;
+		dance(force == true);
+		_inVSliceDance = prevIn;
+	}
+
 	public function syncVSliceCustomUpdateHitbox()
 	{
 		if (!isVSliceChar || isAnimateAtlas || vsliceScript == null) return;
@@ -2276,6 +2284,43 @@ class Character extends FlxSprite
 		else if (hasAnimation(cand2)) playAnim(cand2, true);
 		else if (hasAnimation(base)) playAnim(base, true);
 		holdTimer = 0;
+	}
+
+	public function onNoteHit(event:Dynamic):Void
+	{
+		if (event == null) return;
+		var dir:Int = -1;
+		var suffix:String = '';
+		var isMiss:Bool = false;
+		try { isMiss = (Reflect.getProperty(event, 'isComboBreak') == true); } catch (_:Dynamic) {}
+		try
+		{
+			var dProp:Dynamic = Reflect.getProperty(event, 'noteData');
+			if (dProp != null && (Std.isOfType(dProp, Int) || Std.isOfType(dProp, Float)))
+				dir = Std.int(Math.abs(Std.parseFloat(Std.string(dProp))));
+		}
+		catch (_:Dynamic) {}
+		try
+		{
+			var noteObj:Dynamic = Reflect.getProperty(event, 'note');
+			if (noteObj != null)
+			{
+				if (dir < 0)
+				{
+					var nd:Dynamic = Reflect.getProperty(noteObj, 'direction');
+					if (nd != null) dir = Std.int(Math.abs(Std.parseFloat(Std.string(nd))));
+				}
+				var realN:Dynamic = Reflect.hasField(noteObj, '_realNote') ? Reflect.field(noteObj, '_realNote') : null;
+				if (realN != null)
+				{
+					var suf:Dynamic = Reflect.getProperty(realN, 'animSuffix');
+					if (suf != null) suffix = Std.string(suf);
+				}
+			}
+		}
+		catch (_:Dynamic) {}
+		if (dir < 0) dir = 0;
+		playSingAnimation(dir % 4, isMiss, suffix);
 	}
 
 	// Atlas support

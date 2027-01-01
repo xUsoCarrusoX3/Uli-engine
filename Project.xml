@@ -2,7 +2,7 @@
 <project>
 	<!-- _________________________ Application Settings _________________________ -->
 
-	<app title="Uli Engine" file="UliEngine" packageName="com.ulisegas.ulisegasengine" package="com.ulisegas.ulisegasengine" main="Main" version="5.7.1" company="Ulisegas" />
+	<app title="Uli Engine" file="UliEngine" packageName="com.ulisegas.ulisegasengine" package="com.ulisegas.ulisegasengine" main="Main" version="5.7.2" company="Ulisegas" />
 
 	<!--Switch Export with Unique ApplicationID and Icon-->
 	<set name="APP_ID" value="0x0100f6c013bbc000" />
@@ -80,6 +80,7 @@
 	<template path="templates/android/res/drawable-xhdpi/icon_fnf.png" rename="app/src/main/res/drawable-xhdpi/icon_fnf.png" if="android" />
 	<template path="templates/android/res/drawable-xxhdpi/icon_fnf.png" rename="app/src/main/res/drawable-xxhdpi/icon_fnf.png" if="android" />
 	<template path="templates/android/res/drawable-xxxhdpi/icon_fnf.png" rename="app/src/main/res/drawable-xxxhdpi/icon_fnf.png" if="android" />
+	<template path="templates/android/res/xml/network_security_config.xml" rename="app/src/main/res/xml/network_security_config.xml" if="android" />
 	<android permission="android.permission.READ_EXTERNAL_STORAGE" />
 	<android permission="android.permission.WRITE_EXTERNAL_STORAGE" />
 	<android permission="android.permission.MANAGE_EXTERNAL_STORAGE" />

@@ -7581,15 +7581,7 @@ class OnlineRoomState extends MusicBeatState
 		{
 			var r = OnlineManager.room;
 			if (r == null) return;
-			var nextSync = (r.syncMode == 'full') ? 'song' : 'full';
-			var nextExt = (r.streamOptimized == true && OnlineManager.isStreamOptExtreme());
-			OnlineManager.updateRoomSettings(null, null, nextSync, null, null, null, null, null, null, null, null, null, nextExt);
-			showNotice(nextSync == 'full'
-				? tr('online_notice_sync_full', 'Sync: Full Mod — sends the complete mod folder (scripts, stages & assets).')
-				: tr('online_notice_sync_song', 'Sync: Song Only — fast transfer of just the selected song.'),
-				nextSync == 'full' ? OnlineUiKit.ACCENT_VIOLET_TXT : OnlineUiKit.ACCENT_CYAN);
-			if (OnlineManager.isSongProvider() && r.song != null && r.song.length > 0 && !r.isBaseSong && r.modFolder != null && r.modFolder.length > 0)
-				OnlineManager.selectSong(r.song, r.songPath, r.diff, r.diffList, r.modFolder, r.modTitle, r.weekName, nextSync, r.streamOptimized, r.isCodename, nextExt, OnlineManager.resolveRoomVoiceTrack(r));
+			showNotice(tr('online_notice_sync_song', 'Sync: Song Only — fast transfer of just the selected song.'), OnlineUiKit.ACCENT_CYAN);
 		}, roomInsetCol(), roomHoverCol(), OnlineUiKit.TXT_PRIMARY, 10, 11, camUI);
 		settingsDrawerGroup.add(syncModeBtn);
 
@@ -12758,13 +12750,8 @@ function spawnIsolatedLobbyChar(
 			}
 			if (syncModeBtn != null)
 			{
-				var isFullSync = (r.syncMode == 'full');
-				syncModeBtn.setText(isFullSync ? tr('online_drawer_sync_full', 'Sync: Full Mod') : tr('online_drawer_sync_song', 'Sync: Song Only'));
-				syncModeBtn.setColors(
-					isFullSync ? OnlineUiKit.ACCENT_VIOLET_BG : roomInsetCol(),
-					isFullSync ? OnlineUiKit.ACCENT_VIOLET : roomHoverCol(),
-					isFullSync ? OnlineUiKit.ACCENT_VIOLET_TXT : OnlineUiKit.TXT_PRIMARY
-				);
+				syncModeBtn.setText(tr('online_drawer_sync_song', 'Sync: Song Only'));
+				syncModeBtn.setColors(roomInsetCol(), roomInsetCol(), OnlineUiKit.TXT_MUTED);
 			}
 			if (notesOnlyBtn != null)
 			{

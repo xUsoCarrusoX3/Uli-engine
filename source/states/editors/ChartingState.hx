@@ -5835,13 +5835,15 @@ class ChartingState extends MusicBeatState implements PsychUIEventHandler.PsychU
 		{
 			backend.CNECompact.applySwagSongEdits(cneSourceChart, PlayState.SONG);
 			backend.CNECompact.loadLoadedChart(cneSourceChart, cneSourceMod, cneSourceDiff != null ? cneSourceDiff : 'normal', cneSourceVar);
+			LoadingState.prepareToCodenameSong();
 		}
 		else
 		{
 			backend.VSliceModCompat.restoreSongContextIfMissing(PlayState.SONG != null ? PlayState.SONG.song : null, getActiveDifficultyName());
 			StageData.loadDirectory(PlayState.SONG);
+			LoadingState.prepareToSong();
 		}
-		LoadingState.loadAndSwitchState(new PlayState());
+		LoadingState.loadAndSwitchState(new PlayState(), true);
 		ClientPrefs.toggleVolumeKeys(true);
 	}
 	

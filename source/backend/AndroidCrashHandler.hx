@@ -118,9 +118,77 @@ namespace {
 		}
 	}
 
+	static void appendStr(char* dst, int cap, int* ioPos, const char* s) {
+		if (!s) return;
+		while (*s && *ioPos < cap - 1) dst[(*ioPos)++] = *s++;
+		dst[*ioPos] = 0;
+	}
+
+	static void appendHex(char* dst, int cap, int* ioPos, unsigned long long v) {
+		static const char* H = "0123456789abcdef";
+		char tmp[20];
+		int n = 0;
+		if (v == 0) tmp[n++] = \'0\';
+		while (v > 0 && n < 20) { tmp[n++] = H[v & 0xF]; v >>= 4; }
+		appendStr(dst, cap, ioPos, "0x");
+		while (n > 0 && *ioPos < cap - 1) dst[(*ioPos)++] = tmp[--n];
+		dst[*ioPos] = 0;
+	}
+
+	static void appendDec(char* dst, int cap, int* ioPos, long long v) {
+		char tmp[24];
+		int n = 0;
+		if (v < 0) {
+			if (*ioPos < cap - 1) dst[(*ioPos)++] = \'-\';
+			v = -v;
+		}
+		if (v == 0) tmp[n++] = \'0\';
+		while (v > 0 && n < 24) { tmp[n++] = (char)(\'0\' + (v % 10)); v /= 10; }
+		while (n > 0 && *ioPos < cap - 1) dst[(*ioPos)++] = tmp[--n];
+		dst[*ioPos] = 0;
+	}
+
 	static void dispatchNativeCrash(const char* reason, int sig, siginfo_t* info) {
 		if (sCrashHandled.exchange(1) != 0) {
 			_exit(1);
+		}
+
+		// Async-signal-safe early breadcrumb BEFORE gmtime_r / snprintf / _Unwind_Backtrace / dladdr,
+		// so even a secondary SIGSEGV while unwinding leaves signal, fault address, pid, and tid.
+		char earlyBuf[384];
+		int ePos = 0;
+		earlyBuf[0] = 0;
+		appendStr(earlyBuf, (int)sizeof(earlyBuf), &ePos, "Native Crash Detected!\\nSignal: ");
+		appendStr(earlyBuf, (int)sizeof(earlyBuf), &ePos, reason ? reason : signalLabel(sig));
+		appendStr(earlyBuf, (int)sizeof(earlyBuf), &ePos, " (");
+		appendDec(earlyBuf, (int)sizeof(earlyBuf), &ePos, sig);
+		appendStr(earlyBuf, (int)sizeof(earlyBuf), &ePos, ")\\npid=");
+		appendDec(earlyBuf, (int)sizeof(earlyBuf), &ePos, (long long)getpid());
+		appendStr(earlyBuf, (int)sizeof(earlyBuf), &ePos, " tid=");
+		appendDec(earlyBuf, (int)sizeof(earlyBuf), &ePos, (long long)gettid());
+		if (info != nullptr) {
+			appendStr(earlyBuf, (int)sizeof(earlyBuf), &ePos, " addr=");
+			appendHex(earlyBuf, (int)sizeof(earlyBuf), &ePos, (unsigned long long)(uintptr_t)info->si_addr);
+			appendStr(earlyBuf, (int)sizeof(earlyBuf), &ePos, " code=");
+			appendDec(earlyBuf, (int)sizeof(earlyBuf), &ePos, (long long)info->si_code);
+		}
+		appendStr(earlyBuf, (int)sizeof(earlyBuf), &ePos, "\\n");
+		__android_log_write(ANDROID_LOG_ERROR, "UlisegasCrash", earlyBuf);
+		if (sInternalCrashDir[0] != 0) {
+			int ip = 0;
+			sPendingPath[0] = 0;
+			appendStr(sPendingPath, (int)sizeof(sPendingPath), &ip, sInternalCrashDir);
+			if (ip > 0 && sPendingPath[ip - 1] != \'/\') appendStr(sPendingPath, (int)sizeof(sPendingPath), &ip, "/");
+			appendStr(sPendingPath, (int)sizeof(sPendingPath), &ip, ".pending_crash.txt");
+			writeFileRaw(sPendingPath, earlyBuf, (size_t)ePos);
+		}
+		if (sCrashDir[0] != 0) {
+			int ep = 0;
+			sPendingPath[0] = 0;
+			appendStr(sPendingPath, (int)sizeof(sPendingPath), &ep, sCrashDir);
+			if (ep > 0 && sPendingPath[ep - 1] != \'/\') appendStr(sPendingPath, (int)sizeof(sPendingPath), &ep, "/");
+			appendStr(sPendingPath, (int)sizeof(sPendingPath), &ep, ".pending_crash.txt");
+			writeFileRaw(sPendingPath, earlyBuf, (size_t)ePos);
 		}
 
 		time_t now = time(nullptr);

@@ -2342,7 +2342,7 @@ class VSliceModCompat
 			var ds:VSliceDropShadowShader = cast ownerShader;
 			if (isTankErectNene)
 			{
-				resolvedBodyShader = new shaders.AdjustColorShader(-40, -20, -40, -25);
+				resolvedBodyShader = new shaders.AdjustColorShader(-10, -30, -25, -30);
 				resolvedVizShader = new shaders.AdjustColorShader(-30, -10, -12, 0);
 			}
 			else
@@ -2636,6 +2636,139 @@ class VSliceModCompat
 		return null;
 	}
 
+	static var _levelVisualsCache:Map<String, Dynamic> = new Map();
+
+	static function mapVSliceStageBlend(raw:String):String
+	{
+		if (raw == null) return null;
+		var low:String = raw.toLowerCase().trim();
+		// OpenFL OpenGLRenderer falls back unsupported GPU blend modes to NORMAL,
+		// turning tint overlays/vignettes into flat opaque washes over black silhouettes.
+		switch (low)
+		{
+			case 'overlay' | 'hardlight' | 'softlight' | 'hue' | 'color' | 'saturation' | 'luminosity' | 'exclusion':
+				return 'multiply';
+			default:
+				return raw;
+		}
+	}
+
+	public static function resolveModFileCI(modBaseDir:String, relPath:String):String
+	{
+		#if (MODS_ALLOWED && sys)
+		if (modBaseDir == null || modBaseDir.length == 0 || relPath == null || relPath.length == 0) return null;
+		var normBase:String = modBaseDir.replace('\\', '/');
+		if (!normBase.endsWith('/')) normBase += '/';
+		var cleanRel:String = relPath.replace('\\', '/');
+		if (cleanRel.startsWith('/')) cleanRel = cleanRel.substr(1);
+		var prefixes:Array<String> = ['', 'shared/', 'preload/'];
+		for (sub in prefixes)
+		{
+			var direct:String = normBase + sub + cleanRel;
+			if (FileSystem.exists(direct) && !FileSystem.isDirectory(direct)) return direct;
+			var parts:Array<String> = (sub + cleanRel).split('/');
+			var cur:String = normBase;
+			var ok = true;
+			for (seg in parts)
+			{
+				if (seg.length == 0) continue;
+				if (!FileSystem.exists(cur) || !FileSystem.isDirectory(cur)) { ok = false; break; }
+				var directChild = cur + seg;
+				if (FileSystem.exists(directChild)) { cur = directChild + (FileSystem.isDirectory(directChild) ? '/' : ''); continue; }
+				var segLow = seg.toLowerCase();
+				var found:String = null;
+				try { for (e in FileSystem.readDirectory(cur)) if (e.toLowerCase() == segLow) { found = e; break; } } catch (_:Dynamic) {}
+				if (found == null) { ok = false; break; }
+				var nextP = cur + found;
+				cur = nextP + (FileSystem.isDirectory(nextP) ? '/' : '');
+			}
+			if (ok && FileSystem.exists(cur) && !FileSystem.isDirectory(cur)) return cur;
+		}
+		#end
+		return null;
+	}
+
+	public static function loadModImageGraphic(modBaseDir:String, modFolder:String, relImgNoExt:String):flixel.graphics.FlxGraphic
+	{
+		#if (MODS_ALLOWED && sys)
+		if (relImgNoExt == null || relImgNoExt.trim().length == 0) return null;
+		var clean = relImgNoExt.trim().replace('\\', '/');
+		if (clean.startsWith('shared:')) clean = clean.substr(7);
+		if (clean.startsWith('preload:')) clean = clean.substr(8);
+		if (clean.toLowerCase().endsWith('.png')) clean = clean.substr(0, clean.length - 4);
+		var abs:String = resolveModFileCI(modBaseDir, 'images/' + clean + '.png');
+		if (abs == null) return null;
+		var relKey = 'images/' + clean + '.png';
+		var cacheKey = ((modFolder != null && modFolder.length > 0) ? (modFolder + '::') : '') + relKey;
+		var existing = Paths.currentTrackedAssets.get(cacheKey);
+		if (Paths.isGraphicValid(existing)) return existing;
+		try
+		{
+			var bmp = openfl.display.BitmapData.fromFile(abs);
+			if (bmp != null && bmp.width > 0 && bmp.height > 0)
+				return Paths.cacheBitmap(relKey, null, bmp, false, cacheKey);
+		}
+		catch (_:Dynamic) {}
+		#end
+		return null;
+	}
+
+	public static function loadModSparrowAtlas(modBaseDir:String, modFolder:String, relImgNoExt:String):flixel.graphics.frames.FlxAtlasFrames
+	{
+		#if (MODS_ALLOWED && sys)
+		if (relImgNoExt == null || relImgNoExt.trim().length == 0) return null;
+		var clean = relImgNoExt.trim().replace('\\', '/');
+		if (clean.startsWith('shared:')) clean = clean.substr(7);
+		if (clean.startsWith('preload:')) clean = clean.substr(8);
+		if (clean.toLowerCase().endsWith('.png')) clean = clean.substr(0, clean.length - 4);
+		var xmlAbs:String = resolveModFileCI(modBaseDir, 'images/' + clean + '.xml');
+		if (xmlAbs == null) return null;
+		var gfx = loadModImageGraphic(modBaseDir, modFolder, clean);
+		if (gfx == null) return null;
+		try { return flixel.graphics.frames.FlxAtlasFrames.fromSparrow(gfx, File.getContent(xmlAbs)); } catch (_:Dynamic) {}
+		#end
+		return null;
+	}
+
+	public static function getVSliceLevelVisuals(modFolder:String, levelId:String):Dynamic
+	{
+		#if (MODS_ALLOWED && sys)
+		if (levelId == null || levelId.trim().length == 0) return null;
+		var fKey = (modFolder != null) ? modFolder : '';
+		var cKey = fKey + '::' + levelId;
+		if (_levelVisualsCache.exists(cKey)) return _levelVisualsCache.get(cKey);
+		var baseDir:String = (fKey.length > 0) ? Paths.mods(fKey + '/') : Paths.mods();
+		var lvlPath:String = null;
+		for (lvlRel in ['data/levels/', 'ui/story-mode/levels/'])
+		{
+			var cand = resolveModFileCI(baseDir, lvlRel + levelId + '.json');
+			if (cand != null) { lvlPath = cand; break; }
+		}
+		if (lvlPath == null)
+		{
+			_levelVisualsCache.set(cKey, null);
+			return null;
+		}
+		try
+		{
+			var lj:Dynamic = Json.parse(File.getContent(lvlPath));
+			if (lj == null) { _levelVisualsCache.set(cKey, null); return null; }
+			var res:Dynamic = {
+				titleAsset: (lj.titleAsset != null) ? Std.string(lj.titleAsset).trim() : null,
+				background: (lj.background != null) ? Std.string(lj.background).trim() : null,
+				props: (lj.props != null && Std.isOfType(lj.props, Array)) ? cast lj.props : null,
+				modBaseDir: baseDir,
+				modFolder: fKey
+			};
+			_levelVisualsCache.set(cKey, res);
+			return res;
+		}
+		catch (_:Dynamic) {}
+		_levelVisualsCache.set(cKey, null);
+		#end
+		return null;
+	}
+
 	public static function loadVSliceLevels(
 		isStoryMode:Null<Bool>,
 		loadedTuples:Map<String, Bool>,
@@ -2903,7 +3036,7 @@ class VSliceModCompat
 									hasErect = true;
 									continue;
 								}
-								if (isAltInstrumentalVariation(modBaseDir, songId, dsLow)) continue;
+								if (dsLow == 'pico' || isAltInstrumentalVariation(modBaseDir, songId, dsLow)) continue;
 								var dCap:String = capitalizeDifficulty(dsStr);
 								if (!customDiffs.contains(dCap)) customDiffs.push(dCap);
 							}
@@ -2920,7 +3053,7 @@ class VSliceModCompat
 									if (resolveSongFileInMod(modBaseDir, songId, '-chart-erect.json') != null)
 										hasErect = true;
 								}
-								else if (vl.length > 0 && vl != 'default' && vl != 'easy' && vl != 'normal' && vl != 'hard'
+								else if (vl.length > 0 && vl != 'default' && vl != 'easy' && vl != 'normal' && vl != 'hard' && vl != 'pico'
 									&& !isAltInstrumentalVariation(modBaseDir, songId, vl)
 									&& resolveSongFileInMod(modBaseDir, songId, '-chart-' + vl + '.json') != null)
 								{
@@ -2957,7 +3090,7 @@ class VSliceModCompat
 								var varTag:String = fn.substr(prefix.length, fn.length - prefix.length - 5).trim();
 								var varLow = varTag.toLowerCase();
 								if (varLow == 'erect') hasErect = true;
-								else if (varLow.length > 0 && varLow != 'default' && varLow != 'easy' && varLow != 'normal' && varLow != 'hard'
+								else if (varLow.length > 0 && varLow != 'default' && varLow != 'easy' && varLow != 'normal' && varLow != 'hard' && varLow != 'pico'
 									&& !isAltInstrumentalVariation(modBaseDir, songId, varLow))
 								{
 									var vCap:String = capitalizeDifficulty(varTag);
@@ -5759,7 +5892,7 @@ class VSliceModCompat
 						color: isColorSquare ? asset : (p.color != null ? Std.string(p.color) : 'FFFFFF'),
 						alpha: p.alpha != null ? p.alpha : 1.0,
 						angle: p.angle != null ? p.angle : 0.0,
-						blend: p.blend != null ? Std.string(p.blend) : null,
+						blend: mapVSliceStageBlend(p.blend != null ? Std.string(p.blend) : null),
 						flipX: p.flipX == true,
 						flipY: p.flipY == true,
 						applyStageMatrix: applyStageMat,
@@ -6596,6 +6729,7 @@ class VSliceModCompat
 			}
 			catch (_:Dynamic) {}
 		}
+		var nonPlayStateFilterRe = ~/super\s*\([^)]*,\s*\{[^}]*\bstate\s*:\s*([A-Za-z0-9_.]+)[^}]*\}/;
 		var filtered:Array<String> = [];
 		for (p in result)
 		{
@@ -6604,6 +6738,20 @@ class VSliceModCompat
 			// (OptionsState-only UI hooks like onStateChangeEnd guard Std.isOfType and are never called by PlayState)
 			if (low.contains('/classes/') || low.contains('/objects/') || low.endsWith('/sawbladesprite.hxc') || low.endsWith('/speakersprite.hxc'))
 				continue;
+			if (!low.contains('/options/') && low.contains('/scripts/modules/'))
+			{
+				try
+				{
+					var modSrc:String = File.getContent(p);
+					if (modSrc != null && nonPlayStateFilterRe.match(modSrc))
+					{
+						var stName:String = nonPlayStateFilterRe.matched(1).trim();
+						if (stName != 'PlayState' && !stName.endsWith('.PlayState') && stName != 'OptionsState' && !stName.endsWith('.OptionsState'))
+							continue;
+					}
+				}
+				catch (_:Dynamic) {}
+			}
 			filtered.push(p);
 		}
 		result = filtered;
@@ -6625,6 +6773,30 @@ class VSliceModCompat
 		});
 		#end
 		return result;
+	}
+
+	public static function isPlayStateScopedModuleFile(path:String):Bool
+	{
+		#if sys
+		if (path == null || path.length == 0) return false;
+		var cleanPath:String = path;
+		var hashIdx:Int = cleanPath.indexOf('#class_');
+		if (hashIdx >= 0) cleanPath = cleanPath.substr(0, hashIdx);
+		if (!FileSystem.exists(cleanPath) || FileSystem.isDirectory(cleanPath)) return false;
+		try
+		{
+			var src:String = File.getContent(cleanPath);
+			if (src == null) return false;
+			var re = ~/super\s*\([^)]*,\s*\{[^}]*\bstate\s*:\s*([A-Za-z0-9_.]+)[^}]*\}/;
+			if (re.match(src))
+			{
+				var stName:String = re.matched(1).trim();
+				return stName == 'PlayState' || stName.endsWith('.PlayState');
+			}
+		}
+		catch (_:Dynamic) {}
+		#end
+		return false;
 	}
 
 	static function scanForExtraModuleHxFiles(dir:String, result:Array<String>)
@@ -6750,8 +6922,9 @@ class VSliceModCompat
 			getStrumlineIndex: function(?keyCount:Int = 4):Int return mustHit ? 0 : 1
 		};
 		var nHitDiff:Float = (note != null) ? (backend.Conductor.songPosition - note.strumTime) : 0.0;
-		var nJudgement:String = (note != null && note.rating != null && note.rating.length > 0) ? note.rating : (isPlayer ? 'sick' : 'unknown');
-		if ((note == null || note.rating == null || note.rating.length == 0) && isPlayer && note != null && states.PlayState.instance != null && states.PlayState.instance.ratingsData != null)
+		var hasNoteRating:Bool = (note != null && note.rating != null && note.rating.length > 0 && note.rating != 'unknown');
+		var nJudgement:String = hasNoteRating ? note.rating : (isPlayer ? 'sick' : 'unknown');
+		if (!hasNoteRating && isPlayer && note != null && states.PlayState.instance != null && states.PlayState.instance.ratingsData != null)
 		{
 			var psRef = states.PlayState.instance;
 			var rate:Float = (psRef.playbackRate > 0) ? psRef.playbackRate : 1.0;
@@ -6763,12 +6936,25 @@ class VSliceModCompat
 		var baseCombo:Int = (states.PlayState.instance != null ? @:privateAccess states.PlayState.instance.combo : 0);
 		if (isPlayer && note != null && note.vsliceScoreable && !note.isSustainNote && !note.wasGoodHit)
 			baseCombo += 1;
+		var vsScore:Int = isPlayer ? VSliceScoring.scoreNote(nHitDiff) : 0;
+		var vsHealth:Float = switch (nJudgement) {
+			case 'sick': 0.03;
+			case 'good': 0.015;
+			case 'bad': 0.0;
+			case 'shit': -0.02;
+			case 'miss': -0.0475;
+			default: 0.0;
+		};
+		var vsComboBreak:Bool = (nJudgement == 'shit' || nJudgement == 'miss');
 		var hitEv:Dynamic = {
 			noteData: nDir,
 			mustPress: mustHit,
 			eventCanceled: false,
 			doesNotesplash: (note == null || note.noteSplashData == null || !note.noteSplashData.disabled),
 			judgement: nJudgement,
+			score: vsScore,
+			healthChange: vsHealth,
+			isComboBreak: vsComboBreak,
 			comboCount: baseCombo,
 			hitDiff: nHitDiff,
 			note: {
@@ -6777,7 +6963,7 @@ class VSliceModCompat
 				strumTime: nTime,
 				length: nLen,
 				isHoldNote: nHold,
-				scoreable: (note != null) ? note.vsliceScoreable : true,
+				scoreable: (note != null) ? (note.vsliceScoreable && !note.isSustainNote) : true,
 				handledMiss: false,
 				params: (note != null && note.extraData != null && note.extraData.exists('_vsliceParams')) ? note.extraData.get('_vsliceParams') : [],
 				getParam: function(name:String):Dynamic return getVSliceNoteParam(note, name),
@@ -6841,6 +7027,27 @@ class VSliceModCompat
 		if (_stageProxy == null || _stageProxy.stageId != stageName)
 			_stageProxy = new VSliceStageProxy(stageName);
 		return _stageProxy;
+	}
+
+	public static function switchRuntimeStage(stageId:String):Void
+	{
+		if (!isActive() || stageId == null) return;
+		var trimmed:String = stageId.trim();
+		if (trimmed.length == 0) return;
+		activeRawStageId = trimmed;
+		var mapped:String = mapVSliceStage(trimmed);
+		var stFile:StageFile = tryLoadStageJson(trimmed);
+		if (stFile == null && mapped != trimmed)
+			stFile = tryLoadStageJson(mapped);
+		states.PlayState.curStage = activeStageChars.exists(trimmed) ? trimmed : mapped;
+		if (states.PlayState.instance != null && stFile != null && !Math.isNaN(stFile.defaultZoom) && stFile.defaultZoom > 0)
+		{
+			var ps = states.PlayState.instance;
+			@:privateAccess ps.vsliceStageBaseZoom = stFile.defaultZoom;
+			ps.defaultCamZoom = stFile.defaultZoom;
+			@:privateAccess ps.vsliceZoomLastBase = stFile.defaultZoom;
+			@:privateAccess ps.vsliceZoomHelper.val = stFile.defaultZoom;
+		}
 	}
 
 	public static function resolveFlxEaseDirect(name:String):Null<Float->Float>
@@ -7821,6 +8028,11 @@ class VSliceModCompat
 						out.push(line.replace('super.playAnimation(', 'this.__vsliceSuperPlayAnimation('));
 						continue;
 					}
+					if (isCharacterPrimary && trimmed.startsWith('super.dance('))
+					{
+						out.push(line.replace('super.dance(', 'this.__vsliceSuperDance('));
+						continue;
+					}
 					if (trimmed.startsWith('super.addCharacter('))
 					{
 						out.push(line.replace('super.addCharacter(', '__vsliceSuperAddCharacter('));
@@ -7853,6 +8065,11 @@ class VSliceModCompat
 					out.push(line.replace('super.playAnimation(', 'this.__vsliceSuperPlayAnimation('));
 					continue;
 				}
+				if (isCharacterPrimary && trimmed.startsWith('super.dance('))
+				{
+					out.push(line.replace('super.dance(', 'this.__vsliceSuperDance('));
+					continue;
+				}
 				if (trimmed.startsWith('super.addCharacter('))
 				{
 					out.push(line.replace('super.addCharacter(', '__vsliceSuperAddCharacter('));
@@ -7877,13 +8094,20 @@ class VSliceModCompat
 				proc = proc.replace('super.playSingAnimation(', 'this.playSingAnimation(');
 				proc = proc.replace('super.updateHitbox(', 'this.__vsliceSuperUpdateHitbox(');
 				if (isCharacterPrimary)
+				{
 					proc = proc.replace('super.playAnimation(', 'this.__vsliceSuperPlayAnimation(');
+					proc = proc.replace('super.dance(', 'this.__vsliceSuperDance(');
+				}
 				proc = proc.replace('super.addCharacter(', '__vsliceSuperAddCharacter(');
 				proc = (~/\breturn\s+super\.[A-Za-z_][A-Za-z0-9_]*\s*\([^;{}]*\)\s*;/g).replace(proc, 'return null;');
 				proc = (~/\bsuper\.[A-Za-z_][A-Za-z0-9_]*\s*\([^;{}]*\)\s*;/g).replace(proc, '{};');
 				proc = (~/\bsuper\s*\([^;{}]*\)\s*;/g).replace(proc, '{};');
 			}
 
+			if (proc.contains('ghost') && proc.contains('FlxG.onMobile'))
+				proc = (~/\bghost\s*&&\s*FlxG\.onMobile\b/g).replace(proc, 'ghost && (FlxG.onMobile || Constants.GHOST_TAPPING)');
+			if (proc.contains('.strumlineNotes.members[') && proc.contains('.x ='))
+				proc = (~/\b([A-Za-z_][A-Za-z0-9_]*)\.x\s*=\s*([A-Za-z_][A-Za-z0-9_]*)\.strumlineNotes\.members\[([^\]]+)\]\.x\s*\+\s*\([^;]+\)\s*;/g).replace(proc, '$1.x = ($2.strumlineNotes.members[$3] != null) ? ($2.strumlineNotes.members[$3].x + ($2.strumlineNotes.members[$3].width - $1.width) * 0.5) : $1.x;');
 			if (funcModReg.match(proc))
 				proc = funcModReg.replace(proc, '$1function');
 			if (varModReg.match(proc))
@@ -10187,6 +10411,7 @@ class VSliceStrumlineDummy extends flixel.FlxBasic
 	public static var KEY_COUNT:Int = 4;
 	public static var NOTE_SPACING:Int = 112;
 	public static var STRUMLINE_SIZE:Int = 104;
+	public static var INITIAL_OFFSET:Float = -28.6;
 	public static var NUDGE:Int = 2;
 	public static var DIRECTIONS:Array<Int> = [0, 1, 2, 3];
 	public var x:Float = 0.0;
@@ -11425,6 +11650,93 @@ class VSliceFunkinSound
 }
 
 @:keep
+class VSliceSongNoteData
+{
+	public var time:Float = 0.0;
+	public var data:Int = 0;
+	public var length:Float = 0.0;
+	public var kind:Null<String> = null;
+	public var params:Array<Dynamic> = [];
+	public function new(time:Float = 0.0, data:Int = 0, length:Float = 0.0, ?kind:String = null, ?params:Array<Dynamic> = null)
+	{
+		this.time = time;
+		this.data = data;
+		this.length = length;
+		this.kind = kind;
+		if (params != null) this.params = params;
+	}
+	public function getDirection(?keyCount:Int = 4):Int
+	{
+		var kc:Int = (keyCount != null && keyCount > 0) ? keyCount : 4;
+		var d:Int = data % kc;
+		return d < 0 ? d + kc : d;
+	}
+	public function getMustHitNote(?keyCount:Int = 4):Bool
+	{
+		var kc:Int = (keyCount != null && keyCount > 0) ? keyCount : 4;
+		return data < kc;
+	}
+	public function getStrumlineIndex(?keyCount:Int = 4):Int return getMustHitNote(keyCount) ? 0 : 1;
+}
+
+@:keep
+class VSliceNoteSprite extends flixel.FlxSprite
+{
+	public var noteData:Dynamic = null;
+	public var noteStyle:Dynamic = null;
+	public var direction:Int = 0;
+	public var kind:Null<String> = null;
+	public var hasBeenHit:Bool = false;
+	public var hasMissed:Bool = false;
+	public var handledMiss:Bool = false;
+	public var mayHit:Bool = false;
+	public var tooEarly:Bool = false;
+	public var scoreable:Bool = true;
+	public var isHoldNote:Bool = false;
+	public var holdNoteSprite:Dynamic = null;
+	public function new(?noteStyle:Dynamic = null, ?direction:Int = 0)
+	{
+		super(0, 0);
+		this.noteStyle = noteStyle;
+		this.direction = (direction != null) ? direction : 0;
+	}
+}
+
+@:keep
+class VSliceGRhythmUtil
+{
+	public static function getNoteY(noteTimeMs:Float, scrollSpeed:Float = 1.0, isDownscroll:Bool = false, ?conductor:Dynamic = null):Float
+	{
+		var songPos:Float = (conductor != null && Reflect.getProperty(conductor, 'songPosition') != null)
+			? Std.parseFloat(Std.string(Reflect.getProperty(conductor, 'songPosition')))
+			: backend.Conductor.songPosition;
+		if (Math.isNaN(songPos)) songPos = backend.Conductor.songPosition;
+		var effSpeed:Float = (Math.isNaN(scrollSpeed) || scrollSpeed == 0) ? 1.0 : scrollSpeed;
+		return 0.45 * (noteTimeMs - songPos) * effSpeed * (isDownscroll ? -1.0 : 1.0);
+	}
+	public static function processWindow(note:Dynamic, ?conductor:Dynamic = null):Void
+	{
+		if (note == null) return;
+		var nd:Dynamic = Reflect.getProperty(note, 'noteData');
+		var noteTime:Float = 0.0;
+		if (nd != null && Reflect.getProperty(nd, 'time') != null)
+			noteTime = Std.parseFloat(Std.string(Reflect.getProperty(nd, 'time')));
+		else if (Reflect.getProperty(note, 'strumTime') != null)
+			noteTime = Std.parseFloat(Std.string(Reflect.getProperty(note, 'strumTime')));
+		var songPos:Float = (conductor != null && Reflect.getProperty(conductor, 'songPosition') != null)
+			? Std.parseFloat(Std.string(Reflect.getProperty(conductor, 'songPosition')))
+			: backend.Conductor.songPosition;
+		if (Math.isNaN(songPos)) songPos = backend.Conductor.songPosition;
+		var diff:Float = noteTime - songPos;
+		var win:Float = VSliceScoring.PBOT1_MISS_THRESHOLD;
+		var hit:Bool = (Reflect.getProperty(note, 'hasBeenHit') == true);
+		Reflect.setProperty(note, 'mayHit', !hit && Math.abs(diff) <= win);
+		Reflect.setProperty(note, 'tooEarly', !hit && diff > win);
+		Reflect.setProperty(note, 'hasMissed', !hit && diff < -win);
+	}
+}
+
+@:keep
 class VSliceEventData
 {
 	public var raw:Dynamic;
@@ -11734,6 +12046,60 @@ class VSliceStageProxy
 		}
 		return obj;
 	}
+	public function insert(position:Int, obj:flixel.FlxBasic):flixel.FlxBasic
+	{
+		if (VSliceStageCharactersMap.isLockedReplacement(obj)) return obj;
+		if (states.PlayState.instance != null && obj != null)
+		{
+			var ps = states.PlayState.instance;
+			if (Std.isOfType(obj, flixel.FlxSprite))
+			{
+				var spr:flixel.FlxSprite = cast obj;
+				var grp:flixel.group.FlxSpriteGroup = (spr == ps.boyfriend) ? ps.boyfriendGroup
+					: ((spr == ps.dad) ? ps.dadGroup : ((spr == ps.gf) ? ps.gfGroup : null));
+				if (grp != null)
+				{
+					if (grp.members != null && grp.members.indexOf(spr) < 0)
+					{
+						var ox:Float = spr.x;
+						var oy:Float = spr.y;
+						grp.add(spr);
+						spr.setPosition(ox, oy);
+					}
+					if (VSliceModCompat.vsliceZIndexMap.exists(obj))
+						VSliceModCompat.applyStageZOrder(ps);
+					return obj;
+				}
+			}
+			VSliceModCompat.markScriptStageObject(obj);
+			var onHudOrOther:Bool = (obj.cameras != null && (obj.cameras.contains(ps.camHUD) || obj.cameras.contains(ps.camOther)));
+			if (!onHudOrOther && _cameras != null && _cameras.length > 0 && (obj.cameras == null || obj.cameras.length == 0 || obj.cameras == flixel.FlxG.cameras.list || (ps.camGame != null && obj.cameras.contains(ps.camGame))))
+				obj.cameras = _cameras.copy();
+			var targetPos:Int = position;
+			if (!onHudOrOther && ps.members != null)
+			{
+				var hudLimit:Int = ps.members.length;
+				for (hudObj in [ps.uiGroup, ps.comboGroup, ps.noteGroup])
+				{
+					if (hudObj != null)
+					{
+						var idx:Int = ps.members.indexOf(hudObj);
+						if (idx >= 0 && idx < hudLimit) hudLimit = idx;
+					}
+				}
+				if (targetPos < 0 || targetPos > hudLimit) targetPos = hudLimit;
+			}
+			else if (targetPos < 0)
+			{
+				targetPos = 0;
+			}
+			var res = ps.insert(targetPos, obj);
+			if (!onHudOrOther && VSliceModCompat.vsliceZIndexMap.exists(obj))
+				VSliceModCompat.applyStageZOrder(ps);
+			return res;
+		}
+		return obj;
+	}
 	public function addCharacter(charObj:Dynamic, charType:Int = 0)
 	{
 		var ps = states.PlayState.instance;
@@ -12028,10 +12394,23 @@ class VSliceReflect
 	}
 	public static function setProperty(o:Dynamic, field:String, value:Dynamic)
 	{
-		if (states.PlayState.instance != null && o == states.PlayState.instance && field == 'isBotPlayMode')
+		if (states.PlayState.instance != null && o == states.PlayState.instance)
 		{
-			states.PlayState.instance.cpuControlled = (value == true);
-			return;
+			if (field == 'isBotPlayMode')
+			{
+				states.PlayState.instance.cpuControlled = (value == true);
+				return;
+			}
+			if (field == 'currentStage')
+			{
+				if (value != null && Std.isOfType(value, VSliceStageProxy))
+				{
+					var stProxy:VSliceStageProxy = cast value;
+					if (stProxy.stageId != null && stProxy.stageId.length > 0)
+						VSliceModCompat.switchRuntimeStage(stProxy.stageId);
+				}
+				return;
+			}
 		}
 		Reflect.setProperty(o, field, value);
 	}
@@ -13052,6 +13431,7 @@ class VSliceScoring
 		var factor = 1.0 - (1.0 / (1.0 + Math.exp(-0.08 * (absMs - 54.99))));
 		return Std.int(Math.round(PBOT1_MAX_SCORE * factor + PBOT1_MIN_SCORE));
 	}
+	public static function getMissScore(?scoringSystem:Dynamic):Int return PBOT1_MISS_SCORE;
 }
 
 @:keep
@@ -14163,6 +14543,7 @@ class VSliceTallies
 class VSliceHighscore
 {
 	public static var tallies:VSliceTallies = new VSliceTallies();
+	public static var talliesLevel:VSliceTallies = new VSliceTallies();
 }
 
 @:keep
@@ -14982,7 +15363,7 @@ class VSliceNeneSpeaker
 				_lastShader,
 				[abot, stereoBG, eyeWhites, pupil],
 				vizArr,
-				owner.curCharacter == 'nene-tankmen'
+				owner.curCharacter == 'nene-tankmen' || owner.curCharacter == 'otis-speaker'
 			);
 		}
 	}
@@ -15920,6 +16301,9 @@ class VSliceNoteStyle
 		var sl = resolveComboSlot(digit);
 		return sl != null ? sl.offsets : [0.0, 0.0];
 	}
+	public function isHoldNoteCoverEnabled():Bool return false;
+	public function getSplashOffsets():Array<Float> return [0.0, 0.0];
+	public function getHoldCoverOffsets():Array<Float> return [0.0, 0.0];
 }
 
 @:keep

@@ -14,7 +14,7 @@
 		</intent>
 	</queries>
 
-	<application android:label="::APP_TITLE::" android:icon="@drawable/icon_fnf" android:allowBackup="true" android:requestLegacyExternalStorage="true" android:theme="@android:style/Theme.NoTitleBar::if (WIN_FULLSCREEN)::.Fullscreen::end::" android:hardwareAccelerated="true" ::if (ANDROID_TARGET_SDK_VERSION>=30):: android:allowNativeHeapPointerTagging="false" ::end::>
+	<application android:label="::APP_TITLE::" android:icon="@drawable/icon_fnf" android:allowBackup="true" android:requestLegacyExternalStorage="true" android:usesCleartextTraffic="true" android:networkSecurityConfig="@xml/network_security_config" android:theme="@android:style/Theme.NoTitleBar::if (WIN_FULLSCREEN)::.Fullscreen::end::" android:hardwareAccelerated="true" ::if (ANDROID_TARGET_SDK_VERSION>=30):: android:allowNativeHeapPointerTagging="false" ::end::>
 
 		::if (WIN_ORIENTATION=="portrait")::
 		<meta-data android:name="SDL_ENV.SDL_IOS_ORIENTATIONS" android:value=  "Portrait PortraitUpsideDown" />

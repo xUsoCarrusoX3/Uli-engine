@@ -680,7 +680,7 @@ class OnlineManager
 				isPrivate: isPrivate,
 				password: password,
 				noFail: noFail,
-				syncMode: syncMode == 'full' ? 'full' : 'song',
+				syncMode: 'song',
 				transferMode: 'link',
 				streamOptimized: streamOptimized,
 				streamOptExtreme: streamOptimized && streamOptExtreme,
@@ -2842,7 +2842,7 @@ class OnlineManager
 			disconnectQuietly(true);
 			isLanMode = false;
 		}
-		var effSyncMode = canCustomizeTransfer() ? syncMode : 'song';
+		var effSyncMode = 'song';
 		var effStreamOpt = canCustomizeTransfer() ? streamOptimized : true;
 		var effStreamExt = effStreamOpt && streamOptExtreme;
 		localStreamOptExtreme = effStreamExt;
@@ -3094,8 +3094,8 @@ class OnlineManager
 		if (noFail != null) payload.noFail = noFail;
 		if (syncMode != null && canCustomizeTransfer())
 		{
-			payload.syncMode = syncMode;
-			room.syncMode = syncMode;
+			payload.syncMode = 'song';
+			room.syncMode = 'song';
 		}
 		if (streamOptimized != null && canCustomizeTransfer())
 		{
@@ -3739,7 +3739,7 @@ class OnlineManager
 			? voiceTrackOverride.trim().toLowerCase()
 			: ((room.voiceTrack != null) ? room.voiceTrack.trim().toLowerCase() : '');
 		if (vt == 'default') vt = '';
-		var mode:String = (syncModeOverride != null) ? syncModeOverride : ((room.syncMode == 'full') ? 'full' : 'song');
+		var mode:String = 'song';
 		var streamOpt:Bool = (streamOptOverride != null) ? streamOptOverride : (room.streamOptimized == true);
 		var streamExt:Bool = streamOpt && ((streamOptExtremeOverride != null) ? (streamOptExtremeOverride == true) : isStreamOptExtreme());
 		localStreamOptExtreme = streamExt;
@@ -3874,6 +3874,19 @@ class OnlineManager
 		{
 			if (mySelEpoch != _selectSongEpoch || !connected || room == null) return;
 			var _manMs:Int = Math.round((haxe.Timer.stamp() - _selT0) * 1000);
+			var _rawTotalBytes:Float = 0.0;
+			if (manifest != null) for (_me in manifest) if (_me != null && _me.s > 0) _rawTotalBytes += _me.s;
+			if (_rawTotalBytes > (OnlineModSync.MAX_MANIFEST_TOTAL_BYTES : Float))
+			{
+				isSelectingSong = false;
+				statusText = 'Connected';
+				var _gbUrl = online.mods.GameBananaClient.getLocalAnyModUrl(modFolder);
+				var _errBig = 'This song/mod exceeds the 1 GB online transfer limit (' + OnlineModSync.formatBytes(_rawTotalBytes) + ').\n'
+					+ (_gbUrl.length > 0 ? ('Please download it directly from: ' + _gbUrl) : 'Please download it directly from GameBanana or another mirror.');
+				reportDetailedError('Mod Too Large (> 1 GB)', _errBig);
+				if (onRoomUpdated != null) onRoomUpdated();
+				return;
+			}
 			manifest = clampManifestToServerLimits(manifest);
 			statusText = 'Connected';
 			if (manifest == null || manifest.length == 0)

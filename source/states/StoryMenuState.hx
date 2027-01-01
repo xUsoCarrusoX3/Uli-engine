@@ -84,7 +84,8 @@ class StoryMenuState extends MusicBeatState
 		txtWeekTitle.alpha = 0.7;
 
 		var ui_tex = Paths.getSparrowAtlas('campaign_menu_UI_assets');
-		bgYellow = new FlxSprite(0, 56).makeGraphic(1, 1, 0xFFF9CF51);
+		bgYellow = new FlxSprite(0, 56).makeGraphic(1, 1, FlxColor.WHITE);
+		bgYellow.color = 0xFFF9CF51;
 		bgYellow.scale.set(FlxG.width, 386);
 		bgYellow.updateHitbox();
 		bgSprite = new FlxSprite(0, 56);
@@ -116,11 +117,15 @@ class StoryMenuState extends MusicBeatState
 				var fallbackTitle:String = (weekFile.weekName != null && weekFile.weekName.trim().length > 0)
 					? weekFile.weekName
 					: ((weekFile.storyName != null && weekFile.storyName.trim().length > 0) ? weekFile.storyName : weekFile.fileName);
-				var weekThing = new MenuItem(0, bgSprite.y + 396, weekFile.fileName, fallbackTitle);
+				var vsVis:Dynamic = backend.VSliceModCompat.getVSliceLevelVisuals(weekFile.folder, weekFile.fileName);
+				var vsTitleGfx:FlxGraphic = (vsVis != null && vsVis.titleAsset != null && Std.string(vsVis.titleAsset).length > 0)
+					? backend.VSliceModCompat.loadModImageGraphic(vsVis.modBaseDir, vsVis.modFolder, Std.string(vsVis.titleAsset))
+					: null;
+				var weekThing = new MenuItem(0, bgSprite.y + 396, weekFile.fileName, fallbackTitle, vsTitleGfx);
 				weekThing.y += ((weekThing.height + 20) * num);
 				weekThing.ID = num;
 				weekThing.targetY = itemTargetY;
-				itemTargetY += Math.max(weekThing.height, 110) + 10;
+				itemTargetY += Math.max(weekThing.height, 110) + 20;
 				grpWeekText.add(weekThing);
 
 				weekThing.screenCenter(X);
@@ -147,6 +152,8 @@ class StoryMenuState extends MusicBeatState
 		{
 			var weekCharacterThing = new MenuCharacter((FlxG.width * 0.25) * (1 + char) - 150, charArray[char]);
 			weekCharacterThing.y += 70;
+			weekCharacterThing.baseX = weekCharacterThing.x;
+			weekCharacterThing.baseY = weekCharacterThing.y;
 			grpWeekCharacters.add(weekCharacterThing);
 		}
 
@@ -684,22 +691,41 @@ class StoryMenuState extends MusicBeatState
 				item.alpha = 1;
 		}
 
+		var vsVisBg:Dynamic = backend.VSliceModCompat.getVSliceLevelVisuals(leWeek.folder, leWeek.fileName);
 		bgSprite.visible = true;
-		var assetName:String = leWeek.weekBackground;
-		if(assetName == null || assetName.length < 1) {
-			bgSprite.visible = false;
-		} else {
-			var bgGraphic:FlxGraphic = Paths.image('menubackgrounds/menu_' + assetName);
-			if (bgGraphic != null)
+		if (vsVisBg != null && vsVisBg.background != null && Std.string(vsVisBg.background).length > 0)
+		{
+			var parsedBg:Null<FlxColor> = CoolUtil.parseFlxColorSafe(Std.string(vsVisBg.background));
+			if (parsedBg != null)
 			{
-				bgSprite.loadGraphic(bgGraphic);
-				bgSprite.setGraphicSize(FlxG.width, 386);
-				bgSprite.updateHitbox();
-				bgSprite.x = 0;
+				bgYellow.color = parsedBg;
+				bgSprite.visible = false;
 			}
 			else
 			{
+				bgYellow.color = 0xFFF9CF51;
 				bgSprite.visible = false;
+			}
+		}
+		else
+		{
+			bgYellow.color = 0xFFF9CF51;
+			var assetName:String = leWeek.weekBackground;
+			if(assetName == null || assetName.length < 1) {
+				bgSprite.visible = false;
+			} else {
+				var bgGraphic:FlxGraphic = Paths.image('menubackgrounds/menu_' + assetName);
+				if (bgGraphic != null)
+				{
+					bgSprite.loadGraphic(bgGraphic);
+					bgSprite.setGraphicSize(FlxG.width, 386);
+					bgSprite.updateHitbox();
+					bgSprite.x = 0;
+				}
+				else
+				{
+					bgSprite.visible = false;
+				}
 			}
 		}
 		PlayState.storyWeek = curWeek;
@@ -728,12 +754,28 @@ class StoryMenuState extends MusicBeatState
 
 	function updateText()
 	{
-		var weekArray:Array<String> = loadedWeeks[curWeek].weekCharacters;
-		for (i in 0...grpWeekCharacters.length) {
-			grpWeekCharacters.members[i].changeCharacter(weekArray[i]);
+		var leWeek:WeekData = loadedWeeks[curWeek];
+		var vsVisChars:Dynamic = backend.VSliceModCompat.getVSliceLevelVisuals(leWeek.folder, leWeek.fileName);
+		var hasCustomBg:Bool = (vsVisChars != null && vsVisChars.background != null && Std.string(vsVisChars.background).length > 0);
+		if (vsVisChars != null && vsVisChars.props != null && Std.isOfType(vsVisChars.props, Array))
+		{
+			var propsArr:Array<Dynamic> = cast vsVisChars.props;
+			for (i in 0...grpWeekCharacters.length)
+			{
+				if (i < propsArr.length && propsArr[i] != null)
+					grpWeekCharacters.members[i].applyVSliceProp(propsArr[i], vsVisChars.modBaseDir, vsVisChars.modFolder, hasCustomBg);
+				else
+					grpWeekCharacters.members[i].changeCharacter('');
+			}
+		}
+		else
+		{
+			var weekArray:Array<String> = leWeek.weekCharacters;
+			for (i in 0...grpWeekCharacters.length) {
+				grpWeekCharacters.members[i].changeCharacter(weekArray[i]);
+			}
 		}
 
-		var leWeek:WeekData = loadedWeeks[curWeek];
 		var stringThing:Array<String> = [];
 		for (i in 0...leWeek.songs.length) {
 			stringThing.push(leWeek.songs[i][0]);

@@ -11,6 +11,7 @@ class VisualsSettingsSubState extends BaseOptionsMenu
 	var detailedFPSOption:Option = null;
 	var notes:FlxTypedGroup<StrumNote>;
 	var splashes:FlxTypedGroup<NoteSplash>;
+	var laneUnderlay:backend.LaneUnderlay;
 	var noteY:Float = 90;
 	public function new()
 	{
@@ -140,6 +141,17 @@ class VisualsSettingsSubState extends BaseOptionsMenu
 		option.changeValue = 0.1;
 		option.decimals = 1;
 		addOption(option);
+
+		var option = new Option('Lane Underlay',
+			'Opacity of the black backdrop behind your note lanes.\nSet to 0% to disable.',
+			'laneUnderlayAlpha',
+			PERCENT);
+		option.scrollSpeed = 1.0;
+		option.minValue = 0.0;
+		option.maxValue = 1.0;
+		option.changeValue = 0.05;
+		option.decimals = 2;
+		addOption(option);
 		
 		var option = new Option('FPS Counter',
 			'If unchecked, hides FPS Counter.',
@@ -221,6 +233,8 @@ class VisualsSettingsSubState extends BaseOptionsMenu
 		addOption(option);
 
 		super();
+		laneUnderlay = new backend.LaneUnderlay();
+		add(laneUnderlay);
 		add(notes);
 		add(splashes);
 	}
@@ -232,7 +246,7 @@ class VisualsSettingsSubState extends BaseOptionsMenu
 		
 		switch(curOption.variable)
 		{
-			case 'noteSkin', 'splashSkin', 'splashAlpha':
+			case 'noteSkin', 'splashSkin', 'splashAlpha', 'laneUnderlayAlpha':
 				if(!notesShown)
 				{
 					for (note in notes.members)
@@ -345,6 +359,22 @@ class VisualsSettingsSubState extends BaseOptionsMenu
 
 			if (splash.animation.curAnim != null)
 				splash.animation.curAnim.frameRate = FlxG.random.int(minFps, maxFps);
+		}
+	}
+
+	override function update(elapsed:Float)
+	{
+		super.update(elapsed);
+		if (laneUnderlay != null)
+		{
+			var showPreview:Bool = (curOption != null && curOption.variable == 'laneUnderlayAlpha' && notesShown);
+			laneUnderlay.beginSync();
+			if (showPreview && notes != null && notes.members != null)
+			{
+				for (n in notes.members)
+					laneUnderlay.pushStrum(n);
+			}
+			laneUnderlay.endSync(showPreview);
 		}
 	}
 

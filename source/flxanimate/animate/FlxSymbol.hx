@@ -204,6 +204,28 @@ class FlxSymbol implements IFlxDestroyable
 			}
 		}
 
+		if (frame == null && name != null)
+		{
+			var target:String = StringTools.trim(name);
+			if (target.length > 0)
+			{
+				for (layer in layers)
+				{
+					if (layer == null) continue;
+					@:privateAccess
+					for (label in layer._labels.iterator())
+					{
+						if (label != null && label.name != null && StringTools.trim(label.name) == target)
+						{
+							frame = label;
+							break;
+						}
+					}
+					if (frame != null) break;
+				}
+			}
+		}
+
 		if (frame == null)
 		{
 			FlxG.log.error('The frame label "$name" does not exist! maybe you misspelled it?');

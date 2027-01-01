@@ -8780,6 +8780,7 @@ class CneInterp extends Interp {
 					CneModState._switchGen++;
 					if (Std.isOfType(targetState, states.PlayState)) {
 						if (CNECompact.hasPendingSong()) {
+							states.LoadingState.prepareToCodenameSong();
 							states.LoadingState.loadAndSwitchState(targetState, true);
 						} else {
 							MusicBeatState.switchState(targetState);
@@ -14508,6 +14509,7 @@ class CneSession {
 	public var stage:CneStage = null;
 	public var scripts:CneScriptPack = null;
 	public var strumLines:FlxTypedGroup<CneStrumLine> = new FlxTypedGroup<CneStrumLine>();
+	public var laneUnderlay:backend.LaneUnderlay = null;
 	public var dadStrums(get, never):CneStrumLine;
 	public var playerStrums(get, never):CneStrumLine;
 	public var cpuStrums(get, never):CneStrumLine;
@@ -15143,6 +15145,11 @@ class CneSession {
 			camGame.snapToTarget();
 		}
 
+		if (!isNotesOnlyMode()) {
+			laneUnderlay = new backend.LaneUnderlay();
+			laneUnderlay.setCameras([camHUD]);
+			add(laneUnderlay);
+		}
 		strumLines.cameras = [camHUD];
 		add(strumLines);
 		for (sl in strumLines.members) {
@@ -17560,6 +17567,18 @@ class CneSession {
 		CneGlobalScript.call('update', _elapsedArg);
 		if (traceNow) backend.DebugTrace.code('CNE:U3_SUP');
 		superUpdate();
+		if (laneUnderlay != null) {
+			laneUnderlay.beginSync();
+			var _luShow:Bool = !isNotesOnlyMode() && camHUD != null && camHUD.visible;
+			if (_luShow) {
+				var _luSL = getStrumLineByRole(PLAYER);
+				if (_luSL != null && _luSL.members != null) {
+					for (_luS in _luSL.members)
+						laneUnderlay.pushStrum(_luS);
+				}
+			}
+			laneUnderlay.endSync(_luShow);
+		}
 		ensureOverlayCamerasOrder();
 
 		if (paused) {
@@ -19551,6 +19570,7 @@ class CneSession {
 			var nextSong = states.PlayState.storyPlaylist[0];
 			var chart = CNECompact.loadChartForPlay(CNECompact.activeMod, nextSong, difficulty, variation);
 			CNECompact.loadLoadedChart(chart, CNECompact.activeMod, difficulty, variation);
+			states.LoadingState.prepareToCodenameSong();
 			states.LoadingState.loadAndSwitchState(new states.PlayState(), true);
 			return;
 		}
@@ -20853,6 +20873,7 @@ class CNECompact {
 
 	public static function loadSong(songName:String, modFolder:String, diff:String = 'normal', ?oppMode:Bool = false, ?coop:Bool = false) {
 		prepareSong(songName, modFolder, diff, oppMode, coop);
+		states.LoadingState.prepareToCodenameSong();
 		states.LoadingState.loadAndSwitchState(new states.PlayState(), true);
 	}
 

@@ -8,12 +8,20 @@ class MenuItem extends FlxSprite
 {
 	public var targetY:Float = 0;
 
-	public function new(x:Float, y:Float, weekName:String = '', ?fallbackTitle:String = '')
+	public function new(x:Float, y:Float, weekName:String = '', ?fallbackTitle:String = '', ?directGraphic:FlxGraphic = null)
 	{
 		super(x, y);
-		var graphic:FlxGraphic = loadStoryMenuGraphic(weekName);
+		var graphic:FlxGraphic = Paths.isGraphicValid(directGraphic) ? directGraphic : loadStoryMenuGraphic(weekName);
 		if (graphic != null)
+		{
 			loadGraphic(graphic);
+			if (Paths.isGraphicValid(directGraphic) && (width > 390 || height > 155))
+			{
+				var fitScale:Float = Math.min(390.0 / width, 155.0 / height);
+				scale.set(fitScale, fitScale);
+				updateHitbox();
+			}
+		}
 		else
 			loadFallbackBanner(fallbackTitle, weekName);
 
