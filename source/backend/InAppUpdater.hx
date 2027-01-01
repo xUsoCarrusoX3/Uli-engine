@@ -570,43 +570,6 @@ class InAppUpdater
 		try { FileSystem.createDirectory(dir); } catch (_:Dynamic) {}
 	}
 
-	#if linux
-	static function shQuote(s:String):String
-	{
-		if (s == null) return "''";
-		return "'" + s.replace("'", "'\\''") + "'";
-	}
-
-	static function extractLinuxTarWithFallback(archivePath:String, extractDir:String):{ok:Bool, error:String}
-	{
-		var errTxt = '';
-		var exitCode = -1;
-		try
-		{
-			var proc = new Process('tar', ['-xf', archivePath, '-C', extractDir]);
-			exitCode = proc.exitCode(true);
-			try { errTxt = proc.stderr.readAll().toString().trim(); } catch (_:Dynamic) {}
-			proc.close();
-			if (exitCode == 0 && hasExtractedContent(extractDir)) return {ok: true, error: ''};
-		}
-		catch (e:Dynamic)
-		{
-			errTxt = Std.string(e);
-		}
-		resetExtractDir(extractDir);
-		try
-		{
-			var pyCode = 'import sys,tarfile; tarfile.open(sys.argv[1],"r:xz").extractall(sys.argv[2])';
-			var pp = new Process('python3', ['-c', pyCode, archivePath, extractDir]);
-			var rc = pp.exitCode(true);
-			pp.close();
-			if (rc == 0 && hasExtractedContent(extractDir)) return {ok: true, error: ''};
-			resetExtractDir(extractDir);
-		}
-		catch (_:Dynamic) {}
-		return {ok: false, error: errTxt.length > 0 ? errTxt : 'tar exited with code $exitCode'};
-	}
-
 	static function verifyFileSha256(filePath:String, expectedHex:String):Bool
 	{
 		var exp:String = (expectedHex != null) ? expectedHex.trim().toLowerCase() : '';
@@ -693,6 +656,43 @@ class InAppUpdater
 			return {ok: true, error: ''};
 		}
 		return lastRes;
+	}
+
+	#if linux
+	static function shQuote(s:String):String
+	{
+		if (s == null) return "''";
+		return "'" + s.replace("'", "'\\''") + "'";
+	}
+
+	static function extractLinuxTarWithFallback(archivePath:String, extractDir:String):{ok:Bool, error:String}
+	{
+		var errTxt = '';
+		var exitCode = -1;
+		try
+		{
+			var proc = new Process('tar', ['-xf', archivePath, '-C', extractDir]);
+			exitCode = proc.exitCode(true);
+			try { errTxt = proc.stderr.readAll().toString().trim(); } catch (_:Dynamic) {}
+			proc.close();
+			if (exitCode == 0 && hasExtractedContent(extractDir)) return {ok: true, error: ''};
+		}
+		catch (e:Dynamic)
+		{
+			errTxt = Std.string(e);
+		}
+		resetExtractDir(extractDir);
+		try
+		{
+			var pyCode = 'import sys,tarfile; tarfile.open(sys.argv[1],"r:xz").extractall(sys.argv[2])';
+			var pp = new Process('python3', ['-c', pyCode, archivePath, extractDir]);
+			var rc = pp.exitCode(true);
+			pp.close();
+			if (rc == 0 && hasExtractedContent(extractDir)) return {ok: true, error: ''};
+			resetExtractDir(extractDir);
+		}
+		catch (_:Dynamic) {}
+		return {ok: false, error: errTxt.length > 0 ? errTxt : 'tar exited with code $exitCode'};
 	}
 
 	static function runLinuxUpdateWorker(url:String, fallbackUrl:String, expectedSha256:String, assetName:String, expectedSize:Float, usePatch:Bool)
