@@ -12060,12 +12060,7 @@ class VSliceStageProxy
 				if (grp != null)
 				{
 					if (grp.members != null && grp.members.indexOf(spr) < 0)
-					{
-						var ox:Float = spr.x;
-						var oy:Float = spr.y;
 						grp.add(spr);
-						spr.setPosition(ox, oy);
-					}
 					if (VSliceModCompat.vsliceZIndexMap.exists(obj))
 						VSliceModCompat.applyStageZOrder(ps);
 					return obj;
