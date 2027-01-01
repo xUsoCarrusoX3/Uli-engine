@@ -2265,7 +2265,13 @@ class PlayState extends MusicBeatState
 		if (!stageData.hide_girlfriend && !hideVSliceGf)
 		{
 			if(SONG.gfVersion == null || SONG.gfVersion.length < 1) SONG.gfVersion = 'gf'; //Fix for the Chart Editor
-			gf = new Character(0, 0, SONG.gfVersion, false, isNotesOnlyMode());
+			var customGfSkin:Character = null;
+			if (!isOnlineMatch() && !_isWatchingReplay && !isNotesOnlyMode() && backend.GfSkinManager.isVanillaGf(SONG.gfVersion)
+				&& ClientPrefs.data.gfSkin != null && ClientPrefs.data.gfSkin.length > 0 && ClientPrefs.data.gfSkin != backend.GfSkinManager.DEFAULT_SKIN)
+			{
+				customGfSkin = backend.GfSkinManager.spawnGfSkin(ClientPrefs.data.gfSkin, 0, 0);
+			}
+			gf = (customGfSkin != null) ? customGfSkin : new Character(0, 0, SONG.gfVersion, false, isNotesOnlyMode());
 			if (!isNotesOnlyMode())
 			{
 				startCharacterPos(gf);

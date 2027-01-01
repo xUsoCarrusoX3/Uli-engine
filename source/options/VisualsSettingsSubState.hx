@@ -13,6 +13,8 @@ class VisualsSettingsSubState extends BaseOptionsMenu
 	var splashes:FlxTypedGroup<NoteSplash>;
 	var laneUnderlay:backend.LaneUnderlay;
 	var noteY:Float = 90;
+	var gfPreview:objects.Character = null;
+	var gfPreviewLoadedFor:String = null;
 	public function new()
 	{
 		title = Language.getPhrase('visuals_menu', 'Visuals Settings');
@@ -185,6 +187,17 @@ class VisualsSettingsSubState extends BaseOptionsMenu
 		addOption(option);
 		option.onChange = onChangeMainMenuMusic;
 
+		var gfSkins:Array<String> = backend.GfSkinManager.listSkins();
+		if (!gfSkins.contains(ClientPrefs.data.gfSkin))
+			ClientPrefs.data.gfSkin = backend.GfSkinManager.DEFAULT_SKIN;
+		var option = new Option('GF Skin:',
+			"Choose a Girlfriend skin.\nPut skin folders in mods/gfSkins/<name>/",
+			'gfSkin',
+			STRING,
+			gfSkins);
+		addOption(option);
+		option.onChange = onChangeGfSkin;
+
 		#if DISCORD_ALLOWED
 		var option = new Option('Discord Rich Presence',
 			"Uncheck this to prevent accidental leaks, it will hide the Application from your \"Playing\" box on Discord",
@@ -269,6 +282,17 @@ class VisualsSettingsSubState extends BaseOptionsMenu
 				}
 				notesShown = false;
 		}
+
+		var showGf:Bool = (curOption != null && curOption.variable == 'gfSkin');
+		if (showGf)
+		{
+			refreshGfPreview();
+		}
+		else if (gfPreview != null)
+		{
+			gfPreview.visible = false;
+			gfPreview.active = false;
+		}
 	}
 
 	var changedMusic:Bool = false;
@@ -285,6 +309,70 @@ class VisualsSettingsSubState extends BaseOptionsMenu
 	function onChangeMainMenuMusic()
 	{
 		Paths.playMenuMusic(1, true);
+	}
+
+	function onChangeGfSkin()
+	{
+		refreshGfPreview();
+	}
+
+	function refreshGfPreview()
+	{
+		var chosen:String = (ClientPrefs.data.gfSkin != null && ClientPrefs.data.gfSkin.length > 0)
+			? ClientPrefs.data.gfSkin : backend.GfSkinManager.DEFAULT_SKIN;
+
+		if (gfPreview != null && gfPreviewLoadedFor == chosen)
+		{
+			gfPreview.visible = true;
+			gfPreview.active = true;
+			return;
+		}
+
+		if (gfPreview != null)
+		{
+			remove(gfPreview, true);
+			try { gfPreview.destroy(); } catch (_:Dynamic) {}
+			gfPreview = null;
+		}
+
+		var next:objects.Character = null;
+		if (chosen != backend.GfSkinManager.DEFAULT_SKIN)
+			next = backend.GfSkinManager.spawnGfSkin(chosen, 0, 0);
+
+		if (next == null)
+		{
+			var prevBypass:Bool = Paths.bypassMods;
+			Paths.bypassMods = true;
+			try
+			{
+				next = new objects.Character(0, 0, 'gf', false);
+			}
+			catch (_:Dynamic) {}
+			Paths.bypassMods = prevBypass;
+		}
+
+		gfPreviewLoadedFor = chosen;
+		if (next == null) return;
+
+		if (next.width > 0 && next.height > 0)
+		{
+			var s:Float = Math.min(420.0 / next.width, 380.0 / next.height);
+			s = Math.max(0.2, Math.min(2.5, s));
+			next.setGraphicSize(Std.int(next.width * s));
+			next.updateHitbox();
+		}
+		next.x = FlxG.width - 300 - next.width * 0.5;
+		next.y = FlxG.height * 0.5 - 20 - next.height * 0.5;
+		next.dance();
+		var previewRef = next;
+		next.animation.finishCallback = function(_:String) {
+			if (previewRef != null && previewRef.alive && previewRef.visible)
+				previewRef.dance();
+		};
+		next.visible = (curOption != null && curOption.variable == 'gfSkin');
+		next.active = next.visible;
+		gfPreview = next;
+		insert(1, gfPreview);
 	}
 
 	function onChangeNoteSkin()
