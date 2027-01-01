@@ -1,3 +1,10 @@
+# Uli Engine v5.7.2
+
+- Lane Underlay (New Option): Added a configurable Lane Underlay opacity slider (0%–100%, off by default) under Visuals for the player strumline.
+- Better V slice compatibility
+- Stress (Pico Mix) Fixed
+- fixed P2P socket close race / Android SIGSEGV, improved uli-wt-client disconnect detection and voice chat stability, enabled Android cleartext HTTP for compatible endpoints, and added early crash breadcrumbs to AndroidCrashHandler.
+
 # Uli Engine v5.7
 
 - **Codename Mod Menus (Beta):** Launch custom Codename Engine mod menus from the Mods screen
