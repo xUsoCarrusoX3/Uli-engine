@@ -431,7 +431,7 @@ def package_build(full: bool = True, patch: bool = False, platform: str = "windo
             out_file = ROOT / "export" / "release" / "windows" / f"UliEngine-windows-{ver}-patch-DO-NOT-DOWNLOAD-THIS.zip"
         else:
             ext = ".tar.xz"
-            out_file = ROOT / "export" / "release" / "windows" / "UliEngine64bits.tar.xz"
+            out_file = ROOT / "export" / "release" / "windows" / "UliEngine.Windows64bits.tar.xz"
     out_file.parent.mkdir(parents=True, exist_ok=True)
     tmp_file = out_file.with_suffix(ext + ".tmp")
 
@@ -744,6 +744,7 @@ def generate_update_manifest(update_name: str = "") -> int:
         return paths[0]
 
     win_universal = first_existing(
+        win_dir / "UliEngine.Windows64bits.tar.xz",
         win_dir / "UliEngine64bits.tar.xz",
         win_dir / "UliEngine.tar.xz",
         win_dir / f"UliEngine-windows-{ver}.tar.xz",
