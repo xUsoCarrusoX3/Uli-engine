@@ -1556,6 +1556,22 @@ class FunkinLua {
 			var obj:FlxSprite = LuaUtils.getObjectDirectly(tag);
 			if(obj == null || obj.destroy == null)
 				return;
+			// Psych 0.7.3 parity: never let removeLuaSprite('dad'/'gf'/'boyfriend') destroy PlayState characters.
+			var ps = PlayState.instance;
+			if (ps != null && !ps.legacyLuaSprites.exists(tag) && Std.isOfType(obj, objects.Character))
+			{
+				var chObj:objects.Character = cast obj;
+				if (chObj == ps.boyfriend || chObj == ps.dad || chObj == ps.gf)
+					return;
+				for (charMap in [ps.boyfriendMap, ps.dadMap, ps.gfMap])
+				{
+					if (charMap != null)
+					{
+						for (mc in charMap)
+							if (mc == chObj) return;
+					}
+				}
+			}
 			
 			var groupObj:Dynamic = null;
 			if(group == null) groupObj = LuaUtils.getTargetInstance();
