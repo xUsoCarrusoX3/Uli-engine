@@ -14298,8 +14298,10 @@ class VSliceCutscenePlayer
 						else if (!isMidSong)
 							ps.startAndEnd();
 					};
+					#if VIDEOS_ALLOWED
 					vs.finishCallback = onDone;
 					if (canSkip) vs.onSkip = onDone;
+					#end
 					return;
 				}
 			}
