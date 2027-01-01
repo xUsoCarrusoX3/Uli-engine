@@ -94,7 +94,7 @@ When a custom server provides `authForm`, the client dynamically replaces or ext
   - Automatically paginates at **3 fields per page** with `< Prev` / `Next >` controls when more than 3 fields are supplied; all field values stay persisted across pages and are sent together on submit.
   - Optional `imageUrl` + `imageHash`: fetches and renders a rounded thumbnail beside that field.
   - Optional inline `action`: `{ label, endpoint, cooldownSec?, sendFields? }` renders a button beside the field, triggers `POST <endpoint>` with the selected field values, and displays the server's `message` / `error` plus cooldown countdown.
-- **`lobbySlot`** (optional): `{ id, label, action, target }` renders a compact header button inside the online lobby (`OnlineMenuState`) alongside the Leaderboard pill. When `action` is `"uiView"`, it opens the server's declarative panel (`OnlineServerViewSubState`).
+- **`lobbySlot`** (optional): `{ id, label, action, target }` renders a compact header button inside the online lobby (`OnlineMenuState`) alongside the Leaderboard pill. When `action` is `"uiView"`, it delegates to `OnlineServerExt.openServerView`.
 - **Submit**: sends `POST <submitEndpoint>` with `{ [field.id]: value, ... }` and expects `{ "ok": true, "token": "<sessionToken>", "account": { "username": "...", "wins": 0, "matches": 0, "bio": "" } }`.
 - **Path validation**: every endpoint must be a relative `/api/...` path (no `..`, `\`, or external origins).
 - **Session persistence**: tokens returned by a custom server are stored scoped per server URL and attached automatically on WebSocket/HTTP requests (`x-uli-token`).

@@ -1681,11 +1681,11 @@ impl AccountStore {
         json!({
             "accountsCount": count,
             "dbPrimary": "memory",
-            "githubBackup": self.github.label(),
+            "githubBackupConfigured": self.github.is_ready(),
             "lastPgSyncAt": 0,
             "lastGithubSyncAt": self.github.last_accounts_sync_at(),
             "githubLoadOk": self.github.accounts_load_ok(),
-            "lastGithubError": self.github.last_error(),
+            "hasGithubError": !self.github.last_error().is_empty(),
         })
     }
 

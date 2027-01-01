@@ -1342,7 +1342,7 @@ class OnlineMenuState extends MusicBeatState
 				FlxG.sound.play(Paths.sound('scrollMenu'), 0.55);
 				if (infoSlot.action == 'uiView')
 				{
-					openSubState(new online.substates.OnlineServerViewSubState(infoSlot.target != null ? infoSlot.target : ''));
+					online.OnlineServerExt.openServerView(infoSlot.target != null ? infoSlot.target : '', openSubState);
 				}
 				else
 				{
@@ -1359,7 +1359,7 @@ class OnlineMenuState extends MusicBeatState
 			{
 				PsychUIInputText.focusOn = null;
 				FlxG.sound.play(Paths.sound('scrollMenu'), 0.55);
-				openSubState(new online.substates.OnlineServerViewSubState());
+				online.OnlineServerExt.openServerView('', openSubState);
 			};
 		}
 		if (lbl.length == 0 || onClick == null) return;

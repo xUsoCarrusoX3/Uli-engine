@@ -1,9 +1,0 @@
-services:
-  - type: web
-    name: uli-online-server
-    runtime: docker
-    region: singapore
-    rootDir: online_server
-    dockerfilePath: ./Dockerfile
-    healthCheckPath: /health
-    plan: free

@@ -105,8 +105,6 @@ async fn main() {
         .route("/api/suggestions/active", get(suggestions_active))
         .route("/api/suggestions/reply", post(suggestions_reply))
         .route("/api/bug-report", post(bug_report))
-        .route("/api/auto-report", post(compat_hub::auto_report))
-        .route("/api/bug-reports", get(compat_hub::bug_reports_list))
         .route(
             "/api/drop",
             post(compat_hub::drop_upload).layer(DefaultBodyLimit::max(17 * 1024 * 1024)),

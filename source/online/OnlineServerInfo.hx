@@ -824,7 +824,7 @@ class OnlineServerInfo
 					if (OnlineManager.connected && !OnlineManager.isLanMode)
 					{
 						if (openConfirm != null)
-							openConfirm(new online.substates.OnlineServerViewSubState(tgt));
+							OnlineServerExt.openServerView(tgt, openConfirm);
 						else
 							OnlineServerExt.requestUiView(tgt, '');
 					}

@@ -86,7 +86,7 @@ Any button inside `customButtons`, `lobbySlot`, `uiLayout.menuButtons`, `uiLayou
 | `openUrl` | Opens external URL in browser | Must be valid `https://` |
 | `showToast` | Shows an in-game notification toast | Plain text, max 240 chars |
 | `sendPacket` | Sends WebSocket `uiAct` event to server | Connected non-LAN server |
-| `uiView` | Opens server-driven tabbed panel (`OnlineServerViewSubState`) | Fetches live rows via WS `uiView` |
+| `uiView` | Opens optional server-driven tabbed panel (`OnlineServerExt.openServerView`) | Fetches live rows via WS `uiView` |
 | `postEndpoint` | Sends authenticated HTTP `POST` (`x-uli-token`) | Must be relative `/api/...` path |
 | `installMod` | Prompts user and installs HTTPS archive into `mods/` | Requires `allowedModHosts`; optional 64-char `sha256` |
 

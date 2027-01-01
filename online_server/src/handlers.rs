@@ -1656,76 +1656,6 @@ pub async fn handle_json(state: Arc<AppState>, client: Arc<Client>, msg: Value) 
                 "diag": sanitize_text(&s(&msg, "diag"), 180),
             }));
         }
-        "p2pAutoReport" => {
-            if !rl(&client, "p2pAutoRep", 4, 900000) || !ip_rl(&state, &client, "p2pAutoRep", 12, 86400000) {
-                return;
-            }
-            let p_kind = sanitize_text(&if s(&msg, "kind").is_empty() { "p2p".into() } else { s(&msg, "kind") }, 20);
-            let summary = sanitize_text(&s(&msg, "summary"), 260);
-            let details: String = s(&msg, "details").chars().take(4000).collect::<String>().trim().to_string();
-            if summary.chars().count() < 4 && details.chars().count() < 4 {
-                return;
-            }
-            let reporter = if let Some(l) = client.account_lower() {
-                format!("@{}", { let n = client.account_name(); if n.is_empty() { l } else { n } })
-            } else {
-                format!("~{}", client.name())
-            };
-            let saved = state.accounts.add_bug_report(json!({
-                "id": format!("p2p_{}", make_id(8)),
-                "reporter": reporter,
-                "version": sanitize_text(&if s(&msg, "version").is_empty() { client.version() } else { s(&msg, "version") }, 40),
-                "platform": sanitize_text(&if s(&msg, "platform").is_empty() { client.platform() } else { s(&msg, "platform") }, 64),
-                "kind": format!("p2p_{}", p_kind),
-                "comment": format!("[AUTO P2P] {}", summary),
-                "crashLog": if details.is_empty() { summary.clone() } else { details },
-            }));
-            state.bug_reports.lock().insert(0, saved);
-            state.bug_reports.lock().truncate(100);
-        }
-        "engineAutoReport" => {
-            if !rl(&client, "engAutoRep", 6, 900000) || !ip_rl(&state, &client, "engAutoRep", 16, 86400000) {
-                return;
-            }
-            let e_kind: String = sanitize_text(&s(&msg, "kind"), 20)
-                .chars()
-                .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
-                .collect();
-            let e_kind = if e_kind.is_empty() { "engine".into() } else { e_kind };
-            let summary = sanitize_text(&s(&msg, "summary"), 260);
-            let details: String = s(&msg, "details").chars().take(4000).collect::<String>().trim().to_string();
-            if summary.chars().count() < 4 && details.chars().count() < 4 {
-                return;
-            }
-            let sig = util::sha256_hex(&format!("{}|auto|{}|{}", client.ip, e_kind, summary.chars().take(140).collect::<String>()))[..16].to_string();
-            let now = now_ms();
-            {
-                let mut dupes = state.bug_report_dupes.lock();
-                if let Some(&prev) = dupes.get(&sig) {
-                    if now - prev < 3_600_000 {
-                        return;
-                    }
-                }
-                if dupes.len() > 500 { dupes.clear(); }
-                dupes.insert(sig, now);
-            }
-            let reporter = if let Some(l) = client.account_lower() {
-                format!("@{}", { let n = client.account_name(); if n.is_empty() { l } else { n } })
-            } else {
-                format!("~{}", client.name())
-            };
-            let saved = state.accounts.add_bug_report(json!({
-                "id": format!("auto_{}", make_id(8)),
-                "reporter": reporter,
-                "version": sanitize_text(&if s(&msg, "version").is_empty() { client.version() } else { s(&msg, "version") }, 40),
-                "platform": sanitize_text(&if s(&msg, "platform").is_empty() { client.platform() } else { s(&msg, "platform") }, 64),
-                "kind": format!("auto_{}", e_kind),
-                "comment": format!("[AUTO {}] {}", e_kind.to_uppercase(), summary),
-                "crashLog": if details.is_empty() { summary.clone() } else { details },
-            }));
-            state.bug_reports.lock().insert(0, saved);
-            state.bug_reports.lock().truncate(100);
-        }
         "uiSet" => {
             if !state.is_privileged_lower(client.account_lower().as_deref()) {
                 return;
@@ -1763,48 +1693,6 @@ pub async fn handle_json(state: Arc<AppState>, client: Arc<Client>, msg: Value) 
                 return;
             }
             handle_ui_act(state, client, msg).await;
-        }
-        "adminCloseRoom" => {
-            if !state.is_privileged_lower(client.account_lower().as_deref())
-                || !client.priv_active.load(Ordering::Relaxed)
-            {
-                return;
-            }
-            if !rl(&client, "uiAct", 25, 10000) {
-                return;
-            }
-            let rid = sanitize_text(&s(&msg, "roomId"), 12).to_uppercase();
-            let reason = sanitize_text(
-                &if s(&msg, "reason").is_empty() {
-                    "This room was closed by an administrator.".into()
-                } else {
-                    s(&msg, "reason")
-                },
-                180,
-            );
-            let actor = client.account_name();
-            let actor = if actor.is_empty() { "admin" } else { actor.as_str() };
-            let closed = state.force_close_room_by_id(&rid, &reason, actor);
-            client.send_json(&json!({
-                "t": "roomList",
-                "rooms": state.serialize_public_rooms(),
-                "onlineCount": state.get_unique_online_count(),
-                "roomCount": state.count_visible_rooms(),
-            }));
-            match closed {
-                Some(kicked) => {
-                    client.send_json(&json!({
-                        "t": "adminCloseRoomResult", "ok": true, "roomId": rid, "kickedCount": kicked,
-                        "message": format!("Closed room [{}] ({} player(s) removed).", rid, kicked),
-                    }));
-                }
-                None => {
-                    client.send_json(&json!({
-                        "t": "adminCloseRoomResult", "ok": false, "roomId": rid,
-                        "message": "Room no longer exists.",
-                    }));
-                }
-            }
         }
         _ => {}
     }
