@@ -606,17 +606,37 @@ class Context3DGraphics
 
 								var uMatrix = renderer.__getMatrix(graphics.__owner.__renderTransform, AUTO);
 								var shader;
+								var uliBlendActive = false;
+								var uliSavedBlend = renderer.__blendMode;
 
 								if (shaderBuffer != null && !maskRender)
 								{
-									shader = renderer.__initShaderBuffer(shaderBuffer);
+									var blendShader = UliBlendOverlay.begin(
+										renderer,
+										shaderBuffer,
+										bitmap,
+										repeat,
+										uMatrix,
+										graphics.__owner.__worldAlpha,
+										graphics.__owner.__worldColorTransform,
+										shaderBufferOffset
+									);
+									if (blendShader != null)
+									{
+										shader = blendShader;
+										uliBlendActive = true;
+									}
+									else
+									{
+										shader = renderer.__initShaderBuffer(shaderBuffer);
 
-									renderer.__setShaderBuffer(shaderBuffer);
-									renderer.applyMatrix(uMatrix);
-									renderer.applyBitmapData(bitmap, false /* ignored */, repeat);
-									renderer.applyAlpha(graphics.__owner.__worldAlpha);
-									renderer.applyColorTransform(graphics.__owner.__worldColorTransform);
-									// renderer.__updateShaderBuffer ();
+										renderer.__setShaderBuffer(shaderBuffer);
+										renderer.applyMatrix(uMatrix);
+										renderer.applyBitmapData(bitmap, false /* ignored */, repeat);
+										renderer.applyAlpha(graphics.__owner.__worldAlpha);
+										renderer.applyColorTransform(graphics.__owner.__worldColorTransform);
+										// renderer.__updateShaderBuffer ();
+									}
 								}
 								else
 								{
@@ -630,13 +650,20 @@ class Context3DGraphics
 								}
 
 								var end = quadBufferPosition + length;
+								var uliFirstChunk = true;
 
 								while (quadBufferPosition < end)
 								{
 									length = Std.int(Math.min(end - quadBufferPosition, context.__quadIndexBufferElements));
 									if (length <= 0) break;
 
-									if (shaderBuffer != null && !maskRender)
+									if (uliBlendActive)
+									{
+										if (!uliFirstChunk)
+											UliBlendOverlay.updateChunk(renderer, shader, shaderBuffer, shaderBufferOffset);
+										uliFirstChunk = false;
+									}
+									else if (shaderBuffer != null && !maskRender)
 									{
 										renderer.__updateShaderBuffer(shaderBufferOffset);
 									}
@@ -650,6 +677,11 @@ class Context3DGraphics
 
 									shaderBufferOffset += length * 4;
 									quadBufferPosition += length;
+								}
+
+								if (uliBlendActive)
+								{
+									UliBlendOverlay.finish(renderer, uliSavedBlend);
 								}
 
 								#if gl_stats
@@ -729,17 +761,37 @@ class Context3DGraphics
 
 							var uMatrix = renderer.__getMatrix(graphics.__owner.__renderTransform, AUTO);
 							var shader;
+							var uliBlendActive = false;
+							var uliSavedBlend = renderer.__blendMode;
 
 							if (shaderBuffer != null && !maskRender)
 							{
-								shader = renderer.__initShaderBuffer(shaderBuffer);
+								var blendShader = UliBlendOverlay.begin(
+									renderer,
+									shaderBuffer,
+									bitmap,
+									repeat,
+									uMatrix,
+									graphics.__owner.__worldAlpha,
+									graphics.__owner.__worldColorTransform,
+									shaderBufferOffset
+								);
+								if (blendShader != null)
+								{
+									shader = blendShader;
+									uliBlendActive = true;
+								}
+								else
+								{
+									shader = renderer.__initShaderBuffer(shaderBuffer);
 
-								renderer.__setShaderBuffer(shaderBuffer);
-								renderer.applyMatrix(uMatrix);
-								renderer.applyBitmapData(bitmap, false, repeat);
-								renderer.applyAlpha(graphics.__owner.__worldAlpha);
-								renderer.applyColorTransform(graphics.__owner.__worldColorTransform);
-								renderer.__updateShaderBuffer(shaderBufferOffset);
+									renderer.__setShaderBuffer(shaderBuffer);
+									renderer.applyMatrix(uMatrix);
+									renderer.applyBitmapData(bitmap, false, repeat);
+									renderer.applyAlpha(graphics.__owner.__worldAlpha);
+									renderer.applyColorTransform(graphics.__owner.__worldColorTransform);
+									renderer.__updateShaderBuffer(shaderBufferOffset);
+								}
 							}
 							else
 							{
@@ -781,6 +833,11 @@ class Context3DGraphics
 							context.__drawTriangles(0, length);
 
 							// }
+
+							if (uliBlendActive)
+							{
+								UliBlendOverlay.finish(renderer, uliSavedBlend);
+							}
 
 							shaderBufferOffset += length;
 							if (hasUVTData)
