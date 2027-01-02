@@ -1009,6 +1009,7 @@ class PlayState extends MusicBeatState
 	var _onlineFpsTimer:Float = 0;
 	var _onlineFpsSentInitial:Bool = false;
 	var _onlineSilentCountdown:Bool = false;
+	public var _onlineSuppressedIntroVideo:Bool = false;
 	var _onlineSuppressCountdownTicks:Bool = false;
 	var _onlineCountdownTicksFired:Int = 0;
 	var _onlineSpecialAnimSongPos:Map<Character, Float> = new Map();
@@ -4527,6 +4528,11 @@ class PlayState extends MusicBeatState
 			if (!forMidSong && !_inEndSong) startAndEnd();
 			return null;
 		}
+		if (isOnlineMatch() && !forMidSong && !endingSong && (_inVSliceCountdownStart || startingSong || !startedCountdown))
+		{
+			_onlineSuppressedIntroVideo = true;
+			return null;
+		}
 		if (!forMidSong && endingSong && _endingVideoCutsceneFinished)
 		{
 			_endingVideoReentryBlocked = true;
@@ -4817,6 +4823,7 @@ class PlayState extends MusicBeatState
 			setOnScripts('isStoryMode', false);
 		}
 		_onlineSilentCountdown = false;
+		_onlineSuppressedIntroVideo = false;
 		_onlineSuppressCountdownTicks = false;
 		_onlineCountdownTicksFired = 0;
 		var isOnlineLateJoin = isOnlineMatch() && (_onlinePendingLateSeekMs > 1200.0);
@@ -4913,8 +4920,11 @@ class PlayState extends MusicBeatState
 					var onlineCdEv:Dynamic = { eventCanceled: false, cancelled: false, cancel: null, cancelEvent: null, stopPropagation: function() {} };
 					onlineCdEv.cancel = function() { onlineCdEv.eventCanceled = true; onlineCdEv.cancelled = true; };
 					onlineCdEv.cancelEvent = onlineCdEv.cancel;
+					_inVSliceCountdownStart = true;
+					_onlineSuppressedIntroVideo = false;
 					callOnHScript('onCountdownStart', [onlineCdEv]);
-					if (onlineCdEv.eventCanceled == true)
+					_inVSliceCountdownStart = false;
+					if (onlineCdEv.eventCanceled == true && !_onlineSuppressedIntroVideo)
 						_onlineSilentCountdown = true;
 					backend.VSliceModCompat.applyStageZOrder(this);
 				}

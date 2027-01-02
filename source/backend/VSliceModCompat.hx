@@ -14915,16 +14915,22 @@ class VSliceCutscenePlayer
 			if (queue != null && queue.hasEndListeners()) queue.dispatchEnded();
 			return;
 		}
-		if (ps == null || ps.isNotesOnlyMode() || (ps.endingSong && ps.isOnlineMatch()))
+		var isEnding:Bool = (ps != null && ps.endingSong);
+		var isMidSong:Bool = (ps != null && !isEnding && !ps.startingSong);
+		if (ps == null || ps.isNotesOnlyMode() || (isEnding && ps.isOnlineMatch()))
 		{
 			if (queue.hasEndListeners()) queue.dispatchEnded();
 			else if (ps != null && !ps._inEndSong) ps.startAndEnd();
 			return;
 		}
+		if (ps.isOnlineMatch() && !isEnding && !isMidSong && (ps._inVSliceCountdownStart || ps.startingSong || !ps.startedCountdown))
+		{
+			ps._onlineSuppressedIntroVideo = true;
+			if (queue.hasEndListeners()) queue.dispatchEnded();
+			return;
+		}
 
 		var idx:Int = 0;
-		var isEnding:Bool = ps.endingSong;
-		var isMidSong:Bool = (!isEnding && !ps.startingSong);
 
 		function playNext():Void
 		{
