@@ -620,6 +620,92 @@ class LanLocalServer
 		for (tid in toDel) _transfers.remove(tid);
 	}
 
+	static function tryAutoStartMatch(room:LanRoom)
+	{
+		if (room == null || room.inGame || room.song == null || room.song.length == 0) return;
+		var active = getActivePlayers(room);
+		if (active.length == 0) return;
+		for (m in active)
+		{
+			if (!m.lobbyReady || m.modState != 'ready' || m.pickingSkin) return;
+		}
+		if (room.sideMode == 'bf' || room.sideMode == 'dad')
+		{
+			var forcedBf = (room.sideMode == 'bf');
+			for (m in active) m.bfSide = forcedBf;
+		}
+		else if (active.length == 2 && active[0].bfSide == active[1].bfSide)
+		{
+			active[1].bfSide = !active[0].bfSide;
+		}
+		reassignSlots(room);
+		launchMatch(room, active);
+	}
+
+	static function launchMatch(room:LanRoom, active:Array<LanMember>)
+	{
+		room.inGame = true;
+		room.matchStarted = false;
+		room.readyDeadlineAt = Sys.time() + READY_TIMEOUT_SEC;
+		room.endDeadlineAt = 0.0;
+		for (cid in room.memberOrder)
+		{
+			var m = room.members.get(cid);
+			if (m == null) continue;
+			m.ready = false;
+			m.ended = false;
+			m.leftMatch = false;
+			m.score = 0;
+			m.misses = 0;
+			m.accuracy = 100.0;
+			m.sicks = 0;
+			m.goods = 0;
+			m.bads = 0;
+			m.shits = 0;
+			m.maxCombo = 0;
+			m.ratingFC = '';
+		}
+
+		var playersArr:Array<Dynamic> = [for (m in active) serializeMember(m)];
+		broadcastRoom(room, {
+			t: 'enterPlayState',
+			song: room.song,
+			songPath: room.songPath,
+			diff: room.diff,
+			diffList: room.diffList,
+			modFolder: room.modFolder,
+			modTitle: room.modTitle,
+			weekName: room.weekName,
+			isBaseSong: room.isBaseSong,
+			isCodename: room.isCodename,
+			isVSlice: room.isVSlice,
+			voiceTrack: room.voiceTrack,
+			portKeys: room.portKeys,
+			overchart: room.overchart,
+			syncMode: room.syncMode,
+			transferMode: room.transferMode != null ? room.transferMode : 'link',
+			streamOptimized: room.streamOptimized,
+			streamOptExtreme: room.streamOptExtreme,
+			noFail: room.noFail,
+			allowSkins: room.allowSkins,
+			disableModcharts: room.disableModcharts,
+			notesOnly: room.notesOnly,
+			turnCountdown: room.turnCountdown,
+			fairPlayLock: room.fairPlayLock,
+			disableShaders: room.shadersPolicy == 'off',
+			shadersPolicy: room.shadersPolicy,
+			hostDisableNoteRGB: room.hostDisableNoteRGB,
+			hostDisableNoteRGBPixel: room.hostDisableNoteRGBPixel,
+			hostColorlessNotes: room.hostColorlessNotes,
+			hostDisableSplashRGB: room.hostDisableSplashRGB,
+			hostNoteColorScope: room.hostNoteColorScope,
+			winCondition: room.winCondition,
+			songProviderId: room.songProviderId.length > 0 ? room.songProviderId : room.hostId,
+			players: playersArr
+		});
+		broadcastRoom(room, serializeRoomState(room));
+	}
+
 	static function checkAllPlayersReady(room:LanRoom)
 	{
 		if (!room.inGame || room.matchStarted) return;
@@ -745,12 +831,11 @@ class LanLocalServer
 		for (cid in room.memberOrder)
 		{
 			var m = room.members.get(cid);
-			if (m != null)
-			{
-				m.ready = false;
-				m.ended = false;
-				m.leftMatch = false;
-			}
+			if (m == null) continue;
+			m.ready = false;
+			m.lobbyReady = false;
+			m.ended = false;
+			m.leftMatch = false;
 		}
 
 		broadcastRoom(room, {
@@ -863,6 +948,8 @@ class LanLocalServer
 		}
 
 		broadcastRoom(room, serializeRoomState(room));
+		if (!room.inGame)
+			tryAutoStartMatch(room);
 	}
 
 	static function handleJsonMessage(c:LanClient, msg:Dynamic)
@@ -996,6 +1083,7 @@ class LanLocalServer
 						if (msg.allowCharSwap != null) m.allowCharSwap = (msg.allowCharSwap == true);
 						m.pickingSkin = false;
 						broadcastRoom(room, serializeRoomState(room));
+						tryAutoStartMatch(room);
 					}
 				}
 
@@ -1006,8 +1094,11 @@ class LanLocalServer
 					var m = room.members.get(c.id);
 					if (m != null)
 					{
-						m.pickingSkin = (msg.picking == true);
+						var pickingVal = (msg.picking == true);
+						m.pickingSkin = pickingVal;
 						broadcastRoom(room, serializeRoomState(room));
+						if (!pickingVal)
+							tryAutoStartMatch(room);
 					}
 				}
 
@@ -1113,7 +1204,7 @@ class LanLocalServer
 					modMissingFiles: 0,
 					modMissingBytes: 0,
 					ready: false,
-					lobbyReady: true,
+					lobbyReady: false,
 					ended: false,
 					leftMatch: false,
 					score: 0,
@@ -1397,6 +1488,7 @@ class LanLocalServer
 				if (room.songSelectorId == targetId) room.songSelectorId = room.hostId;
 				pushSystemChat(room, '$targetName was kicked by ${c.name}.');
 				broadcastRoom(room, serializeRoomState(room));
+				tryAutoStartMatch(room);
 
 			case 'banPlayer':
 				var room = _rooms.get(c.roomId);
@@ -1426,14 +1518,18 @@ class LanLocalServer
 				if (room.songSelectorId == targetId) room.songSelectorId = room.hostId;
 				pushSystemChat(room, '$targetName was banned from the room by ${c.name}.');
 				broadcastRoom(room, serializeRoomState(room));
+				tryAutoStartMatch(room);
 
 			case 'setLobbyReady':
 				var room = _rooms.get(c.roomId);
 				if (room == null || room.inGame) return;
 				var m = room.members.get(c.id);
 				if (m == null || m.isSpectator) return;
-				m.lobbyReady = (msg.ready == true);
+				var readyVal = (msg.ready == true);
+				m.lobbyReady = readyVal;
 				broadcastRoom(room, serializeRoomState(room));
+				if (readyVal)
+					tryAutoStartMatch(room);
 
 			case 'lobbyPose':
 				var room = _rooms.get(c.roomId);
@@ -1534,7 +1630,7 @@ class LanLocalServer
 				{
 					var m = room.members.get(cid);
 					if (m == null) continue;
-					m.lobbyReady = m.isHost;
+					m.lobbyReady = false;
 					if (m.id == room.songProviderId)
 					{
 						m.modState = 'ready';
@@ -1580,6 +1676,8 @@ class LanLocalServer
 					m.modMissingBytes = 0;
 				}
 				broadcastRoom(room, serializeRoomState(room));
+				if (st == 'ready')
+					tryAutoStartMatch(room);
 
 			case 'resyncSong':
 				var room = _rooms.get(c.roomId);
@@ -1823,67 +1921,7 @@ class LanLocalServer
 					var ocStart = Std.int(Math.round(OnlineManager.parseFloatField(msg.overchart, 0)));
 					room.overchart = (ocStart >= 1 && ocStart <= 3) ? ocStart : 0;
 				}
-
-				room.inGame = true;
-				room.matchStarted = false;
-				room.readyDeadlineAt = Sys.time() + READY_TIMEOUT_SEC;
-				room.endDeadlineAt = 0.0;
-				for (cid in room.memberOrder)
-				{
-					var m = room.members.get(cid);
-					if (m == null) continue;
-					m.ready = false;
-					m.ended = false;
-					m.leftMatch = false;
-					m.score = 0;
-					m.misses = 0;
-					m.accuracy = 100.0;
-					m.sicks = 0;
-					m.goods = 0;
-					m.bads = 0;
-					m.shits = 0;
-					m.maxCombo = 0;
-					m.ratingFC = '';
-				}
-
-				var playersArr:Array<Dynamic> = [for (m in active) serializeMember(m)];
-				broadcastRoom(room, {
-					t: 'enterPlayState',
-					song: room.song,
-					songPath: room.songPath,
-					diff: room.diff,
-					diffList: room.diffList,
-					modFolder: room.modFolder,
-					modTitle: room.modTitle,
-					weekName: room.weekName,
-					isBaseSong: room.isBaseSong,
-					isCodename: room.isCodename,
-					isVSlice: room.isVSlice,
-					voiceTrack: room.voiceTrack,
-					portKeys: room.portKeys,
-					overchart: room.overchart,
-					syncMode: room.syncMode,
-					transferMode: room.transferMode != null ? room.transferMode : 'link',
-					streamOptimized: room.streamOptimized,
-					streamOptExtreme: room.streamOptExtreme,
-					noFail: room.noFail,
-					allowSkins: room.allowSkins,
-					disableModcharts: room.disableModcharts,
-					notesOnly: room.notesOnly,
-					turnCountdown: room.turnCountdown,
-					fairPlayLock: room.fairPlayLock,
-					disableShaders: room.shadersPolicy == 'off',
-					shadersPolicy: room.shadersPolicy,
-					hostDisableNoteRGB: room.hostDisableNoteRGB,
-					hostDisableNoteRGBPixel: room.hostDisableNoteRGBPixel,
-					hostColorlessNotes: room.hostColorlessNotes,
-					hostDisableSplashRGB: room.hostDisableSplashRGB,
-					hostNoteColorScope: room.hostNoteColorScope,
-					winCondition: room.winCondition,
-					songProviderId: room.songProviderId.length > 0 ? room.songProviderId : room.hostId,
-					players: playersArr
-				});
-				broadcastRoom(room, serializeRoomState(room));
+				launchMatch(room, active);
 
 			case 'playerReady':
 				var room = _rooms.get(c.roomId);
@@ -2022,7 +2060,7 @@ class LanLocalServer
 				for (cid in room.memberOrder)
 				{
 					var m = room.members.get(cid);
-					if (m != null) { m.ready = false; m.ended = false; m.leftMatch = false; }
+					if (m != null) { m.ready = false; m.lobbyReady = false; m.ended = false; m.leftMatch = false; }
 				}
 				broadcastRoom(room, {t: 'returnLobby', reason: 'Host returned to lobby.'});
 				broadcastRoom(room, serializeRoomState(room));

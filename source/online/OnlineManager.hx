@@ -4268,6 +4268,33 @@ class OnlineManager
 		return backend.ClientPrefs.data.turnCountdown;
 	}
 
+	static function buildOnlineManifestAllowMap(manifest:Array<ModManifestEntry>):Map<String, Bool>
+	{
+		var allowMap:Map<String, Bool> = new Map();
+		if (manifest == null) return allowMap;
+		for (entry in manifest)
+		{
+			if (entry != null && entry.p != null && entry.p.length > 0)
+			{
+				var np = entry.p.trim().replace('\\', '/').toLowerCase();
+				while (np.startsWith('/')) np = np.substr(1);
+				if (np.length > 0)
+				{
+					allowMap.set(np, true);
+					// also allow ancestor directory prefixes (e.g. "data", "data/s.a.b", "songs/s.a.b")
+					// so directory scans like Song.getChart's dotted-folder lookup work in Song-Only mode
+					var slashIdx:Int = np.indexOf('/');
+					while (slashIdx > 0)
+					{
+						allowMap.set(np.substr(0, slashIdx), true);
+						slashIdx = np.indexOf('/', slashIdx + 1);
+					}
+				}
+			}
+		}
+		return allowMap;
+	}
+
 	public static function isFairPlayLockEnabled():Bool
 	{
 		return !isInMatch() || matchFairPlayLock;
@@ -5010,30 +5037,7 @@ class OnlineManager
 				// enforce the exact same manifest scope on host/Song provider in song stream mode
 				// so host always sees & hears the exact same files as guests
 				if (syncMode == 'song' && currentManifest != null && currentManifest.length > 0)
-				{
-					var allowMap:Map<String, Bool> = new Map();
-					for (entry in currentManifest)
-					{
-						if (entry != null && entry.p != null && entry.p.length > 0)
-						{
-							var np = entry.p.trim().replace('\\', '/').toLowerCase();
-							while (np.startsWith('/')) np = np.substr(1);
-							if (np.length > 0)
-							{
-								allowMap.set(np, true);
-								// also allow ancestor directory prefixes (e.g. "data", "data/s.a.b", "songs/s.a.b")
-								// so directory scans like Song.getChart's dotted-folder lookup work in Song-Only mode
-								var slashIdx:Int = np.indexOf('/');
-								while (slashIdx > 0)
-								{
-									allowMap.set(np.substr(0, slashIdx), true);
-									slashIdx = np.indexOf('/', slashIdx + 1);
-								}
-							}
-						}
-					}
-					backend.Mods.onlineManifestAllowed = allowMap;
-				}
+					backend.Mods.onlineManifestAllowed = buildOnlineManifestAllowMap(currentManifest);
 			}
 			else if (isPassive)
 			{
@@ -5063,10 +5067,12 @@ class OnlineManager
 				}
 				else if (!permHasSong && sys.FileSystem.exists(cacheRoot) && hasSongInRoot(cacheRoot, songPath, songTitleStr))
 				{
-					// fallback to modsCache/<mod>/ if permanent mods/<mod>/ does not contain the song
+					// online-synced mods live isolated in modsCache/<mod>/ without touching mods/
 					backend.Mods.onlineModCacheRoot = cacheRoot;
 					backend.Mods.onlineStrictCacheOnly = true;
 				}
+				if (syncMode == 'song' && currentManifest != null && currentManifest.length > 0)
+					backend.Mods.onlineManifestAllowed = buildOnlineManifestAllowMap(currentManifest);
 			}
 			#end
 		}
@@ -7149,7 +7155,7 @@ class OnlineManager
 		var syncMode:String = msg.syncMode != null ? Std.string(msg.syncMode) : 'song';
 		var streamOpt = (!isBase) && (msg.streamOptimized == true);
 		var streamExt:Bool = streamOpt && ((msg.streamOptExtreme != null) ? (msg.streamOptExtreme == true) : (room != null && room.streamOptExtreme == true));
-		var isTempCache = false;
+		var isTempCache = (!isBase);
 		var modFolder:String = msg.modFolder != null ? Std.string(msg.modFolder) : '';
 		var modTitle:String = msg.modTitle != null ? Std.string(msg.modTitle) : modFolder;
 		var mirrorUrl:String = msg.mirrorUrl != null ? online.mods.GameBananaClient.sanitizeExternalMirrorUrl(Std.string(msg.mirrorUrl)) : '';
@@ -7384,7 +7390,7 @@ class OnlineManager
 				_lastRequestedBytes = diffRes.missingBytes;
 				_lastRequestedIsTemp = effTemp;
 				_lastRequestedIsOpt = streamOpt;
-				// Always start direct transfer immediately into mods/<mod>/ (unless integrity mismatch isolates to modsCache/).
+				// Always start direct transfer into isolated modsCache/<mod>/ so mods/ stays clean.
 				// When the selected mod carries a link, also show the non-blocking "Download Full Mod?" prompt concurrently.
 				pendingModPrompt = null;
 				sendJson({

@@ -917,6 +917,7 @@ class PlayState extends MusicBeatState
 	var _onlineLockStarts:Map<StrumNote, {x:Float, y:Float, angle:Float, scaleX:Float, scaleY:Float, alpha:Float}> = new Map();
 	var _onlineModchartBadTimer:Float = 0;
 	var _onlineStrumsLocked:Bool = false;
+	var _onlineFairTempElevate:Bool = false;
 	var _onlineCanonicalCapturedPost:Bool = false;
 	var _onlineLockAnimT:Float = 0;
 	var _lastDynOppStrum0:StrumNote = null;
@@ -3340,8 +3341,16 @@ class PlayState extends MusicBeatState
 				var cModDir = Mods.currentModDirectory != null ? Mods.currentModDirectory : '';
 				if (cModDir.length > 0)
 				{
-					var candInst = mobile.StorageUtil.getModsDirectory() + cModDir + '/songs/' + sSlug + '/Inst.ogg';
-					if (sys.FileSystem.exists(candInst)) compInstPath = candInst;
+					if (Mods.onlineModCacheRoot != null && Mods.onlineModCacheRoot.length > 0)
+					{
+						var cacheInst = Mods.onlineModCacheRoot + 'songs/' + sSlug + '/Inst.ogg';
+						if (sys.FileSystem.exists(cacheInst)) compInstPath = cacheInst;
+					}
+					if (compInstPath.length == 0 && !Mods.onlineStrictCacheOnly)
+					{
+						var candInst = mobile.StorageUtil.getModsDirectory() + cModDir + '/songs/' + sSlug + '/Inst.ogg';
+						if (sys.FileSystem.exists(candInst)) compInstPath = candInst;
+					}
 				}
 				#end
 				var compLenMs = Std.int(Math.max(songLength, computeChartDurationMs()));
@@ -9972,6 +9981,65 @@ class PlayState extends MusicBeatState
 		}
 	}
 
+	inline function isFairPlayColorDark(col:FlxColor):Bool
+	{
+		return col.alpha >= 180 && col.red <= 32 && col.green <= 32 && col.blue <= 32;
+	}
+
+	function isFairPlayCamBlackedOut(cam:FlxCamera):Bool
+	{
+		if (cam == null) return false;
+		if (!cam.visible || cam.alpha < 0.08) return true;
+		@:privateAccess
+		{
+			if (cam._fxFlashAlpha >= 0.65 && cam._fxFlashDuration >= 0.6 && isFairPlayColorDark(cam._fxFlashColor))
+				return true;
+			if (cam._fxFadeAlpha >= 0.65 && isFairPlayColorDark(cam._fxFadeColor))
+				return true;
+		}
+		return false;
+	}
+
+	function restoreUnlockedNoteCamerasToHud()
+	{
+		if (camHUD == null) return;
+		if (strumLineNotes != null)
+		{
+			strumLineNotes.cameras = [camHUD];
+			for (st in strumLineNotes)
+				if (st != null && st.cameras != null && st.cameras.length == 1 && st.cameras[0] == camFairNotes)
+					st.cameras = [camHUD];
+		}
+		if (notes != null)
+		{
+			notes.cameras = [camHUD];
+			for (n in notes)
+				if (n != null && n.cameras != null && n.cameras.length == 1 && n.cameras[0] == camFairNotes)
+					n.cameras = [camHUD];
+		}
+		if (grpNoteSplashes != null)
+		{
+			grpNoteSplashes.cameras = [camHUD];
+			for (sp in grpNoteSplashes)
+				if (sp != null && sp.cameras != null && sp.cameras.length == 1 && sp.cameras[0] == camFairNotes)
+					sp.cameras = [camHUD];
+		}
+		if (vsliceSustainTrails != null)
+		{
+			vsliceSustainTrails.cameras = [camHUD];
+			for (tr in vsliceSustainTrails)
+				if (tr != null && tr.cameras != null && tr.cameras.length == 1 && tr.cameras[0] == camFairNotes)
+					tr.cameras = [camHUD];
+		}
+		if (vsliceHoldCovers != null)
+		{
+			vsliceHoldCovers.cameras = [camHUD];
+			for (hc in vsliceHoldCovers)
+				if (hc != null && hc.cameras != null && hc.cameras.length == 1 && hc.cameras[0] == camFairNotes)
+					hc.cameras = [camHUD];
+		}
+	}
+
 	function updateOnlineFairPlayGuard(elapsed:Float, syncNotes:Bool = true)
 	{
 		if (!isOnlineMatch() || !startedCountdown || endingSong || inCutscene) return;
@@ -10104,10 +10172,55 @@ class PlayState extends MusicBeatState
 
 				// never trigger fair lock during countdown or before songPosition >= 0
 				// many mods intentionally hide or slide strums in from off-screen until the countdown finishes.
+				// However, if camHUD is hidden or camOther is blacked out while the local player already has
+				// notes arriving near t=0 (e.g. ruckus.lua), temporarily elevate notes onto camFairNotes so they stay readable.
 				if (Conductor.songPosition < 0)
 				{
 					isStoryMode = false;
 					_onlineModchartBadTimer = 0;
+					var localNoteAtStart = false;
+					if (Conductor.songPosition >= -1500.0 && !custom3dActive)
+					{
+						var needLocalBf:Bool = onlinePlaysAsBF();
+						if (notes != null)
+						{
+							for (n in notes.members)
+							{
+								if (n == null || !n.exists || !n.alive || n.ignoreNote || n.hitCausesMiss) continue;
+								if (n.mustPress == needLocalBf && (n.strumTime - Conductor.songPosition) <= 1500.0)
+								{
+									localNoteAtStart = true;
+									break;
+								}
+							}
+						}
+						if (!localNoteAtStart && unspawnNotes != null)
+						{
+							var startLookAhead:Float = Conductor.songPosition + 1500.0;
+							for (un in unspawnNotes)
+							{
+								if (un == null) continue;
+								if (un.strumTime > startLookAhead) break;
+								if (un.ignoreNote || un.hitCausesMiss) continue;
+								if (un.mustPress == needLocalBf)
+								{
+									localNoteAtStart = true;
+									break;
+								}
+							}
+						}
+					}
+					var preBlackout:Bool = (camHUD != null && (!camHUD.visible || camHUD.alpha < 0.15)) || isFairPlayCamBlackedOut(camOther);
+					if (localNoteAtStart && preBlackout)
+					{
+						restoreLockedNoteCameras();
+						_onlineFairTempElevate = true;
+					}
+					else if (_onlineFairTempElevate && !preBlackout)
+					{
+						restoreUnlockedNoteCamerasToHud();
+						_onlineFairTempElevate = false;
+					}
 					return;
 				}
 				isStoryMode = false;
@@ -10197,16 +10310,18 @@ class PlayState extends MusicBeatState
 				var checkOppActive = checkOppSide && oppHasNotesSoon;
 				var checkPlrActive = checkPlrSide && plrHasNotesSoon;
 
+				var otherBlackoutNow:Bool = isFairPlayCamBlackedOut(camOther);
 				var oppSplit:Bool = isFairPlaySideSplit(opponentStrums, checkOppActive);
 				var plrSplit:Bool = isFairPlaySideSplit(playerStrums, checkPlrActive);
 				if (oppSplit || plrSplit)
 				{
 					anyUnplayable = true;
 					anyExtremeOffscreen = true;
-					if ((oppSplit && !localIsBf && oppHasLiveNote) || (plrSplit && localIsBf && plrHasLiveNote))
+					if ((oppSplit && !localIsBf) || (plrSplit && localIsBf))
 					{
 						anySevereLocalHidden = true;
-						localSabotagedImmediate = true;
+						if ((oppSplit && !localIsBf && oppHasLiveNote) || (plrSplit && localIsBf && plrHasLiveNote))
+							localSabotagedImmediate = true;
 					}
 				}
 
@@ -10234,6 +10349,20 @@ class PlayState extends MusicBeatState
 					var xMargin:Float = 110.0;
 					var outX = (strum.x + visW < minValidX - xMargin) || (strum.x > maxValidX + xMargin);
 					var outY = (strum.y + visH < -140) || (strum.y > FlxG.height + 140);
+					var localOffscreenFar = false;
+					if (cfg.isLocal)
+					{
+						var localOutX = (strum.x < minValidX - 24.0 && strum.x < cfg.x - 40.0)
+							|| (strum.x + visW > maxValidX + 24.0 && strum.x > cfg.x + 40.0);
+						var localOutY = (strum.y < -24.0 && strum.y < cfg.y - 40.0)
+							|| (strum.y + visH > FlxG.height + 24.0 && strum.y > cfg.y + 40.0);
+						localOffscreenFar = (strum.x + visW * 0.5 < minValidX - 10.0 && strum.x < cfg.x - 40.0)
+							|| (strum.x + visW * 0.5 > maxValidX + 10.0 && strum.x > cfg.x + 40.0)
+							|| (strum.y + visH * 0.5 < -10.0 && strum.y < cfg.y - 40.0)
+							|| (strum.y + visH * 0.5 > FlxG.height + 10.0 && strum.y > cfg.y + 40.0);
+						if (localOutX) outX = true;
+						if (localOutY) outY = true;
+					}
 					var minAlphaVis:Float = cfg.isLocal ? (midOn ? 0.25 : 0.12) : 0.06;
 					var strumInvisible = (!strum.visible || strum.alpha < minAlphaVis || Math.abs(strum.scale.x) < 0.10 || Math.abs(strum.scale.y) < 0.10);
 					// stealth receptors where falling notes remain clearly visible are still fair
@@ -10241,12 +10370,13 @@ class PlayState extends MusicBeatState
 					var hidden = strumInvisible && (!sideNotesVisible || (cfg.isLocal && (!onlinePlaysAsBF() || midOn) && strum.alpha <= 0.05));
 
 					// Allow custom note cameras, direction curves, angles & camera spins (e.g. Voiid Chronicles / Detected);
-					// only flag the active camera if it is truly hidden, thrown far off-screen, or zoomed far away from HUD scale
+					// only flag the active camera if it is truly hidden, blacked out, thrown far off-screen, or zoomed far away from HUD scale
 					var activeCam:FlxCamera = (strum.cameras != null && strum.cameras.length > 0 && strum.cameras[0] != null) ? strum.cameras[0] : camHUD;
 					var camTargetX:Float = (activeCam == camHUD) ? hudTargetX : 0.0;
 					var camZoomedOffHud:Bool = (activeCam != null && activeCam != camHUD && activeCam != camFairNotes && Math.abs(activeCam.zoom - 1.0) > 0.35);
-					var camHiddenNow:Bool = (activeCam != null) && (!activeCam.visible || activeCam.alpha < 0.05);
-					var camUnplayable:Bool = (activeCam != null) && ((camHiddenNow && sideHasLiveNote)
+					var camHiddenNow:Bool = (activeCam != null && activeCam != camFairNotes) && isFairPlayCamBlackedOut(activeCam);
+					var coverBlackoutNow:Bool = (activeCam != camFairNotes && otherBlackoutNow);
+					var camUnplayable:Bool = (activeCam != null) && (((camHiddenNow || coverBlackoutNow) && sideHasLiveNote)
 						|| Math.abs(activeCam.x - camTargetX) > hudW * 0.90
 						|| Math.abs(activeCam.y) > FlxG.height * 0.90
 						|| camZoomedOffHud);
@@ -10258,7 +10388,7 @@ class PlayState extends MusicBeatState
 						anySevereLocalHidden = true;
 					if (camZoomedOffHud)
 						anySevereLocalHidden = true;
-					if (cfg.isLocal && !onlinePlaysAsBF() && sideHasLiveNote && outX && hidden)
+					if (cfg.isLocal && sideHasLiveNote && ((outX && hidden) || localOffscreenFar || (coverBlackoutNow || camHiddenNow)))
 						localSabotagedImmediate = true;
 					if (outX || outY || hidden || camUnplayable || notesDirectlyHidden)
 					{
@@ -10275,9 +10405,9 @@ class PlayState extends MusicBeatState
 				else if (anyUnplayable)
 				{
 					_onlineModchartBadTimer += elapsed;
-					// Faster lock (0.42s) when local player's own lanes are hidden/offscreen/collapsed while notes approach
-					// or when a script splits either side / puts strums on a zoomed world camera
-					var lockThresh:Float = (anySevereLocalHidden || oppSplit || plrSplit) ? 1.0 : 2.0;
+					// Fast lock (0.20s) when local player's own lanes are hidden/offscreen/collapsed/split while notes approach
+					// so players still have reading margin; 0.50s for remote split; 2.0s for minor remote issues.
+					var lockThresh:Float = anySevereLocalHidden ? 0.20 : ((oppSplit || plrSplit) ? 0.50 : 2.0);
 					if (_onlineModchartBadTimer >= lockThresh)
 						triggerOnlineFairPlayLock();
 				}
@@ -10304,7 +10434,15 @@ class PlayState extends MusicBeatState
 						}
 					}
 				}
-				if (!_onlineStrumsLocked) return;
+				if (!_onlineStrumsLocked)
+				{
+					if (_onlineFairTempElevate && !otherBlackoutNow && (camHUD == null || (camHUD.visible && camHUD.alpha >= 0.15)))
+					{
+						restoreUnlockedNoteCamerasToHud();
+						_onlineFairTempElevate = false;
+					}
+					return;
+				}
 			}
 		}
 
@@ -10448,6 +10586,7 @@ class PlayState extends MusicBeatState
 	{
 		if (_onlineStrumsLocked) return;
 		_onlineStrumsLocked = true;
+		_onlineFairTempElevate = false;
 		_onlineLockAnimT = 0;
 		_onlineLockStarts.clear();
 

@@ -6227,6 +6227,8 @@ updateTexts(elapsed);
 		if (newInstPath == _targetPreviewPath)
 			return;
 
+		previewLoadId++;
+		_targetPreviewPath = null;
 		if (FlxG.sound.music != null && FlxG.sound.music.playing && instPlaying == curSelected)
 			FlxG.sound.music.stop();
 		startAsyncInstPreview(newInstPath);

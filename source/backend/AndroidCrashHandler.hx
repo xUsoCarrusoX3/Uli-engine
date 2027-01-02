@@ -29,6 +29,7 @@ namespace {
 	static char sDumpPath[640];
 	static char sPendingPath[640];
 	static std::atomic<int> sCrashHandled(0);
+	static volatile sig_atomic_t sCleanExit = 0;
 	static bool sSignalsArmed = false;
 
 	struct UlBacktraceState {
@@ -149,6 +150,9 @@ namespace {
 	}
 
 	static void dispatchNativeCrash(const char* reason, int sig, siginfo_t* info) {
+		if (sCleanExit != 0) {
+			_exit(0);
+		}
 		if (sCrashHandled.exchange(1) != 0) {
 			_exit(1);
 		}
@@ -308,7 +312,21 @@ namespace {
 	}
 
 	static void onCppTerminate() {
+		if (sCleanExit != 0) {
+			_exit(0);
+		}
 		dispatchNativeCrash("C++ Unhandled Exception (std::terminate)", SIGABRT, nullptr);
+	}
+
+	static void disarmCrashSignalsForExit() {
+		sCleanExit = 1;
+		signal(SIGSEGV, SIG_DFL);
+		signal(SIGABRT, SIG_DFL);
+		signal(SIGBUS,  SIG_DFL);
+		signal(SIGFPE,  SIG_DFL);
+		signal(SIGILL,  SIG_DFL);
+		signal(SIGTRAP, SIG_DFL);
+		std::set_terminate([]() { _exit(0); });
 	}
 
 	static void armSignalsOnCurrentThread() {
@@ -407,6 +425,20 @@ class AndroidCrashHandler
 		{
 			trace('AndroidCrashHandler install failed: $e');
 		}
+		#end
+	}
+
+	public static function markCleanExit():Void
+	{
+		#if (cpp && android)
+		untyped __cpp__('disarmCrashSignalsForExit();');
+		#end
+	}
+
+	public static function hardExitZero():Void
+	{
+		#if (cpp && android)
+		untyped __cpp__('disarmCrashSignalsForExit(); _exit(0);');
 		#end
 	}
 }

@@ -64,6 +64,7 @@ import org.json.JSONObject;
 import java.io.BufferedOutputStream;
 import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -85,6 +86,7 @@ import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -2521,6 +2523,153 @@ public class MainActivity extends org.haxe.lime.GameActivity {
 	private static volatile long extAssetsDoneBytes = 0L;
 	private static volatile long extAssetsTotalBytes = 0L;
 
+	private static String getApkAssetsStamp(Context ctx) {
+		try {
+			String apkPath = ctx.getApplicationInfo().sourceDir;
+			File apkFile = new File(apkPath);
+			android.content.pm.PackageInfo pi = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);
+			long vc = (Build.VERSION.SDK_INT >= 28) ? pi.getLongVersionCode() : pi.versionCode;
+			String vn = (pi.versionName != null) ? pi.versionName : "";
+			return vc + ":" + vn + ":" + apkFile.length() + ":" + apkFile.lastModified();
+		} catch (Throwable ignored) {
+			return "";
+		}
+	}
+
+	private static String readSmallTextFile(File f) {
+		if (f == null || !f.exists() || !f.isFile()) return null;
+		BufferedReader br = null;
+		try {
+			br = new BufferedReader(new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8));
+			StringBuilder sb = new StringBuilder();
+			String line;
+			while ((line = br.readLine()) != null) {
+				sb.append(line).append('\n');
+			}
+			return sb.toString().trim();
+		} catch (Throwable ignored) {
+			return null;
+		} finally {
+			if (br != null) try { br.close(); } catch (Throwable ignored) {}
+		}
+	}
+
+	private static void writeTextFileAtomic(File dest, String content) {
+		File tmp = new File(dest.getParentFile(), dest.getName() + ".tmp");
+		FileOutputStream fos = null;
+		try {
+			if (dest.getParentFile() != null && !dest.getParentFile().exists()) dest.getParentFile().mkdirs();
+			fos = new FileOutputStream(tmp);
+			fos.write(content.getBytes(StandardCharsets.UTF_8));
+			fos.flush();
+			fos.close();
+			fos = null;
+			if (dest.exists()) dest.delete();
+			tmp.renameTo(dest);
+		} catch (Throwable ignored) {
+			try { if (tmp.exists()) tmp.delete(); } catch (Throwable ignored2) {}
+		} finally {
+			if (fos != null) try { fos.close(); } catch (Throwable ignored) {}
+		}
+	}
+
+	private static long computeFileCrc32(File f) {
+		if (f == null || !f.exists() || !f.isFile()) return -1L;
+		CRC32 crc = new CRC32();
+		InputStream in = null;
+		byte[] buf = new byte[65536];
+		try {
+			in = new FileInputStream(f);
+			int n;
+			while ((n = in.read(buf)) > 0) crc.update(buf, 0, n);
+			return crc.getValue();
+		} catch (Throwable ignored) {
+			return -1L;
+		} finally {
+			if (in != null) try { in.close(); } catch (Throwable ignored) {}
+		}
+	}
+
+	private static HashMap<String, String> loadAssetsManifest(File mf) {
+		HashMap<String, String> map = new HashMap<String, String>();
+		if (mf == null || !mf.exists() || !mf.isFile()) return map;
+		BufferedReader br = null;
+		try {
+			br = new BufferedReader(new InputStreamReader(new FileInputStream(mf), StandardCharsets.UTF_8));
+			String line;
+			while ((line = br.readLine()) != null) {
+				int tab = line.indexOf('\t');
+				if (tab > 0 && tab + 1 < line.length()) {
+					map.put(line.substring(0, tab), line.substring(tab + 1).trim());
+				}
+			}
+		} catch (Throwable ignored) {
+		} finally {
+			if (br != null) try { br.close(); } catch (Throwable ignored) {}
+		}
+		return map;
+	}
+
+	private static void saveAssetsManifest(File mf, HashMap<String, String> map) {
+		StringBuilder sb = new StringBuilder(map.size() * 48);
+		for (java.util.Map.Entry<String, String> e : map.entrySet()) {
+			sb.append(e.getKey()).append('\t').append(e.getValue()).append('\n');
+		}
+		writeTextFileAtomic(mf, sb.toString());
+	}
+
+	private static void backupSmallReplacedAsset(File destRoot, String rel, File outFile) {
+		try {
+			if (!outFile.exists() || !outFile.isFile() || outFile.length() <= 0L || outFile.length() > 2L * 1024L * 1024L) return;
+			File rootParent = destRoot.getParentFile();
+			if (rootParent == null) return;
+			File bak = new File(new File(rootParent, "backups/assets_prev"), rel);
+			File bp = bak.getParentFile();
+			if (bp != null && !bp.exists()) bp.mkdirs();
+			InputStream in = null;
+			FileOutputStream out = null;
+			try {
+				in = new FileInputStream(outFile);
+				out = new FileOutputStream(bak);
+				byte[] b = new byte[65536];
+				int n;
+				while ((n = in.read(b)) > 0) out.write(b, 0, n);
+			} finally {
+				if (out != null) try { out.close(); } catch (Throwable ignored) {}
+				if (in != null) try { in.close(); } catch (Throwable ignored) {}
+			}
+		} catch (Throwable ignored) {}
+	}
+
+	public static boolean needsExternalAssetsSync(final String destDirPath) {
+		if (destDirPath == null || destDirPath.trim().length() == 0) return false;
+		try {
+			File destRoot = new File(destDirPath);
+			if (!destRoot.exists() || !destRoot.isDirectory()) return true;
+			if (new File(destRoot, ".extracting").exists()) return true;
+			String[] kids = destRoot.list();
+			if (kids == null) return true;
+			boolean hasContent = false;
+			for (String k : kids) {
+				if (k != null && k.length() > 0 && !k.startsWith(".")) {
+					hasContent = true;
+					break;
+				}
+			}
+			if (!hasContent) return true;
+			Context ctx = getAppContext();
+			if (ctx == null) return false;
+			String curStamp = getApkAssetsStamp(ctx);
+			if (curStamp.length() == 0) return false;
+			File mf = new File(destRoot, ".assets_manifest");
+			if (!mf.exists()) return true;
+			String savedStamp = readSmallTextFile(new File(destRoot, ".assets_stamp"));
+			return savedStamp == null || !savedStamp.equals(curStamp);
+		} catch (Throwable ignored) {
+			return false;
+		}
+	}
+
 	public static boolean startExternalAssetsExtract(final String destDirPath) {
 		if (destDirPath == null || destDirPath.trim().length() == 0) return false;
 		synchronized (extAssetsLock) {
@@ -2602,6 +2751,13 @@ public class MainActivity extends org.haxe.lime.GameActivity {
 						extAssetsTotalBytes = totalBytes;
 					}
 
+					File manifestFile = new File(destRoot, ".assets_manifest");
+					File stampFile = new File(destRoot, ".assets_stamp");
+					boolean hadManifest = manifestFile.exists() && manifestFile.isFile();
+					HashMap<String, String> prevManifest = hadManifest ? loadAssetsManifest(manifestFile) : new HashMap<String, String>();
+					HashMap<String, String> newManifest = new HashMap<String, String>(entries.size());
+					String apkStamp = getApkAssetsStamp(ctx);
+
 					byte[] buf = new byte[131072];
 					int doneF = 0;
 					long doneB = 0L;
@@ -2619,7 +2775,44 @@ public class MainActivity extends org.haxe.lime.GameActivity {
 						extAssetsCurrentFile = rel;
 
 						long zeSize = ze.getSize();
+						long zeCrc = ze.getCrc() & 0xFFFFFFFFL;
+						String curTag = zeSize + "|" + zeCrc;
+						newManifest.put(rel, curTag);
+
+						boolean shouldExtract = true;
 						if (outFile.exists() && outFile.isFile() && outFile.length() > 0L) {
+							if (hadManifest) {
+								String prevTag = prevManifest.get(rel);
+								if (prevTag == null) {
+									// File pre-existed outside previous manifest: keep user file intact
+									shouldExtract = false;
+								} else if (prevTag.equals(curTag)) {
+									// APK entry unchanged since last sync: keep disk file (including user edits)
+									shouldExtract = false;
+								} else {
+									// APK updated this file: overwrite ONLY if user did not modify the old copy
+									int sep = prevTag.indexOf('|');
+									long prevSz = -1L;
+									long prevCrc = -1L;
+									if (sep > 0) {
+										try { prevSz = Long.parseLong(prevTag.substring(0, sep)); } catch (Throwable ignored) {}
+										try { prevCrc = Long.parseLong(prevTag.substring(sep + 1)); } catch (Throwable ignored) {}
+									}
+									boolean matchesOld = (prevSz >= 0L && outFile.length() == prevSz && prevCrc >= 0L && computeFileCrc32(outFile) == prevCrc);
+									shouldExtract = matchesOld;
+								}
+							} else {
+								// One-time upgrade from legacy pre-manifest extraction: refresh stale base files (backing up small ones)
+								if (zeSize >= 0L && outFile.length() == zeSize && computeFileCrc32(outFile) == zeCrc) {
+									shouldExtract = false;
+								} else {
+									backupSmallReplacedAsset(destRoot, rel, outFile);
+									shouldExtract = true;
+								}
+							}
+						}
+
+						if (!shouldExtract) {
 							doneF++;
 							if (zeSize > 0L) doneB += zeSize;
 							extAssetsDoneFiles = doneF;
@@ -2631,12 +2824,13 @@ public class MainActivity extends org.haxe.lime.GameActivity {
 						if (parent != null && !parent.exists()) {
 							parent.mkdirs();
 						}
+						File tmpOut = new File(parent, outFile.getName() + ".tmp");
 
 						InputStream in = null;
 						BufferedOutputStream out = null;
 						try {
 							in = zf.getInputStream(ze);
-							out = new BufferedOutputStream(new FileOutputStream(outFile), 131072);
+							out = new BufferedOutputStream(new FileOutputStream(tmpOut), 131072);
 							int n;
 							while ((n = in.read(buf)) > 0) {
 								if (extAssetsCancel) break;
@@ -2650,17 +2844,24 @@ public class MainActivity extends org.haxe.lime.GameActivity {
 							if (in != null) try { in.close(); } catch (Throwable ignored) {}
 						}
 						if (extAssetsCancel) {
-							try { if (outFile.exists()) outFile.delete(); } catch (Throwable ignored) {}
+							try { if (tmpOut.exists()) tmpOut.delete(); } catch (Throwable ignored) {}
 							synchronized (extAssetsLock) {
 								extAssetsRunning = false;
 								extAssetsState = "cancelled";
 							}
 							return;
 						}
+						if (outFile.exists()) outFile.delete();
+						if (!tmpOut.renameTo(outFile)) {
+							try { if (tmpOut.exists()) tmpOut.delete(); } catch (Throwable ignored) {}
+							throw new Exception("rename_failed:" + rel);
+						}
 						doneF++;
 						extAssetsDoneFiles = doneF;
 					}
 
+					saveAssetsManifest(manifestFile, newManifest);
+					if (apkStamp.length() > 0) writeTextFileAtomic(stampFile, apkStamp);
 					try { if (marker.exists()) marker.delete(); } catch (Throwable ignored) {}
 					synchronized (extAssetsLock) {
 						extAssetsRunning = false;

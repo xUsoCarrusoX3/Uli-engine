@@ -3788,10 +3788,35 @@ class LoadingState extends MusicBeatState
 
 			prepare(scriptImgs, scriptSnds, scriptMscs);
 
-			songsToPrepare.push('$folder/Inst');
 			var internalSongSlug:String = (song != null && song.song != null && song.song.trim().length > 0) ? Paths.formatToSongPath(song.song) : folder;
-			if (internalSongSlug.length > 0 && internalSongSlug != folder)
-				songsToPrepare.push('$internalSongSlug/Inst');
+			var activeVtLd:String = (backend.VSliceModCompat.activeVoiceTrack != null) ? backend.VSliceModCompat.activeVoiceTrack.trim() : '';
+			var activeVtLdLow:String = activeVtLd.toLowerCase();
+			var hasVtLd:Bool = (activeVtLdLow.length > 0 && activeVtLdLow != 'default');
+			var vtInstQueued = false;
+			if (hasVtLd)
+			{
+				if (Paths.fileExists('$folder/Inst-$activeVtLd.${Paths.SOUND_EXT}', SOUND, false, 'songs'))
+				{
+					songsToPrepare.push('$folder/Inst-$activeVtLd');
+					vtInstQueued = true;
+				}
+				else if (internalSongSlug.length > 0 && internalSongSlug != folder && Paths.fileExists('$internalSongSlug/Inst-$activeVtLd.${Paths.SOUND_EXT}', SOUND, false, 'songs'))
+				{
+					songsToPrepare.push('$internalSongSlug/Inst-$activeVtLd');
+					vtInstQueued = true;
+				}
+				else if (activeVtLdLow != activeVtLd && Paths.fileExists('$folder/Inst-$activeVtLdLow.${Paths.SOUND_EXT}', SOUND, false, 'songs'))
+				{
+					songsToPrepare.push('$folder/Inst-$activeVtLdLow');
+					vtInstQueued = true;
+				}
+			}
+			if (!vtInstQueued)
+			{
+				songsToPrepare.push('$folder/Inst');
+				if (internalSongSlug.length > 0 && internalSongSlug != folder)
+					songsToPrepare.push('$internalSongSlug/Inst');
+			}
 
 			var player1:String = song.player1;
 			var player2:String = song.player2;
@@ -3803,16 +3828,29 @@ class LoadingState extends MusicBeatState
 			preloadCharacter(player1, prefixVocals, notesOnly);
 			if (!dontPreloadDefaultVoices && prefixVocals != null)
 			{
-				var hasPlayerV:Bool = Paths.fileExists('$prefixVocals-Player.${Paths.SOUND_EXT}', SOUND, false, 'songs');
-				var hasOppV:Bool = Paths.fileExists('$prefixVocals-Opponent.${Paths.SOUND_EXT}', SOUND, false, 'songs');
-				if (hasPlayerV) songsToPrepare.push('$prefixVocals-Player');
-				if (hasOppV) songsToPrepare.push('$prefixVocals-Opponent');
-				if (!hasPlayerV && !hasOppV)
+				var queuedVtVoices = false;
+				if (hasVtLd)
 				{
-					if (Paths.fileExists('$prefixVocals.${Paths.SOUND_EXT}', SOUND, false, 'songs'))
-						songsToPrepare.push(prefixVocals);
-					else if (internalSongSlug != folder && Paths.fileExists('$folder/Voices.${Paths.SOUND_EXT}', SOUND, false, 'songs'))
-						songsToPrepare.push('$folder/Voices');
+					var hasPVt:Bool = Paths.fileExists('$prefixVocals-Player-$activeVtLd.${Paths.SOUND_EXT}', SOUND, false, 'songs');
+					var hasOVt:Bool = Paths.fileExists('$prefixVocals-Opponent-$activeVtLd.${Paths.SOUND_EXT}', SOUND, false, 'songs');
+					var pKeyVt:String = hasPVt ? '$prefixVocals-Player-$activeVtLd' : ((activeVtLdLow != activeVtLd && Paths.fileExists('$prefixVocals-Player-$activeVtLdLow.${Paths.SOUND_EXT}', SOUND, false, 'songs')) ? '$prefixVocals-Player-$activeVtLdLow' : null);
+					var oKeyVt:String = hasOVt ? '$prefixVocals-Opponent-$activeVtLd' : ((activeVtLdLow != activeVtLd && Paths.fileExists('$prefixVocals-Opponent-$activeVtLdLow.${Paths.SOUND_EXT}', SOUND, false, 'songs')) ? '$prefixVocals-Opponent-$activeVtLdLow' : null);
+					if (pKeyVt != null) { songsToPrepare.push(pKeyVt); queuedVtVoices = true; }
+					if (oKeyVt != null) { songsToPrepare.push(oKeyVt); queuedVtVoices = true; }
+				}
+				if (!queuedVtVoices)
+				{
+					var hasPlayerV:Bool = Paths.fileExists('$prefixVocals-Player.${Paths.SOUND_EXT}', SOUND, false, 'songs');
+					var hasOppV:Bool = Paths.fileExists('$prefixVocals-Opponent.${Paths.SOUND_EXT}', SOUND, false, 'songs');
+					if (hasPlayerV) songsToPrepare.push('$prefixVocals-Player');
+					if (hasOppV) songsToPrepare.push('$prefixVocals-Opponent');
+					if (!hasPlayerV && !hasOppV)
+					{
+						if (Paths.fileExists('$prefixVocals.${Paths.SOUND_EXT}', SOUND, false, 'songs'))
+							songsToPrepare.push(prefixVocals);
+						else if (internalSongSlug != folder && Paths.fileExists('$folder/Voices.${Paths.SOUND_EXT}', SOUND, false, 'songs'))
+							songsToPrepare.push('$folder/Voices');
+					}
 				}
 			}
 
@@ -4249,22 +4287,31 @@ class LoadingState extends MusicBeatState
 				catch (_:Dynamic) {}
 			}
 
+			var shaderModRoots:Array<String> = [];
+			if (Mods.onlineModCacheRoot != null && Mods.onlineModCacheRoot.length > 0)
+				shaderModRoots.push(Mods.onlineModCacheRoot.endsWith('/') ? Mods.onlineModCacheRoot.substr(0, Mods.onlineModCacheRoot.length - 1) : Mods.onlineModCacheRoot);
+			if (!Mods.onlineStrictCacheOnly)
+				shaderModRoots.push(Paths.mods(modDir));
 			for (subSh in ['/shaders/', '/shared/shaders/', '/preload/shaders/'])
 			{
-				var localShaders:String = Paths.mods(modDir + subSh);
-				if (FileSystem.exists(localShaders) && FileSystem.isDirectory(localShaders))
+				for (smRoot in shaderModRoots)
 				{
-					folders.remove(localShaders);
-					folders.insert(0, localShaders);
-					scanFragDir(localShaders, 0);
+					var localShaders:String = smRoot + subSh;
+					if (FileSystem.exists(localShaders) && FileSystem.isDirectory(localShaders))
+					{
+						folders.remove(localShaders);
+						folders.insert(0, localShaders);
+						scanFragDir(localShaders, 0);
+					}
 				}
 			}
 
 			// Also scan V-Slice / HScript scripts/shaders/*.hxc for inline GLSL shaders
 			var inlineCount:Int = 0;
 			for (subSc in ['/scripts/shaders/', '/shared/scripts/shaders/', '/preload/scripts/shaders/'])
+			for (smRoot in shaderModRoots)
 			{
-				var scDir:String = Paths.mods(modDir + subSc);
+				var scDir:String = smRoot + subSc;
 				if (!FileSystem.exists(scDir) || !FileSystem.isDirectory(scDir)) continue;
 				try
 				{

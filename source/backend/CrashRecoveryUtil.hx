@@ -356,6 +356,9 @@ class CrashRecoveryUtil
 
 	public static function markCleanExit()
 	{
+		#if (cpp && android)
+		try AndroidCrashHandler.markCleanExit() catch (_:Dynamic) {}
+		#end
 		#if sys
 		try
 		{

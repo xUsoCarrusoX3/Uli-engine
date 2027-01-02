@@ -2521,6 +2521,11 @@ class Paths
 			return val;
 		}
 
+		if (hasManifestFilter && cleanMod.length > 0
+			&& !Mods.isOnlineFileAllowed(key)
+			&& !((key.startsWith('images/gameplay/') || key.startsWith('images/ui/')) && Mods.isOnlineFileAllowed(key.substr(7))))
+			return storeAndReturn(null);
+
 		if (cacheRoot.length > 0)
 		{
 			var directCache:String = cacheRoot + key;
@@ -2564,11 +2569,7 @@ class Paths
 			}
 			#end
 			if (strictCache)
-			{
-				var lowKey = key.toLowerCase();
-				if (lowKey.endsWith('.lua') || lowKey.endsWith('.hx') || lowKey.endsWith('.hxc'))
-					return storeAndReturn(null);
-			}
+				return storeAndReturn(null);
 		}
 
 		if (cleanMod.length > 0)

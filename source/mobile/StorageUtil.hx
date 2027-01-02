@@ -532,6 +532,12 @@ class StorageUtil
 		if (!hasStoragePermission()) return false;
 		try
 		{
+			var fn = JNI.createStaticMethod('com/ulisegas/ulisegasengine/MainActivity', 'needsExternalAssetsSync', '(Ljava/lang/String;)Z');
+			return fn(getAssetsDirectory()) == true;
+		}
+		catch (_:Dynamic) {}
+		try
+		{
 			var dir:String = getAssetsDirectory();
 			var cleanDir:String = dir.endsWith('/') ? dir.substr(0, dir.length - 1) : dir;
 			if (!FileSystem.exists(cleanDir) || !FileSystem.isDirectory(cleanDir))

@@ -160,7 +160,9 @@ class AndroidExitSubState extends MusicBeatSubstate
 		}
 		catch (_:Dynamic) {}
 		try backend.CrashRecoveryUtil.markCleanExit() catch (_:Dynamic) {}
-		#if sys
+		#if (cpp && android)
+		backend.AndroidCrashHandler.hardExitZero();
+		#elseif sys
 		try lime.system.System.exit(0) catch (_:Dynamic) { Sys.exit(0); }
 		#end
 	}

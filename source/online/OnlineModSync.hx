@@ -216,6 +216,9 @@ class OnlineModSync
 	static var _downloadOptCrcs:Map<String, String> = new Map();
 	static var _downloadOptDirtyCount:Int = 0;
 	static var _downloadLastOptSaveAt:Float = 0.0;
+	static var _downloadSyncMeta:Map<String, String> = new Map();
+	static var _downloadSyncDirtyCount:Int = 0;
+	static var _downloadLastSyncSaveAt:Float = 0.0;
 	static var _downloadManifestTotalBytes:Float = 0.0;
 	static var _downloadResumeBaseBytes:Float = 0.0;
 	static var _downloadOpenFile:sys.io.FileOutput = null;
@@ -223,13 +226,24 @@ class OnlineModSync
 
 	static function flushOptCrcsSnapshotLocked()
 	{
-		if (!_downloadIsOptimized || _downloadDestRoot.length == 0 || _downloadOptDirtyCount <= 0) return;
-		var snap = new Map<String, String>();
-		for (k => v in _downloadOptCrcs) snap.set(k, v);
+		if (_downloadDestRoot.length == 0) return;
 		var rootCopy = _downloadDestRoot;
-		_downloadOptDirtyCount = 0;
-		_downloadLastOptSaveAt = Sys.time();
-		try { saveOptCrcIndex(rootCopy, snap); } catch (_:Dynamic) {}
+		if (_downloadIsOptimized && _downloadOptDirtyCount > 0)
+		{
+			var snap = new Map<String, String>();
+			for (k => v in _downloadOptCrcs) snap.set(k, v);
+			_downloadOptDirtyCount = 0;
+			_downloadLastOptSaveAt = Sys.time();
+			try { saveOptCrcIndex(rootCopy, snap); } catch (_:Dynamic) {}
+		}
+		if (_downloadSyncDirtyCount > 0)
+		{
+			var sSnap = new Map<String, String>();
+			for (k => v in _downloadSyncMeta) sSnap.set(k, v);
+			_downloadSyncDirtyCount = 0;
+			_downloadLastSyncSaveAt = Sys.time();
+			try { saveSyncMetaIndex(rootCopy, sSnap); } catch (_:Dynamic) {}
+		}
 	}
 
 	static function makeEmptyProgress():TransferProgress
@@ -1070,7 +1084,7 @@ class OnlineModSync
 		?protectedMod:String = '',
 		?onDone:Int->Float->Void = null,
 		maxAgeDays:Int = CACHE_TTL_DAYS,
-		maxTotalBytes:Float = 0
+		maxTotalBytes:Float = -1
 	)
 	{
 		var safeProtected = sanitizeModFolder(protectedMod);
@@ -1093,6 +1107,7 @@ class OnlineModSync
 
 					var seenMods = new Map<String, Bool>();
 					var metaChanged = false;
+					var survivors:Array<{name:String, lastUsed:Float}> = [];
 
 					function sweepBucket(rootDir:String)
 					{
@@ -1133,6 +1148,10 @@ class OnlineModSync
 								metaChanged = true;
 								deletedCount++;
 							}
+							else
+							{
+								survivors.push({name: item, lastUsed: lastUsed});
+							}
 						}
 					}
 
@@ -1140,14 +1159,34 @@ class OnlineModSync
 					sweepBucket(cacheDir + '.opt/');
 					sweepBucket(cacheDir + '.opt_ext/');
 
+					remainingBytes = calcDirBytesRecursive(cacheDir);
+					var effectiveCap:Float = (maxTotalBytes < 0) ? CACHE_MAX_BYTES : maxTotalBytes;
+					if (effectiveCap > 0 && remainingBytes > effectiveCap && survivors.length > 0)
+					{
+						survivors.sort(function(a, b) return a.lastUsed < b.lastUsed ? -1 : (a.lastUsed > b.lastUsed ? 1 : 0));
+						for (sv in survivors)
+						{
+							if (remainingBytes <= effectiveCap) break;
+							var svBytes:Float = calcDirBytesRecursive(cacheDir + sv.name)
+								+ calcDirBytesRecursive(cacheDir + '.opt/' + sv.name)
+								+ calcDirBytesRecursive(cacheDir + '.opt_ext/' + sv.name);
+							removeDirRecursive(cacheDir + sv.name);
+							removeDirRecursive(cacheDir + '.opt/' + sv.name);
+							removeDirRecursive(cacheDir + '.opt_ext/' + sv.name);
+							meta.remove(sv.name);
+							metaChanged = true;
+							deletedCount++;
+							remainingBytes = Math.max(0.0, remainingBytes - svBytes);
+						}
+						remainingBytes = calcDirBytesRecursive(cacheDir);
+					}
+
 					if (metaChanged)
 					{
 						_cacheMetaMutex.acquire();
 						saveCacheMetaLocked(cacheDir, meta);
 						_cacheMetaMutex.release();
 					}
-
-					remainingBytes = calcDirBytesRecursive(cacheDir);
 				}
 			}
 			catch (_:Dynamic) {}
@@ -7531,6 +7570,108 @@ class OnlineModSync
 		catch (_:Dynamic) {}
 	}
 
+	static inline final SYNC_META_FILE:String = '/.sync_meta.json';
+
+	static function loadSyncMetaIndex(targetRoot:String):Map<String, String>
+	{
+		var out:Map<String, String> = new Map();
+		var path = targetRoot + SYNC_META_FILE;
+		if (FileSystem.exists(path))
+		{
+			try
+			{
+				var parsed:Dynamic = Json.parse(File.getContent(path));
+				if (parsed != null)
+				{
+					for (f in Reflect.fields(parsed))
+						out.set(f.toLowerCase(), Std.string(Reflect.field(parsed, f)));
+				}
+			}
+			catch (_:Dynamic) {}
+		}
+		return out;
+	}
+
+	static function saveSyncMetaIndex(targetRoot:String, map:Map<String, String>)
+	{
+		try
+		{
+			var obj:Dynamic = {};
+			for (k => v in map) Reflect.setField(obj, k, v);
+			var path = targetRoot + SYNC_META_FILE;
+			ensureParentDir(path);
+			var tmpPath = path + '.onlinepart';
+			File.saveContent(tmpPath, Json.stringify(obj));
+			atomicRenamePart(tmpPath, path);
+		}
+		catch (_:Dynamic) {}
+	}
+
+	static function isMediaOptEligible(relPath:String):Bool
+	{
+		if (relPath == null) return false;
+		var lp = relPath.toLowerCase();
+		return lp.endsWith('.png') || lp.endsWith('.xml') || lp.endsWith('.ogg') || lp.endsWith('.wav')
+			|| lp.endsWith('.jpg') || lp.endsWith('.jpeg')
+			|| lp.endsWith('.mp4') || lp.endsWith('.webm') || lp.endsWith('.mov') || lp.endsWith('.mkv');
+	}
+
+	static function formatSyncMetaTag(absPath:String, crc:String):String
+	{
+		try
+		{
+			var st = FileSystem.stat(absPath);
+			var mt:Float = (st != null && st.mtime != null) ? Math.floor(st.mtime.getTime()) : 0.0;
+			return st.size + '|' + mt + '|' + crc;
+		}
+		catch (_:Dynamic)
+		{
+			return '';
+		}
+	}
+
+	static function matchesSyncMetaRaw(absPath:String, relLower:String, expectedSize:Int, expectedCrc:String, syncMeta:Map<String, String>):Bool
+	{
+		if (syncMeta == null) return false;
+		var tag = syncMeta.get(relLower);
+		if (tag == null || tag.length == 0) return false;
+		try
+		{
+			var st = FileSystem.stat(absPath);
+			if (st.size != expectedSize) return false;
+			var mt:Float = (st.mtime != null) ? Math.floor(st.mtime.getTime()) : 0.0;
+			var wantTag = st.size + '|' + mt + '|' + expectedCrc;
+			return tag == wantTag;
+		}
+		catch (_:Dynamic)
+		{
+			return false;
+		}
+	}
+
+	static function atomicRenamePart(partPath:String, destPath:String):String
+	{
+		var lastRenErr:Dynamic = null;
+		for (att in 0...4)
+		{
+			if (FileSystem.exists(destPath))
+			{
+				try { FileSystem.deleteFile(destPath); } catch (_:Dynamic) {}
+			}
+			try
+			{
+				FileSystem.rename(partPath, destPath);
+				return null;
+			}
+			catch (re:Dynamic)
+			{
+				lastRenErr = re;
+				if (att < 3) Sys.sleep(0.05);
+			}
+		}
+		return Std.string(lastRenErr);
+	}
+
 	static function collectLocalScriptPaths(permRoot:String, songSlug:String):Array<String>
 	{
 		var out:Array<String> = [];
@@ -7815,6 +7956,7 @@ class OnlineModSync
 			// audit permanent mods/<mod>/ against the song provider's exact CRC32 & size
 			var permMatches:Array<Bool> = [for (_ in 0...manifest.length) false];
 			var permMatchedPaths:Array<String> = [for (_ in 0...manifest.length) null];
+			var permMissingCount = 0;
 			if (hasPermFolder)
 			{
 				for (i in 0...manifest.length)
@@ -7852,15 +7994,24 @@ class OnlineModSync
 						}
 						catch (_:Dynamic) {}
 					}
+					else
+					{
+						var lpMiss = entry.p.toLowerCase();
+						if (!lpMiss.startsWith('_online_skins/') && !matchesEngineBaseAsset(entry.p, entry.s, entry.c))
+							permMissingCount++;
+					}
 				}
 			}
 
-			// if guest's permanent copy of the mod is altered or has extra auto-run scripts
-			// isolate the match inside modsCache/<mod>/ so altered local files never override
-			requireStrictCache = hasPermFolder && (alteredCount > 0 || extraScripts > 0);
+			// if guest's permanent copy of the mod is altered, incomplete, or has extra auto-run scripts
+			// isolate the match inside modsCache/<mod>/ so local files never mix with host's version
+			requireStrictCache = hasPermFolder && (alteredCount > 0 || extraScripts > 0 || permMissingCount > 0);
+			var allPermClean = hasPermFolder && !requireStrictCache;
 			var effectiveTemp = isTemporaryCache || requireStrictCache;
 			var targetRoot = getGuestTargetRoot(safeMod, effectiveTemp);
 			var optCrcs = streamOptimized ? loadOptCrcIndex(targetRoot) : new Map<String, String>();
+			var syncMeta = effectiveTemp ? loadSyncMetaIndex(targetRoot) : new Map<String, String>();
+			var syncMetaDirty = false;
 			var cacheOptCrcs = (streamOptimized && !effectiveTemp && FileSystem.exists(cacheRoot)) ? loadOptCrcIndex(cacheRoot) : null;
 			var relToIdx:Map<String, Int> = new Map();
 			for (i in 0...manifest.length)
@@ -7923,8 +8074,9 @@ class OnlineModSync
 				}
 			}
 
-			// whenever running isolated out of modsCache/<mod>/ (Stream song mode OR integrity mismatch)
-			if (effectiveTemp)
+			// whenever running isolated out of modsCache/<mod>/ and permanent copy is absent/altered/incomplete
+			// (when permanent mods/<mod>/ is 100% clean & complete, avoid duplicating it into modsCache/)
+			if (effectiveTemp && !allPermClean)
 			{
 				for (i in 0...manifest.length)
 				{
@@ -7951,6 +8103,11 @@ class OnlineModSync
 							var srcAbs = permMatchedPaths[i] != null ? permMatchedPaths[i] : (permRoot + '/' + entry.p);
 							ensureParentDir(dstAbs);
 							File.copy(srcAbs, dstAbs);
+							if (entry.c != null && entry.c.length > 0)
+							{
+								var tagM = formatSyncMetaTag(dstAbs, entry.c);
+								if (tagM.length > 0) { syncMeta.set(entry.p.toLowerCase(), tagM); syncMetaDirty = true; }
+							}
 						}
 						catch (_:Dynamic) {}
 					}
@@ -7978,8 +8135,18 @@ class OnlineModSync
 							{
 								if (streamOptimized && isOptPairIntact(i, st.size))
 									matches = true;
-								if (!matches && st.size == entry.s && (entry.c == null || entry.c.length == 0 || computeFileCrc(abs) == entry.c))
+								var relLowChk = entry.p.toLowerCase();
+								if (!matches && effectiveTemp && entry.c != null && entry.c.length > 0 && matchesSyncMetaRaw(abs, relLowChk, entry.s, entry.c, syncMeta))
 									matches = true;
+								if (!matches && st.size == entry.s && (entry.c == null || entry.c.length == 0 || computeFileCrc(abs) == entry.c))
+								{
+									matches = true;
+									if (effectiveTemp && entry.c != null && entry.c.length > 0)
+									{
+										var tagV = formatSyncMetaTag(abs, entry.c);
+										if (tagV.length > 0) { syncMeta.set(relLowChk, tagV); syncMetaDirty = true; }
+									}
+								}
 								if (!matches && entry.c != null && entry.c.length > 0 && isTextLikeFile(entry.p) && matchesTextNormalizedCrc(abs, entry.s, entry.c))
 									matches = true;
 							}
@@ -8026,12 +8193,16 @@ class OnlineModSync
 
 				if (!matches)
 				{
+					var relMiss = entry.p.toLowerCase();
+					if (syncMeta.exists(relMiss)) { syncMeta.remove(relMiss); syncMetaDirty = true; }
 					missing.push(i);
 					missingBytes += entry.s;
 				}
 			}
 			if (migratedOptDirty)
 				saveOptCrcIndex(targetRoot, optCrcs);
+			if (syncMetaDirty && effectiveTemp)
+				saveSyncMetaIndex(targetRoot, syncMeta);
 
 			// always download Sparrow .png and .xml companions together in optimized mode so repacked UVs never desync
 			if (streamOptimized && missing.length > 0)
@@ -9337,11 +9508,14 @@ class OnlineModSync
 		_downloadLastAckStamp = 0.0;
 		_downloadOptDirtyCount = 0;
 		_downloadLastOptSaveAt = Sys.time();
+		_downloadSyncDirtyCount = 0;
+		_downloadLastSyncSaveAt = Sys.time();
 		_downloadExpectedIndices = new Map();
 		lastDownloadMissingCount = 0;
 		lastDownloadSampleMissing = '';
 		for (idx in missingIndices) _downloadExpectedIndices.set(idx, true);
 		_downloadOptCrcs = streamOptimized ? loadOptCrcIndex(_downloadDestRoot) : new Map<String, String>();
+		_downloadSyncMeta = isTemporaryCache ? loadSyncMetaIndex(_downloadDestRoot) : new Map<String, String>();
 		_dlMutex.release();
 		ensureDownloadWorkerStarted();
 		_dlLock.release();
@@ -9466,10 +9640,28 @@ class OnlineModSync
 			if (_downloadBytesDone > MAX_MANIFEST_TOTAL_BYTES) break;
 
 			var destPath = _downloadDestRoot + '/' + entry.p;
+			var partPath = destPath + '.onlinepart';
 			ensureParentDir(destPath);
 			try
 			{
-				File.saveBytes(destPath, itemBytes);
+				var verifyRaw:Bool = (!_downloadIsOptimized || !isMediaOptEligible(entry.p));
+				if (verifyRaw && entry.s >= 0 && fileLen != entry.s)
+				{
+					addTransferLog('Bundle size mismatch for ${entry.p}: got=$fileLen want=${entry.s}', true);
+					continue;
+				}
+				if (verifyRaw && entry.c != null && entry.c.length > 0)
+				{
+					var gotCrc = StringTools.hex(Crc32.make(itemBytes), 8).toUpperCase();
+					if (gotCrc != entry.c)
+					{
+						addTransferLog('Bundle CRC mismatch for ${entry.p}: got=$gotCrc want=${entry.c}', true);
+						continue;
+					}
+				}
+				File.saveBytes(partPath, itemBytes);
+				var renErr = atomicRenamePart(partPath, destPath);
+				if (renErr != null) throw 'Failed renaming ${entry.p}: $renErr';
 				var isFirstWrite:Bool = _downloadExpectedIndices.exists(fileIdx);
 				if (isFirstWrite)
 				{
@@ -9489,6 +9681,11 @@ class OnlineModSync
 				{
 					_downloadOptCrcs.set(entry.p, (_downloadIsExtreme ? 'E:' : 'L:') + entry.c + ':' + fileLen);
 					_downloadOptDirtyCount++;
+				}
+				if (_downloadIsTempCache && verifyRaw && entry.c != null && entry.c.length > 0)
+				{
+					var tagB = formatSyncMetaTag(destPath, entry.c);
+					if (tagB.length > 0) { _downloadSyncMeta.set(entry.p.toLowerCase(), tagB); _downloadSyncDirtyCount++; }
 				}
 				lastPath = entry.p;
 				if (onGuestFileReceived != null)
@@ -9513,6 +9710,12 @@ class OnlineModSync
 			_downloadOptDirtyCount = 0;
 			_downloadLastOptSaveAt = Sys.time();
 			saveOptCrcIndex(_downloadDestRoot, _downloadOptCrcs);
+		}
+		if (_downloadIsTempCache && _downloadSyncDirtyCount > 0 && (_downloadSyncDirtyCount >= 12 || (Sys.time() - _downloadLastSyncSaveAt) >= 1.5))
+		{
+			_downloadSyncDirtyCount = 0;
+			_downloadLastSyncSaveAt = Sys.time();
+			saveSyncMetaIndex(_downloadDestRoot, _downloadSyncMeta);
 		}
 		_downloadChunkCount++;
 
@@ -9656,29 +9859,28 @@ class OnlineModSync
 					_downloadOpenFile = null;
 					_downloadOpenIdx = -1;
 				}
-				var renamed = false;
-				var lastRenErr:Dynamic = null;
-				for (att in 0...4)
-				{
-					if (FileSystem.exists(destPath))
-					{
-						try { FileSystem.deleteFile(destPath); } catch (_:Dynamic) {}
-					}
-					try
-					{
-						FileSystem.rename(partPath, destPath);
-						renamed = true;
-						break;
-					}
-					catch (re:Dynamic)
-					{
-						lastRenErr = re;
-						if (att < 3) Sys.sleep(0.05);
-					}
-				}
-				if (!renamed)
-					throw 'Failed renaming ${entry.p}: $lastRenErr';
 				var finalSz:Int = (_downloadCurFileBytes > 0 || fileTotalSize == 0) ? _downloadCurFileBytes : fileTotalSize;
+				var verifyRawC:Bool = (!_downloadIsOptimized || !isMediaOptEligible(entry.p));
+				if (verifyRawC)
+				{
+					var partSz:Int = finalSz;
+					try { partSz = FileSystem.stat(partPath).size; } catch (_:Dynamic) {}
+					var okSizeC = (entry.s < 0 || partSz == entry.s);
+					var okCrcC = okSizeC && (entry.c == null || entry.c.length == 0 || computeFileCrc(partPath) == entry.c);
+					if (!okCrcC && entry.c != null && entry.c.length > 0 && isTextLikeFile(entry.p))
+						okCrcC = matchesTextNormalizedCrc(partPath, entry.s, entry.c);
+					if (!okCrcC)
+					{
+						try { FileSystem.deleteFile(partPath); } catch (_:Dynamic) {}
+						_downloadCurFileBytes = 0;
+						addTransferLog('Chunk verify failed for ${entry.p}: sz=$partSz want=${entry.s}', true);
+						return;
+					}
+					finalSz = partSz;
+				}
+				var renErrC = atomicRenamePart(partPath, destPath);
+				if (renErrC != null)
+					throw 'Failed renaming ${entry.p}: $renErrC';
 				_downloadCurFileBytes = 0;
 				var isFirstChunkedWrite:Bool = _downloadExpectedIndices.exists(fileIdx);
 				if (isFirstChunkedWrite)
@@ -9703,6 +9905,21 @@ class OnlineModSync
 						_downloadOptDirtyCount = 0;
 						_downloadLastOptSaveAt = Sys.time();
 						saveOptCrcIndex(_downloadDestRoot, _downloadOptCrcs);
+					}
+				}
+				if (_downloadIsTempCache && verifyRawC && entry.c != null && entry.c.length > 0)
+				{
+					var tagC = formatSyncMetaTag(destPath, entry.c);
+					if (tagC.length > 0)
+					{
+						_downloadSyncMeta.set(entry.p.toLowerCase(), tagC);
+						_downloadSyncDirtyCount++;
+						if (_downloadSyncDirtyCount >= 12 || (Sys.time() - _downloadLastSyncSaveAt) >= 1.5)
+						{
+							_downloadSyncDirtyCount = 0;
+							_downloadLastSyncSaveAt = Sys.time();
+							saveSyncMetaIndex(_downloadDestRoot, _downloadSyncMeta);
+						}
 					}
 				}
 
@@ -9815,6 +10032,8 @@ class OnlineModSync
 
 		if (wasOpt && root.length > 0 && _downloadOptCrcs.keys().hasNext())
 			saveOptCrcIndex(root, _downloadOptCrcs);
+		if (wasTemp && root.length > 0 && _downloadSyncMeta.keys().hasNext())
+			saveSyncMetaIndex(root, _downloadSyncMeta);
 
 		if (_downloadOpenFile != null)
 		{
@@ -9839,6 +10058,7 @@ class OnlineModSync
 		_downloadExpectedIndices.clear();
 		_downloadManifest = [];
 		_downloadOptCrcs.clear();
+		_downloadSyncMeta.clear();
 
 		_progMutex.acquire();
 		progress = makeEmptyProgress();
@@ -9854,6 +10074,7 @@ class OnlineModSync
 			if (!wasTemp)
 				ensureModRegisteredAndEnabled(installedMod);
 			try { backend.CNECompact.clearMissingCaches(); } catch (_:Dynamic) {}
+			try { backend.Paths.clearModPathCaches(); } catch (_:Dynamic) {}
 			if (onAllComplete != null) onAllComplete(tid);
 		});
 	}
