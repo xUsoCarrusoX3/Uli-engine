@@ -397,7 +397,9 @@ class OnlineManager
 					np.guestRetryDelayMs,
 					np.preferTempCache,
 					np.cacheMaxMb,
-					np.dropCoalesce
+					np.dropCoalesce,
+					np.dropFullBundleRatio,
+					np.dropSupersetMaxRatio
 				);
 			}
 		}
@@ -833,11 +835,11 @@ class OnlineManager
 	static var _lastCancelledPrompt:PendingModPrompt = null;
 	#if sys
 	static var _hostDropMeta:Map<String, {modF:String, manifest:Array<OnlineModSync.ModManifestEntry>, files:Array<Int>, streamOpt:Bool, streamExt:Bool, silent:Bool, retries:Int, excluded:Array<String>}> = new Map();
-	static var _hostDropUrlCache:Map<String, {srcTid:String, urls:Array<String>, totalParts:Int, createdAt:Float}> = new Map();
-	static var _hostDropCachedKeyByTid:Map<String, String> = new Map();
+	static var _hostDropUrlCache:Map<String, Array<{srcTid:String, urls:Array<String>, totalParts:Int, totalBytes:Float, createdAt:Float, fileSet:Map<String, Bool>, fileCount:Int}>> = new Map();
+	static var _hostDropCachedKeyByTid:Map<String, {bucket:String, srcTid:String}> = new Map();
 	static var _dropUsedSrcTid:Map<String, Bool> = new Map();
 	static var _hostDropInFlightMutex:Mutex = new Mutex();
-	static var _hostDropInFlight:Map<String, {leaderTid:String, waiters:Array<{tid:String, silent:Bool}>, emittedUrls:Array<{idx:Int, url:String, totalParts:Int}>}> = new Map();
+	static var _hostDropInFlight:Map<String, Array<{leaderTid:String, totalBytes:Float, fileSet:Map<String, Bool>, fileCount:Int, waiters:Array<{tid:String, silent:Bool}>, emittedUrls:Array<{idx:Int, url:String, totalParts:Int}>}>> = new Map();
 	#end
 
 	#if sys
@@ -6642,6 +6644,19 @@ class OnlineManager
 				OnlineModSync.onHostAck(Std.string(msg.transferId), Std.int(msg.seq));
 				#end
 
+			case 'modHostProgress':
+				#if sys
+				var hpTid:String = msg.transferId != null ? Std.string(msg.transferId) : '';
+				var hpPct:Int = msg.percent != null ? Std.int(msg.percent) : 0;
+				var hpBps:Float = msg.bps != null ? Std.parseFloat(Std.string(msg.bps)) : 0.0;
+				if (Math.isNaN(hpBps) || !Math.isFinite(hpBps) || hpBps < 0) hpBps = 0.0;
+				var hpDone:Int = msg.doneBytes != null ? Std.int(msg.doneBytes) : 0;
+				var hpTot:Int = msg.totalBytes != null ? Std.int(msg.totalBytes) : 0;
+				var hpLbl:String = msg.label != null ? Std.string(msg.label) : '';
+				OnlineModSync.setExternalHostUploadProgress(hpTid, hpDone, hpTot, hpBps, hpLbl, hpPct);
+				#end
+				if (onRoomUpdated != null) onRoomUpdated();
+
 			case 'modProgress':
 				if (room != null && room.members != null)
 				{
@@ -6791,11 +6806,11 @@ class OnlineManager
 				if (cancelReason.startsWith('drop_failed') && isSongProvider() && connected && room != null && _hostDropMeta.exists(tid))
 				{
 					var dMeta = _hostDropMeta.get(tid);
-					var wasCachedKey:String = _hostDropCachedKeyByTid.exists(tid) ? _hostDropCachedKeyByTid.get(tid) : '';
-					if (wasCachedKey.length > 0)
+					var wasCachedRef = _hostDropCachedKeyByTid.exists(tid) ? _hostDropCachedKeyByTid.get(tid) : null;
+					if (wasCachedRef != null && wasCachedRef.bucket.length > 0)
 					{
 						_hostDropCachedKeyByTid.remove(tid);
-						_hostDropUrlCache.remove(wasCachedKey);
+						removeHostDropUrlCacheEntry(wasCachedRef.bucket, wasCachedRef.srcTid);
 						OnlineModSync.addTransferLog('[Net] Cloud Drop cache expirado — re-subiendo paquete ($tid)...');
 						startHostCloudDropFallback(tid, dMeta.modF, dMeta.manifest, dMeta.files, dMeta.streamOpt, dMeta.streamExt, dMeta.silent, dMeta.excluded, dMeta.retries, 'server_edge', null, false, false);
 						if (onRoomUpdated != null) onRoomUpdated();
@@ -8030,53 +8045,94 @@ class OnlineManager
 			OnlineP2PTransfer.onPeerEndpoints(tid, initialPeerEps);
 	}
 
-	static function buildHostDropCacheKey(modF:String, manifestSnap:Array<OnlineModSync.ModManifestEntry>, filesSnap:Array<Int>, streamOpt:Bool, streamExt:Bool):String
+	static function buildHostDropBucketKey(modF:String, streamOpt:Bool, streamExt:Bool):String
 	{
-		if (manifestSnap == null || filesSnap == null || filesSnap.length == 0) return '';
-		var sorted = filesSnap.copy();
-		sorted.sort(function(a, b) return a - b);
-		var sb = new StringBuf();
-		sb.add(modF != null ? modF : '');
-		sb.add('|');
-		sb.add(streamOpt ? '1' : '0');
-		sb.add(streamExt ? '1' : '0');
-		sb.add('|');
-		sb.add(OnlineCloudDrop.dynamicPartBytes);
-		sb.add('|');
-		sb.add(OnlineCloudDrop.dynamicCompress ? '1' : '0');
-		sb.add('|');
-		sb.add(OnlineCloudDrop.getRelayOrigin());
-		for (fi in sorted)
-		{
-			if (fi >= 0 && fi < manifestSnap.length && manifestSnap[fi] != null)
-			{
-				var me = manifestSnap[fi];
-				sb.add(';');
-				sb.add(fi);
-				sb.add(':');
-				sb.add(me.p);
-				sb.add(':');
-				sb.add(me.s);
-				sb.add(':');
-				sb.add(me.c != null ? me.c : '');
-			}
-		}
-		return haxe.crypto.Sha256.encode(sb.toString());
+		return (modF != null ? modF : '')
+			+ '|' + (streamOpt ? '1' : '0')
+			+ '|' + (streamExt ? '1' : '0')
+			+ '|' + OnlineCloudDrop.dynamicPartBytes
+			+ '|' + (OnlineCloudDrop.dynamicCompress ? '1' : '0')
+			+ '|' + OnlineCloudDrop.getRelayOrigin();
 	}
 
-	static function storeHostDropUrlCache(key:String, srcTid:String, urls:Array<String>, totalParts:Int):Void
+	static function buildDropFileKey(manifestSnap:Array<OnlineModSync.ModManifestEntry>, fi:Int):String
 	{
-		if (key == null || key.length == 0 || srcTid == null || srcTid.length == 0 || urls == null || totalParts <= 0 || urls.length != totalParts) return;
-		_hostDropUrlCache.set(key, {srcTid: srcTid, urls: urls.copy(), totalParts: totalParts, createdAt: Sys.time()});
-		var count = 0;
-		var oldestKey = '';
-		var oldestAt = Math.POSITIVE_INFINITY;
-		for (k => v in _hostDropUrlCache)
+		if (manifestSnap == null || fi < 0 || fi >= manifestSnap.length || manifestSnap[fi] == null) return '';
+		var me = manifestSnap[fi];
+		return fi + ':' + me.p + ':' + me.s + ':' + (me.c != null ? me.c : '');
+	}
+
+	static function buildDropFileSet(manifestSnap:Array<OnlineModSync.ModManifestEntry>, indices:Array<Int>):{map:Map<String, Bool>, count:Int, bytes:Float}
+	{
+		var m:Map<String, Bool> = new Map();
+		var c = 0;
+		var b = 0.0;
+		if (manifestSnap != null && indices != null)
 		{
-			count++;
-			if (v.createdAt < oldestAt) { oldestAt = v.createdAt; oldestKey = k; }
+			for (fi in indices)
+			{
+				var fk = buildDropFileKey(manifestSnap, fi);
+				if (fk.length == 0 || m.exists(fk)) continue;
+				m.set(fk, true);
+				c++;
+				var sz = manifestSnap[fi].s;
+				if (sz > 0) b += sz;
+			}
 		}
-		if (count > 32 && oldestKey.length > 0) _hostDropUrlCache.remove(oldestKey);
+		return {map: m, count: c, bytes: b};
+	}
+
+	static function bundleCoversRequest(fileSet:Map<String, Bool>, bundleCount:Int, bundleBytes:Float, reqKeys:Array<String>, reqBytes:Float):Bool
+	{
+		if (fileSet == null || reqKeys == null || reqKeys.length == 0 || bundleCount < reqKeys.length) return false;
+		for (rk in reqKeys)
+			if (!fileSet.exists(rk)) return false;
+		if (bundleCount == reqKeys.length) return true;
+		var maxBytes = Math.max(reqBytes * OnlineCloudDrop.dynamicDropSupersetMaxRatio, 10.0 * 1024.0 * 1024.0);
+		return bundleBytes <= maxBytes;
+	}
+
+	static function removeHostDropUrlCacheEntry(bucket:String, srcTid:String):Void
+	{
+		var list = _hostDropUrlCache.get(bucket);
+		if (list == null) return;
+		var i = list.length - 1;
+		while (i >= 0)
+		{
+			if (list[i] == null || list[i].srcTid == srcTid) list.splice(i, 1);
+			i--;
+		}
+		if (list.length == 0) _hostDropUrlCache.remove(bucket);
+	}
+
+	static function storeHostDropUrlCache(bucket:String, srcTid:String, urls:Array<String>, totalParts:Int, totalBytes:Float, fileSet:Map<String, Bool>, fileCount:Int):Void
+	{
+		if (bucket == null || bucket.length == 0 || srcTid == null || srcTid.length == 0 || urls == null || totalParts <= 0 || urls.length != totalParts) return;
+		var list = _hostDropUrlCache.get(bucket);
+		if (list == null) { list = []; _hostDropUrlCache.set(bucket, list); }
+		list.push({srcTid: srcTid, urls: urls.copy(), totalParts: totalParts, totalBytes: totalBytes, createdAt: Sys.time(), fileSet: fileSet, fileCount: fileCount});
+		if (list.length > 8) list.shift();
+		var totalEntries = 0;
+		var oldestBucket = '';
+		var oldestIdx = -1;
+		var oldestAt = Math.POSITIVE_INFINITY;
+		for (bk => arr in _hostDropUrlCache)
+		{
+			for (idx in 0...arr.length)
+			{
+				totalEntries++;
+				if (arr[idx].createdAt < oldestAt) { oldestAt = arr[idx].createdAt; oldestBucket = bk; oldestIdx = idx; }
+			}
+		}
+		if (totalEntries > 32 && oldestBucket.length > 0 && oldestIdx >= 0)
+		{
+			var oList = _hostDropUrlCache.get(oldestBucket);
+			if (oList != null && oldestIdx < oList.length)
+			{
+				oList.splice(oldestIdx, 1);
+				if (oList.length == 0) _hostDropUrlCache.remove(oldestBucket);
+			}
+		}
 	}
 
 	static function startHostCloudDropFallback(
@@ -8130,8 +8186,12 @@ class OnlineManager
 			return;
 		}
 		var exList:Array<String> = (excludeHosts != null) ? excludeHosts.copy() : [];
-		var dropCacheKey:String = (onlyKey == 'server_edge' && !forceStore && exList.length == 0)
-			? buildHostDropCacheKey(modF, manifestSnap, filesSnap, streamOpt, streamExt) : '';
+		var dropBucketKey:String = (onlyKey == 'server_edge' && !forceStore && exList.length == 0)
+			? buildHostDropBucketKey(modF, streamOpt, streamExt) : '';
+		var reqInfo = buildDropFileSet(manifestSnap, filesSnap);
+		var reqFileKeys:Array<String> = [];
+		for (rk => _ in reqInfo.map) reqFileKeys.push(rk);
+		var reqRawBytes:Float = reqInfo.bytes;
 		_hostDropMeta.set(tid, {
 			modF: modF,
 			manifest: manifestSnap,
@@ -8142,17 +8202,37 @@ class OnlineManager
 			retries: retryNum,
 			excluded: exList
 		});
-		if (dropReuse && OnlineCloudDrop.dynamicDropCacheReuse && OnlineCloudDrop.dynamicDropCacheTtlSec > 0 && dropCacheKey.length > 0 && _hostDropUrlCache.exists(dropCacheKey))
+		if (dropReuse && OnlineCloudDrop.dynamicDropCacheReuse && OnlineCloudDrop.dynamicDropCacheTtlSec > 0 && dropBucketKey.length > 0 && _hostDropUrlCache.exists(dropBucketKey))
 		{
-			var cachedDrop = _hostDropUrlCache.get(dropCacheKey);
-			if (cachedDrop != null && (Sys.time() - cachedDrop.createdAt) < OnlineCloudDrop.dynamicDropCacheTtlSec && cachedDrop.urls != null && cachedDrop.urls.length == cachedDrop.totalParts && cachedDrop.totalParts > 0)
+			var bList = _hostDropUrlCache.get(dropBucketKey);
+			var nowSec = Sys.time();
+			var bestDrop:{srcTid:String, urls:Array<String>, totalParts:Int, totalBytes:Float, createdAt:Float, fileSet:Map<String, Bool>, fileCount:Int} = null;
+			var bi = bList.length - 1;
+			while (bi >= 0)
 			{
-				_hostDropCachedKeyByTid.set(tid, dropCacheKey);
+				var cand = bList[bi];
+				if (cand == null || (nowSec - cand.createdAt) >= OnlineCloudDrop.dynamicDropCacheTtlSec || cand.urls == null || cand.urls.length != cand.totalParts || cand.totalParts <= 0)
+				{
+					bList.splice(bi, 1);
+					bi--;
+					continue;
+				}
+				if (bundleCoversRequest(cand.fileSet, cand.fileCount, cand.totalBytes, reqFileKeys, reqRawBytes))
+				{
+					if (bestDrop == null || cand.fileCount < bestDrop.fileCount || (cand.fileCount == bestDrop.fileCount && cand.createdAt > bestDrop.createdAt))
+						bestDrop = cand;
+				}
+				bi--;
+			}
+			if (bList.length == 0) _hostDropUrlCache.remove(dropBucketKey);
+			if (bestDrop != null)
+			{
+				_hostDropCachedKeyByTid.set(tid, {bucket: dropBucketKey, srcTid: bestDrop.srcTid});
 				if (!silent)
-					OnlineModSync.addTransferLog('[Net] Cloud Drop cache HIT (${cachedDrop.totalParts} partes, src=${cachedDrop.srcTid}, 0 B re-subidos)');
-				var reuseUrls = cachedDrop.urls.copy();
-				var reuseSrc = cachedDrop.srcTid;
-				var reuseTot = cachedDrop.totalParts;
+					OnlineModSync.addTransferLog('[Net] Cloud Drop cache HIT (${bestDrop.totalParts} partes, ${bestDrop.fileCount}/${reqFileKeys.length} arch, src=${bestDrop.srcTid}, 0 B re-subidos)');
+				var reuseUrls = bestDrop.urls.copy();
+				var reuseSrc = bestDrop.srcTid;
+				var reuseTot = bestDrop.totalParts;
 				runOnMain(function()
 				{
 					if (!connected || room == null || isCloudDropCancelled(tid)) return;
@@ -8173,22 +8253,50 @@ class OnlineManager
 				});
 				return;
 			}
-			_hostDropUrlCache.remove(dropCacheKey);
+		}
+		var packFiles:Array<Int> = filesSnap;
+		var packInfo = reqInfo;
+		if (dropReuse && OnlineCloudDrop.dynamicDropCacheReuse && dropBucketKey.length > 0 && manifestSnap != null && manifestSnap.length > filesSnap.length && OnlineCloudDrop.dynamicDropFullBundleRatio > 0.0)
+		{
+			var fullBytes = 0.0;
+			for (me in manifestSnap) if (me != null && me.s > 0) fullBytes += me.s;
+			var maxPromoBytes = OnlineCloudDrop.dynamicCacheMaxMb * 1024.0 * 1024.0;
+			if (fullBytes > 0 && fullBytes <= maxPromoBytes && reqRawBytes >= fullBytes * OnlineCloudDrop.dynamicDropFullBundleRatio)
+			{
+				var allIdx:Array<Int> = [];
+				for (fi in 0...manifestSnap.length) allIdx.push(fi);
+				packFiles = allIdx;
+				packInfo = buildDropFileSet(manifestSnap, packFiles);
+				if (!silent)
+					OnlineModSync.addTransferLog('[Net] Cloud Drop full-song bundle (${packFiles.length} arch, ${OnlineModSync.formatBytes(packInfo.bytes)}) para reusar en toda la sala');
+			}
 		}
 		var isCoalesceLeader = false;
-		if (dropReuse && OnlineCloudDrop.dynamicDropCoalesce && OnlineCloudDrop.dynamicDropCacheReuse && dropCacheKey.length > 0)
+		if (dropReuse && OnlineCloudDrop.dynamicDropCoalesce && OnlineCloudDrop.dynamicDropCacheReuse && dropBucketKey.length > 0)
 		{
 			_hostDropInFlightMutex.acquire();
-			var existingFlight = _hostDropInFlight.get(dropCacheKey);
-			if (existingFlight != null && existingFlight.leaderTid != tid && !isCloudDropCancelled(existingFlight.leaderTid))
+			var flList = _hostDropInFlight.get(dropBucketKey);
+			var matchedFlight:{leaderTid:String, totalBytes:Float, fileSet:Map<String, Bool>, fileCount:Int, waiters:Array<{tid:String, silent:Bool}>, emittedUrls:Array<{idx:Int, url:String, totalParts:Int}>} = null;
+			if (flList != null)
 			{
-				existingFlight.waiters.push({tid: tid, silent: silent});
-				var alreadyUrls = existingFlight.emittedUrls.copy();
-				var leaderId = existingFlight.leaderTid;
+				for (fl in flList)
+				{
+					if (fl == null || fl.leaderTid == tid || isCloudDropCancelled(fl.leaderTid)) continue;
+					if (bundleCoversRequest(fl.fileSet, fl.fileCount, fl.totalBytes, reqFileKeys, reqRawBytes))
+					{
+						if (matchedFlight == null || fl.fileCount < matchedFlight.fileCount) matchedFlight = fl;
+					}
+				}
+			}
+			if (matchedFlight != null)
+			{
+				matchedFlight.waiters.push({tid: tid, silent: silent});
+				var alreadyUrls = matchedFlight.emittedUrls.copy();
+				var leaderId = matchedFlight.leaderTid;
 				_hostDropInFlightMutex.release();
-				_hostDropCachedKeyByTid.set(tid, dropCacheKey);
+				_hostDropCachedKeyByTid.set(tid, {bucket: dropBucketKey, srcTid: leaderId});
 				if (!silent)
-					OnlineModSync.addTransferLog('[Net] Cloud Drop coalesce HIT ($tid -> $leaderId, 0 B extra)');
+					OnlineModSync.addTransferLog('[Net] Cloud Drop coalesce HIT ($tid -> $leaderId, ${matchedFlight.fileCount}/${reqFileKeys.length} arch, 0 B extra)');
 				runOnMain(function()
 				{
 					if (!connected || room == null || isCloudDropCancelled(tid)) return;
@@ -8206,20 +8314,30 @@ class OnlineManager
 				});
 				return;
 			}
-			_hostDropInFlight.set(dropCacheKey, {leaderTid: tid, waiters: [], emittedUrls: []});
+			if (flList == null) { flList = []; _hostDropInFlight.set(dropBucketKey, flList); }
+			flList.push({leaderTid: tid, totalBytes: packInfo.bytes, fileSet: packInfo.map, fileCount: packInfo.count, waiters: [], emittedUrls: []});
 			isCoalesceLeader = true;
 			_hostDropInFlightMutex.release();
 		}
 		function popCoalesceWaiters():Array<{tid:String, silent:Bool}>
 		{
-			if (!isCoalesceLeader || dropCacheKey.length == 0) return [];
+			if (!isCoalesceLeader || dropBucketKey.length == 0) return [];
 			_hostDropInFlightMutex.acquire();
-			var cur = _hostDropInFlight.get(dropCacheKey);
+			var flList = _hostDropInFlight.get(dropBucketKey);
 			var out:Array<{tid:String, silent:Bool}> = [];
-			if (cur != null && cur.leaderTid == tid)
+			if (flList != null)
 			{
-				out = cur.waiters.copy();
-				_hostDropInFlight.remove(dropCacheKey);
+				var fi = flList.length - 1;
+				while (fi >= 0)
+				{
+					if (flList[fi] != null && flList[fi].leaderTid == tid)
+					{
+						out = flList[fi].waiters.copy();
+						flList.splice(fi, 1);
+					}
+					fi--;
+				}
+				if (flList.length == 0) _hostDropInFlight.remove(dropBucketKey);
 			}
 			_hostDropInFlightMutex.release();
 			isCoalesceLeader = false;
@@ -8248,6 +8366,7 @@ class OnlineManager
 		var uploadFailed = false;
 		var uploadErrDetail = '';
 		var lastUiUpdate = 0.0;
+		var lastHostRelayAt = 0.0;
 		var maxHostDropPct = 0;
 
 		function tryFlushUrlsOrdered()
@@ -8281,16 +8400,23 @@ class OnlineManager
 							});
 						}
 					}
-					if (isCoalesceLeader && dropCacheKey.length > 0)
+					if (isCoalesceLeader && dropBucketKey.length > 0)
 					{
 						_hostDropInFlightMutex.acquire();
-						var curFlight = _hostDropInFlight.get(dropCacheKey);
+						var flList = _hostDropInFlight.get(dropBucketKey);
 						var wSnap:Array<{tid:String, silent:Bool}> = [];
-						if (curFlight != null && curFlight.leaderTid == tid)
+						if (flList != null)
 						{
-							for (item in toEmit)
-								curFlight.emittedUrls.push({idx: item.idx, url: item.url, totalParts: totalPartsKnown});
-							wSnap = curFlight.waiters.copy();
+							for (fl in flList)
+							{
+								if (fl != null && fl.leaderTid == tid)
+								{
+									for (item in toEmit)
+										fl.emittedUrls.push({idx: item.idx, url: item.url, totalParts: totalPartsKnown});
+									wSnap = fl.waiters.copy();
+									break;
+								}
+							}
 						}
 						_hostDropInFlightMutex.release();
 						for (w in wSnap)
@@ -8332,6 +8458,36 @@ class OnlineManager
 			var curPartDisplay = Std.int(Math.min(totalPartsLbl, partsUploaded + 1));
 			var lbl = 'Cloud: parte $curPartDisplay/$totalPartsLbl';
 			OnlineModSync.setExternalUploadProgress(tid, modF, Std.int(doneSum), totalPackedBytes, bps, lbl, pct, 'DROP');
+			if (force || (nowT - lastHostRelayAt) >= 0.35 || pct >= 99)
+			{
+				lastHostRelayAt = nowT;
+				var rDone = Std.int(doneSum);
+				var rTot = totalPackedBytes;
+				var rBps = bps;
+				var rLbl = lbl;
+				var rPct = pct;
+				runOnMain(function()
+				{
+					if (!connected || room == null) return;
+					if (!isCloudDropCancelled(tid))
+						sendJson({t: 'modHostProgress', transferId: tid, percent: rPct, bps: rBps, doneBytes: rDone, totalBytes: rTot, label: rLbl});
+					if (isCoalesceLeader && dropBucketKey.length > 0)
+					{
+						_hostDropInFlightMutex.acquire();
+						var flList = _hostDropInFlight.get(dropBucketKey);
+						var ws:Array<{tid:String, silent:Bool}> = [];
+						if (flList != null)
+						{
+							for (fl in flList)
+								if (fl != null && fl.leaderTid == tid) { ws = fl.waiters.copy(); break; }
+						}
+						_hostDropInFlightMutex.release();
+						for (w in ws)
+							if (!isCloudDropCancelled(w.tid))
+								sendJson({t: 'modHostProgress', transferId: w.tid, percent: rPct, bps: rBps, doneBytes: rDone, totalBytes: rTot, label: rLbl});
+					}
+				});
+			}
 		}
 
 		function ensureUploadWorkers()
@@ -8483,7 +8639,7 @@ class OnlineManager
 			return;
 		}
 
-		OnlineModSync.startHostUpload(tid, modF, manifestSnap, filesSnap, streamOpt, function(pkt:Bytes)
+		OnlineModSync.startHostUpload(tid, modF, manifestSnap, packFiles, streamOpt, function(pkt:Bytes)
 		{
 			if (pkt == null) return true;
 			// bypass TCP/WS sliding-window wait while packing chunks locally into.upak bundle
@@ -8659,10 +8815,10 @@ class OnlineManager
 					var totBps = finalTotal / totSec;
 					var summary = '[Net] Cloud Drop subido ($finalParts partes, ${OnlineModSync.formatBytes(finalTotal)} en ${Math.round(totSec * 10) / 10}s @ ${OnlineModSync.formatBytes(totBps)}/s)';
 					if (!silent) OnlineModSync.addTransferLog(summary);
-					if (OnlineCloudDrop.dynamicDropCacheReuse && OnlineCloudDrop.dynamicDropCacheTtlSec > 0 && dropCacheKey.length > 0 && emittedCount == finalParts && finalParts > 0 && cachedUrlsSnap.length == finalParts)
+					if (OnlineCloudDrop.dynamicDropCacheReuse && OnlineCloudDrop.dynamicDropCacheTtlSec > 0 && dropBucketKey.length > 0 && emittedCount == finalParts && finalParts > 0 && cachedUrlsSnap.length == finalParts)
 					{
 						uploadLock.acquire();
-						storeHostDropUrlCache(dropCacheKey, doneTid, cachedUrlsSnap, finalParts);
+						storeHostDropUrlCache(dropBucketKey, doneTid, cachedUrlsSnap, finalParts, packInfo.bytes, packInfo.map, packInfo.count);
 						uploadLock.release();
 					}
 					runOnMain(function()

@@ -578,6 +578,38 @@ class OnlineModSync
 		_progMutex.release();
 	}
 
+	public static function setExternalHostUploadProgress(
+		transferId:String,
+		bytesDone:Int,
+		totalBytes:Int,
+		speedBps:Float,
+		label:String,
+		percent:Int
+	)
+	{
+		_progMutex.acquire();
+		if (transferId != null && transferId.length > 0 && _activeDownloadId.length > 0 && _activeDownloadId == transferId)
+		{
+			// Only display host upload progress while guest has not received downloaded bytes yet
+			if (_downloadBytesDone <= 0 && _downloadFilesDone <= 0)
+			{
+				progress.active = true;
+				progress.isUploading = true;
+				progress.isOptimizing = false;
+				progress.transferId = transferId;
+				progress.bytesDone = bytesDone;
+				if (totalBytes > 0) progress.totalBytes = totalBytes;
+				progress.sourceBytesDone = bytesDone;
+				progress.wireBytesDone = bytesDone;
+				progress.speedBps = speedBps;
+				progress.currentFile = (label != null && label.length > 0) ? ('Host: ' + label) : 'Host uploading...';
+				progress.percent = Std.int(Math.max(0, Math.min(99, percent)));
+				progress.transport = 'DROP';
+			}
+		}
+		_progMutex.release();
+	}
+
 	public static function clearProgressIf(transferId:String)
 	{
 		_progMutex.acquire();
@@ -10147,6 +10179,7 @@ class OnlineModSync
 			rp += fileLen;
 
 			if (fileIdx < 0 || fileIdx >= _downloadManifest.length) continue;
+			if (!_downloadExpectedIndices.exists(fileIdx)) continue;
 			var entry = _downloadManifest[fileIdx];
 			if (entry == null || !isSafeRelativePath(entry.p)) continue;
 			if (_downloadBytesDone > MAX_MANIFEST_TOTAL_BYTES) break;
@@ -10311,6 +10344,7 @@ class OnlineModSync
 		var payload:Bytes = data.length > p ? data.sub(p, data.length - p) : Bytes.alloc(0);
 
 		if (fileIdx < 0 || fileIdx >= _downloadManifest.length) return;
+		if (!_downloadExpectedIndices.exists(fileIdx)) return;
 		var entry = _downloadManifest[fileIdx];
 		if (entry == null || !isSafeRelativePath(entry.p)) return;
 		if (fileTotalSize < 0 || fileTotalSize > MAX_SINGLE_FILE_BYTES) return;

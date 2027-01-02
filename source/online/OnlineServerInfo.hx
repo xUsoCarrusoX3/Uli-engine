@@ -128,6 +128,8 @@ typedef ServerNetPolicy =
 	var preferTempCache:Bool;
 	var cacheMaxMb:Int;
 	var dropCoalesce:Bool;
+	var dropFullBundleRatio:Float;
+	var dropSupersetMaxRatio:Float;
 }
 
 typedef ServerInfoData =
@@ -373,6 +375,8 @@ class OnlineServerInfo
 		var preferTempCache = (raw.preferTempCache == null) ? true : (raw.preferTempCache == true);
 		var cacheMaxMb = clampInt(raw.cacheMaxMb, 600, 100, 4096);
 		var dropCoalesce = (raw.dropCoalesce == null) ? true : (raw.dropCoalesce == true);
+		var dropFullBundleRatio = clampFloat(raw.dropFullBundleRatio, 0.0, 1.0, 0.60);
+		var dropSupersetMaxRatio = clampFloat(raw.dropSupersetMaxRatio, 1.0, 20.0, 3.0);
 		return {
 			pingSource: pingSource,
 			transferPolicy: transferPolicy,
@@ -395,7 +399,9 @@ class OnlineServerInfo
 			guestRetryDelayMs: guestRetryDelayMs,
 			preferTempCache: preferTempCache,
 			cacheMaxMb: cacheMaxMb,
-			dropCoalesce: dropCoalesce
+			dropCoalesce: dropCoalesce,
+			dropFullBundleRatio: dropFullBundleRatio,
+			dropSupersetMaxRatio: dropSupersetMaxRatio
 		};
 	}
 

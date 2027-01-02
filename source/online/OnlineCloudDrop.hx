@@ -35,6 +35,8 @@ class OnlineCloudDrop
 	public static var dynamicPreferTempCache:Bool = true;
 	public static var dynamicCacheMaxMb:Int = 600;
 	public static var dynamicDropCoalesce:Bool = true;
+	public static var dynamicDropFullBundleRatio:Float = 0.60;
+	public static var dynamicDropSupersetMaxRatio:Float = 3.0;
 
 	public static function clearServerPolicy():Void
 	{
@@ -59,6 +61,8 @@ class OnlineCloudDrop
 		dynamicPreferTempCache = true;
 		dynamicCacheMaxMb = 600;
 		dynamicDropCoalesce = true;
+		dynamicDropFullBundleRatio = 0.60;
+		dynamicDropSupersetMaxRatio = 3.0;
 	}
 
 	public static function applyServerPolicy(
@@ -82,7 +86,9 @@ class OnlineCloudDrop
 		?guestRetryDelayMs:Int = 500,
 		?preferTempCache:Bool = true,
 		?cacheMaxMb:Int = 600,
-		?dropCoalesce:Bool = true
+		?dropCoalesce:Bool = true,
+		?dropFullBundleRatio:Float = 0.60,
+		?dropSupersetMaxRatio:Float = 3.0
 	):Void
 	{
 		dynamicRelayUrl = (relayUrl != null && StringTools.startsWith(relayUrl.trim().toLowerCase(), 'https://')) ? relayUrl.trim() : '';
@@ -108,6 +114,10 @@ class OnlineCloudDrop
 		dynamicPreferTempCache = (preferTempCache != false);
 		dynamicCacheMaxMb = (cacheMaxMb >= 100 && cacheMaxMb <= 4096) ? cacheMaxMb : 600;
 		dynamicDropCoalesce = (dropCoalesce != false);
+		var fbr = (dropFullBundleRatio == null || Math.isNaN(dropFullBundleRatio)) ? 0.60 : dropFullBundleRatio;
+		dynamicDropFullBundleRatio = Math.max(0.0, Math.min(1.0, fbr));
+		var smr = (dropSupersetMaxRatio == null || Math.isNaN(dropSupersetMaxRatio)) ? 3.0 : dropSupersetMaxRatio;
+		dynamicDropSupersetMaxRatio = Math.max(1.0, Math.min(20.0, smr));
 		var cleanHosts:Array<String> = [];
 		if (allowedHosts != null)
 		{
