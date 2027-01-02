@@ -20341,7 +20341,6 @@ class CNECompact {
 			'/meta.json',
 			'/data/weeks',
 			'/data/week data',
-			'/data/freeplaySonglist.txt',
 			'/data/freeplaySongs.json',
 			'/data/global.hx'
 		]) {

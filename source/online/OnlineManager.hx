@@ -396,7 +396,8 @@ class OnlineManager
 					np.guestRetryLimit,
 					np.guestRetryDelayMs,
 					np.preferTempCache,
-					np.cacheMaxMb
+					np.cacheMaxMb,
+					np.dropCoalesce
 				);
 			}
 		}
@@ -835,6 +836,8 @@ class OnlineManager
 	static var _hostDropUrlCache:Map<String, {srcTid:String, urls:Array<String>, totalParts:Int, createdAt:Float}> = new Map();
 	static var _hostDropCachedKeyByTid:Map<String, String> = new Map();
 	static var _dropUsedSrcTid:Map<String, Bool> = new Map();
+	static var _hostDropInFlightMutex:Mutex = new Mutex();
+	static var _hostDropInFlight:Map<String, {leaderTid:String, waiters:Array<{tid:String, silent:Bool}>, emittedUrls:Array<{idx:Int, url:String, totalParts:Int}>}> = new Map();
 	#end
 
 	#if sys
@@ -2357,6 +2360,9 @@ class OnlineManager
 	static function disconnectQuietly(stopHostedLan:Bool = true)
 	{
 		_hostDropUrlCache.clear();
+		_hostDropInFlightMutex.acquire();
+		_hostDropInFlight.clear();
+		_hostDropInFlightMutex.release();
 		_connectEpoch++;
 		stopHttpPollTransport();
 		#if sys
@@ -8169,6 +8175,56 @@ class OnlineManager
 			}
 			_hostDropUrlCache.remove(dropCacheKey);
 		}
+		var isCoalesceLeader = false;
+		if (dropReuse && OnlineCloudDrop.dynamicDropCoalesce && OnlineCloudDrop.dynamicDropCacheReuse && dropCacheKey.length > 0)
+		{
+			_hostDropInFlightMutex.acquire();
+			var existingFlight = _hostDropInFlight.get(dropCacheKey);
+			if (existingFlight != null && existingFlight.leaderTid != tid && !isCloudDropCancelled(existingFlight.leaderTid))
+			{
+				existingFlight.waiters.push({tid: tid, silent: silent});
+				var alreadyUrls = existingFlight.emittedUrls.copy();
+				var leaderId = existingFlight.leaderTid;
+				_hostDropInFlightMutex.release();
+				_hostDropCachedKeyByTid.set(tid, dropCacheKey);
+				if (!silent)
+					OnlineModSync.addTransferLog('[Net] Cloud Drop coalesce HIT ($tid -> $leaderId, 0 B extra)');
+				runOnMain(function()
+				{
+					if (!connected || room == null || isCloudDropCancelled(tid)) return;
+					for (item in alreadyUrls)
+					{
+						sendJson({
+							t: 'p2pDropUrl',
+							transferId: tid,
+							srcTid: leaderId,
+							url: item.url,
+							partIdx: item.idx,
+							totalParts: item.totalParts
+						});
+					}
+				});
+				return;
+			}
+			_hostDropInFlight.set(dropCacheKey, {leaderTid: tid, waiters: [], emittedUrls: []});
+			isCoalesceLeader = true;
+			_hostDropInFlightMutex.release();
+		}
+		function popCoalesceWaiters():Array<{tid:String, silent:Bool}>
+		{
+			if (!isCoalesceLeader || dropCacheKey.length == 0) return [];
+			_hostDropInFlightMutex.acquire();
+			var cur = _hostDropInFlight.get(dropCacheKey);
+			var out:Array<{tid:String, silent:Bool}> = [];
+			if (cur != null && cur.leaderTid == tid)
+			{
+				out = cur.waiters.copy();
+				_hostDropInFlight.remove(dropCacheKey);
+			}
+			_hostDropInFlightMutex.release();
+			isCoalesceLeader = false;
+			return out;
+		}
 		var tmpDir = mobile.StorageUtil.getModsCacheDirectory() + '.drop_tmp';
 		try { if (!sys.FileSystem.exists(tmpDir)) sys.FileSystem.createDirectory(tmpDir); } catch (_:Dynamic) {}
 
@@ -8210,16 +8266,48 @@ class OnlineManager
 			{
 				runOnMain(function()
 				{
-					if (!connected || room == null || isCloudDropCancelled(tid)) return;
-					for (item in toEmit)
+					if (!connected || room == null) return;
+					var leaderAlive = !isCloudDropCancelled(tid);
+					if (leaderAlive)
 					{
-						sendJson({
-							t: 'p2pDropUrl',
-							transferId: tid,
-							url: item.url,
-							partIdx: item.idx,
-							totalParts: totalPartsKnown
-						});
+						for (item in toEmit)
+						{
+							sendJson({
+								t: 'p2pDropUrl',
+								transferId: tid,
+								url: item.url,
+								partIdx: item.idx,
+								totalParts: totalPartsKnown
+							});
+						}
+					}
+					if (isCoalesceLeader && dropCacheKey.length > 0)
+					{
+						_hostDropInFlightMutex.acquire();
+						var curFlight = _hostDropInFlight.get(dropCacheKey);
+						var wSnap:Array<{tid:String, silent:Bool}> = [];
+						if (curFlight != null && curFlight.leaderTid == tid)
+						{
+							for (item in toEmit)
+								curFlight.emittedUrls.push({idx: item.idx, url: item.url, totalParts: totalPartsKnown});
+							wSnap = curFlight.waiters.copy();
+						}
+						_hostDropInFlightMutex.release();
+						for (w in wSnap)
+						{
+							if (isCloudDropCancelled(w.tid)) continue;
+							for (item in toEmit)
+							{
+								sendJson({
+									t: 'p2pDropUrl',
+									transferId: w.tid,
+									srcTid: tid,
+									url: item.url,
+									partIdx: item.idx,
+									totalParts: totalPartsKnown
+								});
+							}
+						}
 					}
 				});
 			}
@@ -8377,10 +8465,21 @@ class OnlineManager
 
 		if (!openNextPart())
 		{
+			var ioWaiters = popCoalesceWaiters();
 			_hostDropMeta.remove(tid);
 			if (silent) _silentHostTids.remove(tid);
 			else OnlineModSync.clearProgressIf(tid);
-			if (connected) sendJson({t: 'modCancel', transferId: tid, reason: 'drop_io_error'});
+			if (connected)
+			{
+				sendJson({t: 'modCancel', transferId: tid, reason: 'drop_io_error'});
+				for (w in ioWaiters)
+				{
+					_hostDropMeta.remove(w.tid);
+					_hostDropCachedKeyByTid.remove(w.tid);
+					if (w.silent) _silentHostTids.remove(w.tid);
+					if (!isCloudDropCancelled(w.tid)) sendJson({t: 'modCancel', transferId: w.tid, reason: 'drop_io_error'});
+				}
+			}
 			return;
 		}
 
@@ -8409,7 +8508,22 @@ class OnlineManager
 			if (!success || partPaths.length == 0)
 			{
 				cleanupParts();
+				var packWaiters = popCoalesceWaiters();
 				_hostDropMeta.remove(doneTid);
+				if (packWaiters.length > 0)
+				{
+					runOnMain(function()
+					{
+						for (w in packWaiters)
+						{
+							_hostDropMeta.remove(w.tid);
+							_hostDropCachedKeyByTid.remove(w.tid);
+							if (w.silent) _silentHostTids.remove(w.tid);
+							if (connected && !isCloudDropCancelled(w.tid))
+								sendJson({t: 'modCancel', transferId: w.tid, reason: 'drop_pack_failed'});
+						}
+					});
+				}
 				if (silent)
 				{
 					_silentHostTids.remove(doneTid);
@@ -8467,15 +8581,27 @@ class OnlineManager
 
 				if (isCloudDropCancelled(doneTid))
 				{
+					var cancelWaiters = popCoalesceWaiters();
 					runOnMain(function()
 					{
 						_hostDropMeta.remove(doneTid);
 						if (silent) _silentHostTids.remove(doneTid);
+						for (w in cancelWaiters)
+						{
+							if (isCloudDropCancelled(w.tid)) continue;
+							var wm = _hostDropMeta.get(w.tid);
+							_hostDropCachedKeyByTid.remove(w.tid);
+							if (connected && room != null && wm != null)
+								startHostCloudDropFallback(w.tid, wm.modF, wm.manifest, wm.files, wm.streamOpt, wm.streamExt, wm.silent, wm.excluded, wm.retries, onlyKey, null, false, true);
+							else if (connected)
+								sendJson({t: 'modCancel', transferId: w.tid, reason: 'drop_upload_failed'});
+						}
 					});
 					return;
 				}
 				if (hadErr)
 				{
+					var errWaiters = popCoalesceWaiters();
 					if (onEdgeOnlyFail != null && emittedCount == 0)
 					{
 						if (!silent) OnlineModSync.addTransferLog('[NetPolicy] Edge ($onlyKey) fallo ($errMsg) -> fallback a P2P directo', true);
@@ -8486,6 +8612,14 @@ class OnlineManager
 								onEdgeOnlyFail();
 							else if (silent)
 								_silentHostTids.remove(doneTid);
+							for (w in errWaiters)
+							{
+								_hostDropMeta.remove(w.tid);
+								_hostDropCachedKeyByTid.remove(w.tid);
+								if (w.silent) _silentHostTids.remove(w.tid);
+								if (connected && !isCloudDropCancelled(w.tid))
+									sendJson({t: 'modCancel', transferId: w.tid, reason: 'drop_upload_failed'});
+							}
 						});
 						return;
 					}
@@ -8504,6 +8638,14 @@ class OnlineManager
 							});
 						}
 						if (connected) sendJson({t: 'modCancel', transferId: doneTid, reason: 'drop_upload_failed'});
+						for (w in errWaiters)
+						{
+							_hostDropMeta.remove(w.tid);
+							_hostDropCachedKeyByTid.remove(w.tid);
+							if (w.silent) _silentHostTids.remove(w.tid);
+							if (connected && !isCloudDropCancelled(w.tid))
+								sendJson({t: 'modCancel', transferId: w.tid, reason: 'drop_upload_failed'});
+						}
 						if (!silent)
 						{
 							pushLocalSystemChat('[Net] Cloud Drop fallo: $errMsg');
@@ -8539,6 +8681,13 @@ class OnlineManager
 							});
 						}
 						if (connected) sendJson({t: 'modComplete', transferId: doneTid});
+						var doneWaiters = popCoalesceWaiters();
+						for (w in doneWaiters)
+						{
+							if (w.silent) _silentHostTids.remove(w.tid);
+							if (connected && !isCloudDropCancelled(w.tid))
+								sendJson({t: 'modComplete', transferId: w.tid});
+						}
 						if (!silent)
 						{
 							pushLocalSystemChat(summary);

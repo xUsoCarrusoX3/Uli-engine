@@ -34,6 +34,7 @@ class OnlineCloudDrop
 	public static var dynamicGuestRetryDelayMs:Int = 500;
 	public static var dynamicPreferTempCache:Bool = true;
 	public static var dynamicCacheMaxMb:Int = 600;
+	public static var dynamicDropCoalesce:Bool = true;
 
 	public static function clearServerPolicy():Void
 	{
@@ -57,6 +58,7 @@ class OnlineCloudDrop
 		dynamicGuestRetryDelayMs = 500;
 		dynamicPreferTempCache = true;
 		dynamicCacheMaxMb = 600;
+		dynamicDropCoalesce = true;
 	}
 
 	public static function applyServerPolicy(
@@ -79,7 +81,8 @@ class OnlineCloudDrop
 		?guestRetryLimit:Int = 3,
 		?guestRetryDelayMs:Int = 500,
 		?preferTempCache:Bool = true,
-		?cacheMaxMb:Int = 600
+		?cacheMaxMb:Int = 600,
+		?dropCoalesce:Bool = true
 	):Void
 	{
 		dynamicRelayUrl = (relayUrl != null && StringTools.startsWith(relayUrl.trim().toLowerCase(), 'https://')) ? relayUrl.trim() : '';
@@ -104,6 +107,7 @@ class OnlineCloudDrop
 		dynamicGuestRetryDelayMs = (guestRetryDelayMs >= 200 && guestRetryDelayMs <= 10000) ? guestRetryDelayMs : 500;
 		dynamicPreferTempCache = (preferTempCache != false);
 		dynamicCacheMaxMb = (cacheMaxMb >= 100 && cacheMaxMb <= 4096) ? cacheMaxMb : 600;
+		dynamicDropCoalesce = (dropCoalesce != false);
 		var cleanHosts:Array<String> = [];
 		if (allowedHosts != null)
 		{
