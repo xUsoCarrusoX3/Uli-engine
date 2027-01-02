@@ -7953,9 +7953,71 @@ class OnlineModSync
 				}
 			}
 
+			var relToIdx:Map<String, Int> = new Map();
+			for (i in 0...manifest.length)
+			{
+				var me = manifest[i];
+				if (me != null && isSafeRelativePath(me.p))
+					relToIdx.set(me.p.toLowerCase(), i);
+			}
+			var modePrefix = streamOptExtreme ? 'E:' : 'L:';
+			function isOptEntryValidIn(mapLower:Map<String, String>, idx:Int, fileSize:Int):Bool
+			{
+				if (!streamOptimized || mapLower == null) return false;
+				var me = manifest[idx];
+				if (me == null || me.p == null) return false;
+				// Never trust .opt_crcs.json for non-media data/script/chart files (JSON/HX/Lua/HXC/shaders/txt):
+				// streamOptimized never rewrites them, so raw size/CRC must always match.
+				var lp = me.p.toLowerCase();
+				if (!lp.endsWith('.png') && !lp.endsWith('.xml') && !lp.endsWith('.ogg') && !lp.endsWith('.wav')
+					&& !lp.endsWith('.jpg') && !lp.endsWith('.jpeg')
+					&& !lp.endsWith('.mp4') && !lp.endsWith('.webm') && !lp.endsWith('.mov') && !lp.endsWith('.mkv'))
+					return false;
+				var savedTag = mapLower.get(lp);
+				if (savedTag == null) return false;
+				if (savedTag == (modePrefix + me.c + ':' + fileSize)) return true;
+				return !streamOptExtreme && (savedTag == (me.c + ':' + fileSize) || savedTag == me.c);
+			}
+
+			// Also load mods/<mod>/.opt_crcs.json so previously downloaded optimized media files
+			// are recognized instead of triggering alteredCount -> full re-download into modsCache/.
+			var permOptCrcsLower:Map<String, String> = null;
+			if (hasPermFolder && streamOptimized)
+			{
+				var pOpt = loadOptCrcIndex(permRoot);
+				if (pOpt.keys().hasNext())
+				{
+					permOptCrcsLower = new Map();
+					for (k => v in pOpt)
+						permOptCrcsLower.set(k.toLowerCase(), v);
+				}
+			}
+			function isPermOptPairIntact(idx:Int, fileSize:Int):Bool
+			{
+				if (!isOptEntryValidIn(permOptCrcsLower, idx, fileSize)) return false;
+				var low = manifest[idx].p.toLowerCase();
+				if (!low.endsWith('.png') && !low.endsWith('.xml')) return true;
+				var compKey = low.substr(0, low.length - 4) + (low.endsWith('.png') ? '.xml' : '.png');
+				if (!relToIdx.exists(compKey)) return true;
+				var compIdx = relToIdx.get(compKey);
+				var compAbs = resolveRelFileInRootCI(permRoot, manifest[compIdx].p);
+				if (compAbs == null) return false;
+				try
+				{
+					var compSz = FileSystem.stat(compAbs).size;
+					if (manifest[compIdx].s > 0 && compSz <= 0) return false;
+					return isOptEntryValidIn(permOptCrcsLower, compIdx, compSz);
+				}
+				catch (_:Dynamic)
+				{
+					return false;
+				}
+			}
+
 			// audit permanent mods/<mod>/ against the song provider's exact CRC32 & size
 			var permMatches:Array<Bool> = [for (_ in 0...manifest.length) false];
 			var permMatchedPaths:Array<String> = [for (_ in 0...manifest.length) null];
+			var permMatchedOptTags:Array<String> = [for (_ in 0...manifest.length) null];
 			var permMissingCount = 0;
 			if (hasPermFolder)
 			{
@@ -7973,12 +8035,19 @@ class OnlineModSync
 							var okCrc = okSize && (entry.c == null || entry.c.length == 0 || computeFileCrc(permAbs) == entry.c);
 							if (!okCrc && entry.c != null && entry.c.length > 0 && isTextLikeFile(entry.p))
 								okCrc = matchesTextNormalizedCrc(permAbs, entry.s, entry.c);
+							var matchedOptTag:String = null;
+							if (!okCrc && streamOptimized && (entry.s == 0 || st.size > 0) && isPermOptPairIntact(i, st.size))
+							{
+								okCrc = true;
+								matchedOptTag = permOptCrcsLower.get(entry.p.toLowerCase());
+							}
 							if (!okCrc && sameMirrorMod && st.size > 0 && isReusableMirrorMediaFile(entry.p))
 								okCrc = true;
 							if (okCrc)
 							{
 								permMatches[i] = true;
 								permMatchedPaths[i] = permAbs;
+								permMatchedOptTags[i] = matchedOptTag;
 							}
 							else
 							{
@@ -8013,13 +8082,6 @@ class OnlineModSync
 			var syncMeta = effectiveTemp ? loadSyncMetaIndex(targetRoot) : new Map<String, String>();
 			var syncMetaDirty = false;
 			var cacheOptCrcs = (streamOptimized && !effectiveTemp && FileSystem.exists(cacheRoot)) ? loadOptCrcIndex(cacheRoot) : null;
-			var relToIdx:Map<String, Int> = new Map();
-			for (i in 0...manifest.length)
-			{
-				var me = manifest[i];
-				if (me != null && isSafeRelativePath(me.p))
-					relToIdx.set(me.p.toLowerCase(), i);
-			}
 			var optCrcsLower:Map<String, String> = new Map();
 			var cacheOptCrcsLower:Map<String, String> = new Map();
 			if (streamOptimized)
@@ -8029,24 +8091,6 @@ class OnlineModSync
 				if (cacheOptCrcs != null)
 					for (k => v in cacheOptCrcs)
 						cacheOptCrcsLower.set(k.toLowerCase(), v);
-			}
-			var modePrefix = streamOptExtreme ? 'E:' : 'L:';
-			function isOptEntryValidIn(mapLower:Map<String, String>, idx:Int, fileSize:Int):Bool
-			{
-				if (!streamOptimized || mapLower == null) return false;
-				var me = manifest[idx];
-				if (me == null || me.p == null) return false;
-				// Never trust .opt_crcs.json for non-media data/script/chart files (JSON/HX/Lua/HXC/shaders/txt):
-				// streamOptimized never rewrites them, so raw size/CRC must always match.
-				var lp = me.p.toLowerCase();
-				if (!lp.endsWith('.png') && !lp.endsWith('.xml') && !lp.endsWith('.ogg') && !lp.endsWith('.wav')
-					&& !lp.endsWith('.jpg') && !lp.endsWith('.jpeg')
-					&& !lp.endsWith('.mp4') && !lp.endsWith('.webm') && !lp.endsWith('.mov') && !lp.endsWith('.mkv'))
-					return false;
-				var savedTag = mapLower.get(lp);
-				if (savedTag == null) return false;
-				if (savedTag == (modePrefix + me.c + ':' + fileSize)) return true;
-				return !streamOptExtreme && (savedTag == (me.c + ':' + fileSize) || savedTag == me.c);
 			}
 			function isOptEntryValid(idx:Int, fileSize:Int):Bool
 			{
@@ -8074,6 +8118,7 @@ class OnlineModSync
 				}
 			}
 
+			var migratedOptDirty = false;
 			// whenever running isolated out of modsCache/<mod>/ and permanent copy is absent/altered/incomplete
 			// (when permanent mods/<mod>/ is 100% clean & complete, avoid duplicating it into modsCache/)
 			if (effectiveTemp && !allPermClean)
@@ -8103,7 +8148,14 @@ class OnlineModSync
 							var srcAbs = permMatchedPaths[i] != null ? permMatchedPaths[i] : (permRoot + '/' + entry.p);
 							ensureParentDir(dstAbs);
 							File.copy(srcAbs, dstAbs);
-							if (entry.c != null && entry.c.length > 0)
+							var optTag = permMatchedOptTags[i];
+							if (optTag != null && optTag.length > 0)
+							{
+								optCrcs.set(entry.p, optTag);
+								optCrcsLower.set(entry.p.toLowerCase(), optTag);
+								migratedOptDirty = true;
+							}
+							else if (entry.c != null && entry.c.length > 0)
 							{
 								var tagM = formatSyncMetaTag(dstAbs, entry.c);
 								if (tagM.length > 0) { syncMeta.set(entry.p.toLowerCase(), tagM); syncMetaDirty = true; }
@@ -8113,8 +8165,6 @@ class OnlineModSync
 					}
 				}
 			}
-
-			var migratedOptDirty = false;
 			for (i in 0...manifest.length)
 			{
 				var entry = manifest[i];
