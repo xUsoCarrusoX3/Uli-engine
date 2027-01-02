@@ -124,10 +124,10 @@ class RunTests
 			&& cnPs.indexOf('FlxG.cameras.bgColor = FlxColor.BLACK') < 0
 			&& loadNo.indexOf('vocalsOnly:Bool = false') >= 0
 			&& flua.indexOf('PlayState.instance.isNotesOnlyMode()') >= 0
-			&& om.indexOf('isNotesOnlyMode()') >= 0 && om.indexOf('matchNotesOnly') >= 0
-			&& oroom.indexOf('notesOnlyBtn') >= 0 && oroom.indexOf('online_chip_notes_only') >= 0
-			&& lan.indexOf('notesOnly:') >= 0 && srv.indexOf('"notesOnly"') >= 0,
-			'Notes Only mode: Gameplay pref, camera transparency, preload skip, Lua texture stubs, Psych/Codename & Online sync present');
+			&& om.indexOf('isNotesOnlyMode()') >= 0 && om.indexOf('matchNotesOnly = false;') >= 0
+			&& oroom.indexOf('notesOnlyBtn = null;') >= 0 && oroom.indexOf('online_chip_notes_only') < 0
+			&& lan.indexOf('notesOnly: false') >= 0 && srv.indexOf('"notesOnly"') >= 0,
+			'Notes Only mode: local Gameplay pref, camera transparency, preload skip, Lua texture stubs, Psych/Codename intact & online toggle disabled');
 
 		var ocp:String = readText('source/online/OnlineCharPreviewUtil.hx');
 		var oms:String = readText('source/online/OnlineModSync.hx');
