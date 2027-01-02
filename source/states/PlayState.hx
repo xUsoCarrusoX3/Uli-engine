@@ -918,6 +918,8 @@ class PlayState extends MusicBeatState
 	var _onlineModchartBadTimer:Float = 0;
 	var _onlineStrumsLocked:Bool = false;
 	var _onlineFairTempElevate:Bool = false;
+	var _onlineVideoScanTimer:Float = 0.0;
+	var _onlineCachedVideoCam:FlxCamera = null;
 	var _onlineCanonicalCapturedPost:Bool = false;
 	var _onlineLockAnimT:Float = 0;
 	var _lastDynOppStrum0:StrumNote = null;
@@ -1009,7 +1011,6 @@ class PlayState extends MusicBeatState
 	var _onlineFpsTimer:Float = 0;
 	var _onlineFpsSentInitial:Bool = false;
 	var _onlineSilentCountdown:Bool = false;
-	public var _onlineSuppressedIntroVideo:Bool = false;
 	var _onlineSuppressCountdownTicks:Bool = false;
 	var _onlineCountdownTicksFired:Int = 0;
 	var _onlineSpecialAnimSongPos:Map<Character, Float> = new Map();
@@ -1540,7 +1541,31 @@ class PlayState extends MusicBeatState
 		return (camFairNotes != null) ? camFairNotes : camHUD;
 	}
 
-	private function restoreLockedNoteCameras()
+	private function syncCameraDisplayOrder(cList:Array<FlxCamera>)
+	{
+		if (cList == null || camFairNotes == null) return;
+		try
+		{
+			if (FlxG.game != null && camFairNotes.flashSprite != null && FlxG.game.contains(camFairNotes.flashSprite))
+			{
+				var baseChildIdx:Int = (cList.length > 0 && cList[0] != null && cList[0].flashSprite != null && FlxG.game.contains(cList[0].flashSprite))
+					? FlxG.game.getChildIndex(cList[0].flashSprite) : 0;
+				for (ci in 0...cList.length)
+				{
+					var camObj = cList[ci];
+					if (camObj != null && camObj.flashSprite != null && FlxG.game.contains(camObj.flashSprite))
+					{
+						camObj.ID = ci;
+						var wantChild = Std.int(Math.min(FlxG.game.numChildren - 1, baseChildIdx + ci));
+						FlxG.game.setChildIndex(camObj.flashSprite, wantChild);
+					}
+				}
+			}
+		}
+		catch (_:Dynamic) {}
+	}
+
+	private function restoreLockedNoteCameras(?minAboveCam:FlxCamera = null)
 	{
 		var targetCam:FlxCamera = getLockedNoteCamera();
 		if (targetCam == null) return;
@@ -1553,7 +1578,8 @@ class PlayState extends MusicBeatState
 			camFairNotes.x = 0;
 			camFairNotes.y = 0;
 			// Guard against scripts (e.g. Bonetravaganza shaders.hx) that remove & re-add camGame/camHUD/camOther
-			// in onCreate(), leaving camFairNotes buried underneath the opaque stage camera.
+			// in onCreate(), leaving camFairNotes buried underneath the opaque stage camera, and float above
+			// active video cameras while keeping touch control cameras strictly on top.
 			var cList = FlxG.cameras.list;
 			if (cList != null)
 			{
@@ -1567,30 +1593,27 @@ class PlayState extends MusicBeatState
 						if (bi > maxBaseIdx) maxBaseIdx = bi;
 					}
 				}
+				if (minAboveCam != null && minAboveCam != camFairNotes)
+				{
+					var mi = cList.indexOf(minAboveCam);
+					if (mi > maxBaseIdx) maxBaseIdx = mi;
+				}
+				var topLimit:Int = cList.length - 1;
+				for (tc in [camHitbox, camMobile])
+				{
+					if (tc != null)
+					{
+						var ti = cList.indexOf(tc);
+						if (ti >= 0 && ti - 1 < topLimit) topLimit = ti - 1;
+					}
+				}
+				if (maxBaseIdx > topLimit) maxBaseIdx = topLimit;
 				if (fairIdx >= 0 && maxBaseIdx >= 0 && fairIdx < maxBaseIdx)
 				{
 					cList.splice(fairIdx, 1);
 					if (maxBaseIdx > cList.length) maxBaseIdx = cList.length;
 					cList.insert(maxBaseIdx, camFairNotes);
-					try
-					{
-						if (FlxG.game != null && camFairNotes.flashSprite != null && FlxG.game.contains(camFairNotes.flashSprite))
-						{
-							var baseChildIdx:Int = (cList.length > 0 && cList[0] != null && cList[0].flashSprite != null && FlxG.game.contains(cList[0].flashSprite))
-								? FlxG.game.getChildIndex(cList[0].flashSprite) : 0;
-							for (ci in 0...cList.length)
-							{
-								var camObj = cList[ci];
-								if (camObj != null && camObj.flashSprite != null && FlxG.game.contains(camObj.flashSprite))
-								{
-									camObj.ID = ci;
-									var wantChild = Std.int(Math.min(FlxG.game.numChildren - 1, baseChildIdx + ci));
-									FlxG.game.setChildIndex(camObj.flashSprite, wantChild);
-								}
-							}
-						}
-					}
-					catch (_:Dynamic) {}
+					syncCameraDisplayOrder(cList);
 				}
 			}
 		}
@@ -3035,8 +3058,11 @@ class PlayState extends MusicBeatState
 		inline function isVSliceAutoListenerBase(cls:String):Bool
 		{
 			return cls == 'Module' || cls == 'ScriptedModule'
-				|| cls == 'SongEvent' || cls == 'ScriptedSongEvent'
 				|| cls == 'NoteKind' || cls == 'ScriptedNoteKind';
+		}
+		inline function isVSliceSongEventBase(cls:String):Bool
+		{
+			return cls == 'SongEvent' || cls == 'ScriptedSongEvent';
 		}
 		inline function activateVSliceHelperAncestors(child:psychlua.HScript)
 		{
@@ -3117,8 +3143,52 @@ class PlayState extends MusicBeatState
 				}
 			}
 			backend.DebugTrace.code('VS:HELPERS', 'ok=' + _vsOkNames.length + ' fail=' + _vsFailNames.length + (_vsFailNames.length > 0 ? ' failed=[' + _vsFailNames.join(',') + ']' : '') + ' loaded=[' + _vsOkNames.join(',') + ']');
-			// Activate any helper that directly or transitively extends Module / SongEvent / NoteKind
-			// (e.g. CustomModModule extends BaseModModule extends module) or matches the active song ID
+			// Match official V-Slice SongEventRegistry.resetEvents(): only SongEvent handlers whose
+			// event ID appears in the current chart receive lifecycle callbacks (onUpdate/onStepHit/etc.).
+			// Unmatched SongEvent scripts stay passive, though handleVSliceCustomEvent can still invoke handleEvent().
+			var activeSongEventKinds:Map<String, Bool> = new Map();
+			if (backend.VSliceModCompat.activeChartEvents != null)
+			{
+				for (ev in backend.VSliceModCompat.activeChartEvents)
+				{
+					if (ev != null && ev.eventKind != null)
+					{
+						var kind:String = Std.string(ev.eventKind);
+						if (kind.length > 0) activeSongEventKinds.set(kind, true);
+					}
+				}
+			}
+			if (SONG != null && SONG.events != null)
+			{
+				for (evEntry in SONG.events)
+				{
+					if (evEntry == null || !Std.isOfType(evEntry, Array)) continue;
+					var evArr:Array<Dynamic> = cast evEntry;
+					if (evArr.length < 2 || !Std.isOfType(evArr[1], Array)) continue;
+					for (subEntry in (cast evArr[1] : Array<Dynamic>))
+					{
+						if (subEntry == null || !Std.isOfType(subEntry, Array)) continue;
+						var subArr:Array<Dynamic> = cast subEntry;
+						if (subArr.length < 1 || subArr[0] == null) continue;
+						var outerKind:String = Std.string(subArr[0]);
+						if (outerKind == 'VSliceCustomEvent')
+						{
+							if (subArr.length >= 2 && subArr[1] != null)
+							{
+								var innerKind:String = Std.string(subArr[1]);
+								if (innerKind.length > 0) activeSongEventKinds.set(innerKind, true);
+							}
+						}
+						else if (outerKind.length > 0)
+						{
+							activeSongEventKinds.set(outerKind, true);
+						}
+					}
+				}
+			}
+			// Activate any helper that directly or transitively extends Module / NoteKind
+			// (e.g. CustomModModule extends BaseModModule extends Module), extends SongEvent for an
+			// event present in this chart, or matches the active song ID.
 			var activeSongSlugForHelpers:String = (SONG != null && SONG.song != null) ? backend.VSliceModCompat.getActiveSongId(SONG.song) : null;
 			for (vh in vsliceLoadedHelpers)
 			{
@@ -3136,6 +3206,22 @@ class PlayState extends MusicBeatState
 					if (isVSliceAutoListenerBase(curExt))
 					{
 						hs.isPassiveHelperClass = false;
+						break;
+					}
+					if (isVSliceSongEventBase(curExt))
+					{
+						if (hs.scriptedIds != null)
+						{
+							for (sid in hs.scriptedIds)
+							{
+								if (sid != null && activeSongEventKinds.exists(sid))
+								{
+									hs.isPassiveHelperClass = false;
+									activateVSliceHelperAncestors(hs);
+									break;
+								}
+							}
+						}
 						break;
 					}
 					var parentHs:psychlua.HScript = vsliceHelperMap.get(curExt);
@@ -4528,11 +4614,7 @@ class PlayState extends MusicBeatState
 			if (!forMidSong && !_inEndSong) startAndEnd();
 			return null;
 		}
-		if (isOnlineMatch() && !forMidSong && !endingSong && (_inVSliceCountdownStart || startingSong || !startedCountdown))
-		{
-			_onlineSuppressedIntroVideo = true;
-			return null;
-		}
+		var isOnlineIntro:Bool = isOnlineMatch() && !forMidSong && !endingSong;
 		if (!forMidSong && endingSong && _endingVideoCutsceneFinished)
 		{
 			_endingVideoReentryBlocked = true;
@@ -4540,8 +4622,8 @@ class PlayState extends MusicBeatState
 			return null;
 		}
 		#if VIDEOS_ALLOWED
-		inCutscene = !forMidSong;
-		canPause = forMidSong || isVSliceSession();
+		inCutscene = !forMidSong && !isOnlineIntro;
+		canPause = forMidSong || isOnlineIntro || isVSliceSession();
 
 		var foundFile = false;
 		var fileName:String = Paths.video(name);
@@ -4556,6 +4638,8 @@ class PlayState extends MusicBeatState
 		if (foundFile)
 		{
 			videoCutscene = new VideoSprite(fileName, forMidSong, canSkip, loop);
+			if (isOnlineMatch() && online.OnlineManager.isFairPlayLockEnabled() && camCutscene != null)
+				videoCutscene.cameras = [camCutscene];
 			if(forMidSong && videoCutscene.videoSprite != null && videoCutscene.videoSprite.bitmap != null)
 				videoCutscene.videoSprite.bitmap.rate = playbackRate;
 
@@ -4564,17 +4648,20 @@ class PlayState extends MusicBeatState
 			{
 				function onVideoEnd()
 				{
-					if (!isDead && generatedMusic && PlayState.SONG.notes[Std.int(curStep / 16)] != null && !endingSong && !isCameraOnForcedPos
+					if (!isOnlineIntro && !isDead && generatedMusic && PlayState.SONG.notes[Std.int(curStep / 16)] != null && !endingSong && !isCameraOnForcedPos
 						&& !(backend.VSliceModCompat.isActive() && (_vsliceChartHasFocusEvents || _vsliceScriptOwnsCameraFollow)))
 					{
 						moveCameraSection();
 						FlxG.camera.snapToTarget();
 					}
 					videoCutscene = null;
+					_onlineVideoScanTimer = 0.0;
+					_onlineCachedVideoCam = null;
 					canPause = true;
 					inCutscene = false;
 					if (endingSong) _endingVideoCutsceneFinished = true;
-					startAndEnd();
+					if (!isOnlineIntro || !startedCountdown)
+						startAndEnd();
 				}
 				videoCutscene.finishCallback = onVideoEnd;
 				videoCutscene.onSkip = onVideoEnd;
@@ -4592,7 +4679,10 @@ class PlayState extends MusicBeatState
 			else add(videoCutscene);
 
 			if (playOnLoad)
+			{
 				videoCutscene.play();
+				_onlineVideoScanTimer = 0.0;
+			}
 			return videoCutscene;
 		}
 		else
@@ -4608,12 +4698,14 @@ class PlayState extends MusicBeatState
 				canPause = true;
 				inCutscene = false;
 				if (endingSong) _endingVideoCutsceneFinished = true;
-				startAndEnd();
+				if (!isOnlineIntro || !startedCountdown)
+					startAndEnd();
 			}
 		}
 		#else
 		FlxG.log.warn('Platform not supported!');
-		startAndEnd();
+		if (!isOnlineIntro || !startedCountdown)
+			startAndEnd();
 		#end
 		return null;
 	}
@@ -4823,7 +4915,6 @@ class PlayState extends MusicBeatState
 			setOnScripts('isStoryMode', false);
 		}
 		_onlineSilentCountdown = false;
-		_onlineSuppressedIntroVideo = false;
 		_onlineSuppressCountdownTicks = false;
 		_onlineCountdownTicksFired = 0;
 		var isOnlineLateJoin = isOnlineMatch() && (_onlinePendingLateSeekMs > 1200.0);
@@ -4921,10 +5012,9 @@ class PlayState extends MusicBeatState
 					onlineCdEv.cancel = function() { onlineCdEv.eventCanceled = true; onlineCdEv.cancelled = true; };
 					onlineCdEv.cancelEvent = onlineCdEv.cancel;
 					_inVSliceCountdownStart = true;
-					_onlineSuppressedIntroVideo = false;
 					callOnHScript('onCountdownStart', [onlineCdEv]);
 					_inVSliceCountdownStart = false;
-					if (onlineCdEv.eventCanceled == true && !_onlineSuppressedIntroVideo)
+					if (onlineCdEv.eventCanceled == true)
 						_onlineSilentCountdown = true;
 					backend.VSliceModCompat.applyStageZOrder(this);
 				}
@@ -5029,7 +5119,16 @@ class PlayState extends MusicBeatState
 				var antialias = (ClientPrefs.data.antialiasing && !isPixelStage);
 				var tick:Countdown = THREE;
 				var vsCd = backend.VSliceModCompat.isActive() ? backend.VSliceModCompat.getActiveCountdownConfig() : null;
-				var hideDefCd:Bool = (vsCd != null && vsCd.hideDefaultSprites) || _onlineSilentCountdown || isNotesOnlyMode();
+				var cdVidCam:FlxCamera = (isOnlineMatch() && _onlineSilentCountdown && online.OnlineManager.isFairPlayLockEnabled() && hasLocalNoteNearStart(2600.0))
+					? getHighestCoveringVideoCamera(camHUD, true) : null;
+				var showCdOverVid:Bool = (cdVidCam != null);
+				if (showCdOverVid)
+				{
+					restoreLockedNoteCameras(cdVidCam);
+					_onlineFairTempElevate = true;
+				}
+				var hideDefCd:Bool = ((vsCd != null && vsCd.hideDefaultSprites) || _onlineSilentCountdown || isNotesOnlyMode()) && !showCdOverVid;
+				var cdCamOverride:FlxCamera = showCdOverVid ? camFairNotes : null;
 				inline function playCdSound(stepIdx:Int, defaultName:String)
 				{
 					if (_onlineSilentCountdown) return;
@@ -5052,15 +5151,15 @@ class PlayState extends MusicBeatState
 						playCdSound(0, 'intro3');
 						tick = THREE;
 					case 1:
-						if (!hideDefCd) countdownReady = createCountdownSprite(introAlts[0], antialias);
+						if (!hideDefCd) countdownReady = createCountdownSprite(introAlts[0], antialias, cdCamOverride);
 						playCdSound(1, 'intro2');
 						tick = TWO;
 					case 2:
-						if (!hideDefCd) countdownSet = createCountdownSprite(introAlts[1], antialias);
+						if (!hideDefCd) countdownSet = createCountdownSprite(introAlts[1], antialias, cdCamOverride);
 						playCdSound(2, 'intro1');
 						tick = ONE;
 					case 3:
-						if (!hideDefCd) countdownGo = createCountdownSprite(introAlts[2], antialias);
+						if (!hideDefCd) countdownGo = createCountdownSprite(introAlts[2], antialias, cdCamOverride);
 						playCdSound(3, 'introGo');
 						tick = GO;
 					case 4:
@@ -5138,10 +5237,10 @@ class PlayState extends MusicBeatState
 		}
 	}
 
-	inline private function createCountdownSprite(image:String, antialias:Bool):FlxSprite
+	inline private function createCountdownSprite(image:String, antialias:Bool, ?camOverride:FlxCamera = null):FlxSprite
 	{
 		var spr = new FlxSprite().loadGraphic(Paths.image(image));
-		spr.cameras = [camHUD];
+		spr.cameras = [camOverride != null ? camOverride : camHUD];
 		spr.scrollFactor.set();
 		spr.updateHitbox();
 
@@ -10010,9 +10109,180 @@ class PlayState extends MusicBeatState
 		return false;
 	}
 
+	function isVideoSpriteActive(obj:flixel.FlxBasic):Bool
+	{
+		if (obj == null || !obj.exists || !obj.alive || !obj.visible) return false;
+		#if VIDEOS_ALLOWED
+		if (Std.isOfType(obj, objects.VideoSprite))
+		{
+			var vs:objects.VideoSprite = cast obj;
+			return vs.alpha >= 0.08;
+		}
+		if (Std.isOfType(obj, backend.CNECompact.CneVideoSprite))
+		{
+			var cv:backend.CNECompact.CneVideoSprite = cast obj;
+			if (cv.alpha < 0.08 || cv.video == null) return false;
+			var vb = cv.video.bitmap;
+			return vb != null && (vb.isPlaying || (vb.bitmapData != null && cv.video.width > 80 && cv.video.height > 80));
+		}
+		#if (hxvlc || android)
+		if (Std.isOfType(obj, backend.VideoSpriteManager))
+		{
+			var vm:backend.VideoSpriteManager = cast obj;
+			if (vm.alpha < 0.08) return false;
+			return vm.isPlaying || (vm.width > 80 && vm.height > 80);
+		}
+		if (Std.isOfType(obj, hxvlc.flixel.FlxVideoSprite))
+		{
+			var fv:hxvlc.flixel.FlxVideoSprite = cast obj;
+			if (fv.alpha < 0.08) return false;
+			var fb = fv.bitmap;
+			return fb != null && (fb.isPlaying || (fb.bitmapData != null && fv.width > 80 && fv.height > 80));
+		}
+		#end
+		#end
+		return false;
+	}
+
+	function getHighestCoveringVideoCamera(noteCam:FlxCamera, ?forceScan:Bool = false):FlxCamera
+	{
+		#if !VIDEOS_ALLOWED
+		return null;
+		#else
+		var cList = FlxG.cameras.list;
+		if (cList == null || cList.length == 0) return null;
+		var refCam:FlxCamera = (noteCam != null && noteCam != camFairNotes) ? noteCam : camHUD;
+		var noteIdx:Int = (refCam != null) ? cList.indexOf(refCam) : 0;
+		if (noteIdx < 0) noteIdx = 0;
+
+		var bestCam:FlxCamera = null;
+		var bestIdx:Int = -1;
+		inline function considerCam(cand:FlxCamera)
+		{
+			if (cand == null || !cand.exists || !cand.visible || cand.alpha < 0.08) return;
+			if (cand == camFairNotes || cand == camHitbox || cand == camMobile) return;
+			var ci:Int = cList.indexOf(cand);
+			if (ci >= noteIdx && ci > bestIdx)
+			{
+				bestIdx = ci;
+				bestCam = cand;
+			}
+		}
+
+		if (videoCutscene != null && isVideoSpriteActive(videoCutscene))
+		{
+			var vc:FlxCamera = (videoCutscene.cameras != null && videoCutscene.cameras.length > 0 && videoCutscene.cameras[0] != null)
+				? videoCutscene.cameras[0] : FlxG.camera;
+			considerCam(vc);
+		}
+
+		if (forceScan || _onlineVideoScanTimer <= 0.0)
+		{
+			_onlineVideoScanTimer = 0.08;
+			var scanBestCam:FlxCamera = null;
+			var scanBestIdx:Int = -1;
+			function scanObj(obj:flixel.FlxBasic, inheritedCam:FlxCamera, depth:Int)
+			{
+				if (obj == null || !obj.exists || !obj.alive || !obj.visible) return;
+				var objCam:FlxCamera = (obj.cameras != null && obj.cameras.length > 0 && obj.cameras[0] != null) ? obj.cameras[0] : inheritedCam;
+				if (isVideoSpriteActive(obj))
+				{
+					if (objCam != null && objCam.exists && objCam.visible && objCam.alpha >= 0.08
+						&& objCam != camFairNotes && objCam != camHitbox && objCam != camMobile)
+					{
+						var oi:Int = cList.indexOf(objCam);
+						if (oi >= noteIdx && oi > scanBestIdx)
+						{
+							scanBestIdx = oi;
+							scanBestCam = objCam;
+						}
+					}
+					return;
+				}
+				if (depth >= 2) return;
+				if (Std.isOfType(obj, flixel.group.FlxSpriteGroup))
+				{
+					var sg:flixel.group.FlxSpriteGroup = cast obj;
+					if (sg.members != null)
+						for (ch in sg.members)
+							scanObj(ch, objCam, depth + 1);
+				}
+				else if (Std.isOfType(obj, flixel.group.FlxTypedGroup))
+				{
+					var rawMembers:Dynamic = Reflect.field(obj, 'members');
+					if (rawMembers != null && Std.isOfType(rawMembers, Array))
+					{
+						var arr:Array<Dynamic> = cast rawMembers;
+						for (ch in arr)
+							if (ch != null && Std.isOfType(ch, flixel.FlxBasic))
+								scanObj(cast ch, objCam, depth + 1);
+					}
+				}
+			}
+			if (members != null)
+				for (m in members)
+					if (m != videoCutscene)
+						scanObj(m, FlxG.camera, 0);
+			_onlineCachedVideoCam = scanBestCam;
+		}
+
+		if (_onlineCachedVideoCam != null)
+			considerCam(_onlineCachedVideoCam);
+		return bestCam;
+		#end
+	}
+
+	function hasLocalNoteNearStart(lookAheadMs:Float):Bool
+	{
+		var needLocalBf:Bool = onlinePlaysAsBF();
+		if (notes != null)
+		{
+			for (n in notes.members)
+			{
+				if (n == null || !n.exists || !n.alive || n.ignoreNote || n.hitCausesMiss) continue;
+				if (n.mustPress == needLocalBf && (n.strumTime - Conductor.songPosition) <= lookAheadMs)
+					return true;
+			}
+		}
+		if (unspawnNotes != null)
+		{
+			var startLookAhead:Float = Conductor.songPosition + lookAheadMs;
+			for (un in unspawnNotes)
+			{
+				if (un == null) continue;
+				if (un.strumTime > startLookAhead) break;
+				if (un.ignoreNote || un.hitCausesMiss) continue;
+				if (un.mustPress == needLocalBf)
+					return true;
+			}
+		}
+		return false;
+	}
+
 	function restoreUnlockedNoteCamerasToHud()
 	{
 		if (camHUD == null) return;
+		if (camFairNotes != null && FlxG.cameras.list != null)
+		{
+			var cList = FlxG.cameras.list;
+			var fairIdx = cList.indexOf(camFairNotes);
+			var maxBaseIdx = -1;
+			for (bc in [camGame, camHUD, camOther])
+			{
+				if (bc != null)
+				{
+					var bi = cList.indexOf(bc);
+					if (bi > maxBaseIdx) maxBaseIdx = bi;
+				}
+			}
+			if (fairIdx >= 0 && maxBaseIdx >= 0 && fairIdx > maxBaseIdx + 1)
+			{
+				cList.splice(fairIdx, 1);
+				var insertIdx:Int = Std.int(Math.min(cList.length, maxBaseIdx + 1));
+				cList.insert(insertIdx, camFairNotes);
+				syncCameraDisplayOrder(cList);
+			}
+		}
 		if (strumLineNotes != null)
 		{
 			strumLineNotes.cameras = [camHUD];
@@ -10064,6 +10334,9 @@ class PlayState extends MusicBeatState
 		var hudTargetX:Float = (camHUD != null && Std.isOfType(camHUD, backend.WidescreenUtil.WideHudCamera)) ? 0.0 : hudOffX;
 		var minValidX:Float = isVSliceMobile() ? -hudOffX : 0.0;
 		var maxValidX:Float = isVSliceMobile() ? (hudW + hudOffX) : hudW;
+
+		if (online.OnlineManager.isFairPlayLockEnabled() && _onlineVideoScanTimer > 0.0)
+			_onlineVideoScanTimer = Math.max(0.0, _onlineVideoScanTimer - elapsed);
 
 		if (!_onlineStrumsLocked)
 		{
@@ -10220,13 +10493,16 @@ class PlayState extends MusicBeatState
 							}
 						}
 					}
+					var preVideoCam:FlxCamera = getHighestCoveringVideoCamera(camHUD);
+					var preVideoNear:Bool = (preVideoCam != null) && !custom3dActive && hasLocalNoteNearStart(2600.0);
 					var preBlackout:Bool = (camHUD != null && (!camHUD.visible || camHUD.alpha < 0.15)) || isFairPlayCamBlackedOut(camOther);
-					if (localNoteAtStart && preBlackout)
+					var preElevateCam:FlxCamera = preVideoNear ? preVideoCam : ((localNoteAtStart && preBlackout) ? camOther : null);
+					if (preElevateCam != null)
 					{
-						restoreLockedNoteCameras();
+						restoreLockedNoteCameras(preElevateCam);
 						_onlineFairTempElevate = true;
 					}
-					else if (_onlineFairTempElevate && !preBlackout)
+					else if (_onlineFairTempElevate)
 					{
 						restoreUnlockedNoteCamerasToHud();
 						_onlineFairTempElevate = false;
@@ -10297,6 +10573,11 @@ class PlayState extends MusicBeatState
 				if (!oppHasNotesSoon && !plrHasNotesSoon)
 				{
 					_onlineModchartBadTimer = 0;
+					if (_onlineFairTempElevate)
+					{
+						restoreUnlockedNoteCamerasToHud();
+						_onlineFairTempElevate = false;
+					}
 					return;
 				}
 
@@ -10321,6 +10602,8 @@ class PlayState extends MusicBeatState
 				var checkPlrActive = checkPlrSide && plrHasNotesSoon;
 
 				var otherBlackoutNow:Bool = isFairPlayCamBlackedOut(camOther);
+				var coverVideoCam:FlxCamera = getHighestCoveringVideoCamera(camHUD);
+				var videoElevateNow:Bool = (coverVideoCam != null) && (checkOppActive || checkPlrActive);
 				var oppSplit:Bool = isFairPlaySideSplit(opponentStrums, checkOppActive);
 				var plrSplit:Bool = isFairPlaySideSplit(playerStrums, checkPlrActive);
 				if (oppSplit || plrSplit)
@@ -10446,7 +10729,12 @@ class PlayState extends MusicBeatState
 				}
 				if (!_onlineStrumsLocked)
 				{
-					if (_onlineFairTempElevate && !otherBlackoutNow && (camHUD == null || (camHUD.visible && camHUD.alpha >= 0.15)))
+					if (videoElevateNow)
+					{
+						restoreLockedNoteCameras(coverVideoCam);
+						_onlineFairTempElevate = true;
+					}
+					else if (_onlineFairTempElevate && !otherBlackoutNow && (camHUD == null || (camHUD.visible && camHUD.alpha >= 0.15)))
 					{
 						restoreUnlockedNoteCamerasToHud();
 						_onlineFairTempElevate = false;
@@ -10533,7 +10821,8 @@ class PlayState extends MusicBeatState
 
 		if (!syncNotes) return;
 
-		restoreLockedNoteCameras();
+		var lockedVidCam:FlxCamera = online.OnlineManager.isFairPlayLockEnabled() ? getHighestCoveringVideoCamera(camHUD) : null;
+		restoreLockedNoteCameras(lockedVidCam);
 
 		if (notes != null)
 		{
@@ -10597,6 +10886,8 @@ class PlayState extends MusicBeatState
 		if (_onlineStrumsLocked) return;
 		_onlineStrumsLocked = true;
 		_onlineFairTempElevate = false;
+		_onlineVideoScanTimer = 0.0;
+		_onlineCachedVideoCam = null;
 		_onlineLockAnimT = 0;
 		_onlineLockStarts.clear();
 

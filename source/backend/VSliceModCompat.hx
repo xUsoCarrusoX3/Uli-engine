@@ -14923,13 +14923,6 @@ class VSliceCutscenePlayer
 			else if (ps != null && !ps._inEndSong) ps.startAndEnd();
 			return;
 		}
-		if (ps.isOnlineMatch() && !isEnding && !isMidSong && (ps._inVSliceCountdownStart || ps.startingSong || !ps.startedCountdown))
-		{
-			ps._onlineSuppressedIntroVideo = true;
-			if (queue.hasEndListeners()) queue.dispatchEnded();
-			return;
-		}
-
 		var idx:Int = 0;
 
 		function playNext():Void
@@ -14968,7 +14961,7 @@ class VSliceCutscenePlayer
 						}
 						if (queue.hasEndListeners())
 							queue.dispatchEnded();
-						else if (!isMidSong)
+						else if (!isMidSong && !(ps.isOnlineMatch() && !isEnding && ps.startedCountdown))
 							ps.startAndEnd();
 					};
 					#if VIDEOS_ALLOWED
@@ -14980,7 +14973,7 @@ class VSliceCutscenePlayer
 			}
 			if (queue.hasEndListeners())
 				queue.dispatchEnded();
-			else if (!isMidSong && !ps._inEndSong)
+			else if (!isMidSong && !ps._inEndSong && !(ps.isOnlineMatch() && !isEnding && ps.startedCountdown))
 				ps.startAndEnd();
 		}
 
