@@ -1141,7 +1141,7 @@ class LanLocalServer
 					noFail: msg.noFail != null ? (msg.noFail == true) : true,
 					allowSkins: msg.allowSkins != null ? (msg.allowSkins == true) : true,
 					disableModcharts: msg.disableModcharts == true,
-					notesOnly: msg.notesOnly == true,
+					notesOnly: false,
 					turnCountdown: (msg.turnCountdown != null) ? (msg.turnCountdown == true) : true,
 					fairPlayLock: (msg.fairPlayLock != null) ? (msg.fairPlayLock == true) : false,
 					disableShaders: OnlineManager.normalizeShadersPolicy(msg.shadersPolicy != null ? Std.string(msg.shadersPolicy) : null, msg.disableShaders == true) == 'off',
@@ -1376,7 +1376,7 @@ class LanLocalServer
 				if (msg.noFail != null) room.noFail = (msg.noFail == true);
 				if (msg.allowSkins != null) room.allowSkins = (msg.allowSkins == true);
 				if (msg.disableModcharts != null) room.disableModcharts = (msg.disableModcharts == true);
-				if (msg.notesOnly != null) room.notesOnly = (msg.notesOnly == true);
+				room.notesOnly = false;
 				if (msg.transferMode != null) room.transferMode = (Std.string(msg.transferMode) == 'direct') ? 'direct' : 'link';
 				if (msg.turnCountdown != null) room.turnCountdown = (msg.turnCountdown == true);
 				if (msg.fairPlayLock != null) room.fairPlayLock = (msg.fairPlayLock == true);

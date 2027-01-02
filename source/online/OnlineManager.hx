@@ -700,7 +700,7 @@ class OnlineManager
 				maxPlayers: maxPlayers,
 				allowSkins: allowSkins,
 				disableModcharts: disableModcharts,
-				notesOnly: backend.ClientPrefs.data.notesOnly,
+				notesOnly: false,
 				turnCountdown: backend.ClientPrefs.data.turnCountdown,
 				fairPlayLock: fairPlayLock,
 				disableShaders: effShadersPolicy == 'off',
@@ -2886,7 +2886,7 @@ class OnlineManager
 				maxPlayers: maxPlayers,
 				allowSkins: allowSkins,
 				disableModcharts: disableModcharts,
-				notesOnly: backend.ClientPrefs.data.notesOnly,
+				notesOnly: false,
 				turnCountdown: backend.ClientPrefs.data.turnCountdown,
 				fairPlayLock: fairPlayLock,
 				disableShaders: effShadersPolicy == 'off',
@@ -3155,7 +3155,7 @@ class OnlineManager
 		}
 		if (fairPlayLock != null) payload.fairPlayLock = fairPlayLock;
 		if (sideMode != null) payload.sideMode = (sideMode == 'bf' || sideMode == 'dad') ? sideMode : 'auto';
-		if (notesOnly != null) payload.notesOnly = notesOnly;
+		if (notesOnly != null) payload.notesOnly = false;
 		if (turnCountdown != null) payload.turnCountdown = turnCountdown;
 		if (transferMode != null)
 		{
@@ -4865,7 +4865,7 @@ class OnlineManager
 		matchNoFail = (data.noFail != null) ? (data.noFail == true) : true;
 		matchAllowSkins = (data.allowSkins != null) ? (data.allowSkins == true) : true;
 		matchDisableModcharts = (data.disableModcharts != null) ? (data.disableModcharts == true) : false;
-		matchNotesOnly = (data.notesOnly != null) ? (data.notesOnly == true) : (room != null && room.notesOnly == true);
+		matchNotesOnly = false;
 		matchTurnCountdown = (data.turnCountdown != null) ? (data.turnCountdown == true) : (room == null || room.turnCountdown != false);
 		matchFairPlayLock = (data.fairPlayLock != null) ? (data.fairPlayLock == true) : false;
 		var rawPol:String = (data.shadersPolicy != null) ? Std.string(data.shadersPolicy) : (room != null ? room.shadersPolicy : null);

@@ -7424,11 +7424,13 @@ class OnlineRoomState extends MusicBeatState
 
 		// clean, streamlined room settings drawer
 		var dw:Int = midW;
-		var dh = 342;
+		var dh = 324;
 		var dx:Float = midX;
 		var dy:Float = dockY - dh - 8;
 		var pad = 16;
 		var halfGap = 10;
+		var btnH = 40;
+		var rowStep = 48;
 		var colW = Std.int((dw - pad * 2 - halfGap) * 0.5);
 
 		var drBg = new FlxSprite(dx, dy);
@@ -7450,7 +7452,7 @@ class OnlineRoomState extends MusicBeatState
 
 		// row 1: win condition + custom skins
 		var r1Y:Float = dy + 48;
-		winCondBtn = new MiuixButton(dx + pad, r1Y, colW, 32, 'Win: Score', function()
+		winCondBtn = new MiuixButton(dx + pad, r1Y, colW, btnH, 'Win: Score', function()
 		{
 			var r = OnlineManager.room;
 			if (r == null) return;
@@ -7458,18 +7460,18 @@ class OnlineRoomState extends MusicBeatState
 			var next = (cur == 'score') ? 'accuracy' : (cur == 'accuracy' ? 'misses' : 'score');
 			OnlineManager.updateRoomSettings(null, null, null, null, null, null, next, null, null);
 			showNotice('Win Condition: ' + formatWinCondLabel(next), OnlineUiKit.ACCENT_CYAN);
-		}, OnlineUiKit.ACCENT_BLUE_BG, OnlineUiKit.ACCENT_BLUE, OnlineUiKit.ACCENT_BLUE_TXT, 10, 11, camUI);
+		}, OnlineUiKit.ACCENT_BLUE_BG, OnlineUiKit.ACCENT_BLUE, OnlineUiKit.ACCENT_BLUE_TXT, 12, 12, camUI);
 		settingsDrawerGroup.add(winCondBtn);
 
-		skinsAllowBtn = new MiuixButton(dx + pad + colW + halfGap, r1Y, colW, 32, 'Custom Skins: ON', function()
+		skinsAllowBtn = new MiuixButton(dx + pad + colW + halfGap, r1Y, colW, btnH, 'Custom Skins: ON', function()
 		{
 			if (OnlineManager.room != null) OnlineManager.updateRoomSettings(null, null, null, null, null, !OnlineManager.room.allowSkins);
-		}, roomInsetCol(), roomHoverCol(), OnlineUiKit.TXT_PRIMARY, 10, 11, camUI);
+		}, roomInsetCol(), roomHoverCol(), OnlineUiKit.TXT_PRIMARY, 12, 12, camUI);
 		settingsDrawerGroup.add(skinsAllowBtn);
 
 		// row 2: team mode + modcharts
-		var r2Y:Float = r1Y + 38;
-		sideModeBtn = new MiuixButton(dx + pad, r2Y, colW, 32, 'Team: Free Choice', function()
+		var r2Y:Float = r1Y + rowStep;
+		sideModeBtn = new MiuixButton(dx + pad, r2Y, colW, btnH, 'Team: Free Choice', function()
 		{
 			if (OnlineManager.room != null)
 			{
@@ -7491,10 +7493,10 @@ class OnlineRoomState extends MusicBeatState
 						showNotice('Team Mode: Free Choice — players choose their own team.', OnlineUiKit.ACCENT_CYAN);
 				}
 			}
-		}, roomInsetCol(), roomHoverCol(), OnlineUiKit.TXT_PRIMARY, 10, 11, camUI);
+		}, roomInsetCol(), roomHoverCol(), OnlineUiKit.TXT_PRIMARY, 12, 12, camUI);
 		settingsDrawerGroup.add(sideModeBtn);
 
-		modchartsBtn = new MiuixButton(dx + pad + colW + halfGap, r2Y, colW, 32, 'Modchart: Fair play', function()
+		modchartsBtn = new MiuixButton(dx + pad + colW + halfGap, r2Y, colW, btnH, 'Modchart: Fair play', function()
 		{
 			if (OnlineManager.room != null)
 			{
@@ -7524,12 +7526,12 @@ class OnlineRoomState extends MusicBeatState
 				}
 				OnlineManager.updateRoomSettings(null, null, null, null, null, null, null, nextDis, null, nextFair);
 			}
-		}, OnlineUiKit.ACCENT_GREEN_BG, OnlineUiKit.ACCENT_GREEN, OnlineUiKit.ACCENT_GREEN_TXT, 10, 11, camUI);
+		}, OnlineUiKit.ACCENT_GREEN_BG, OnlineUiKit.ACCENT_GREEN, OnlineUiKit.ACCENT_GREEN_TXT, 12, 12, camUI);
 		settingsDrawerGroup.add(modchartsBtn);
 
 		// row 3: shaders policy + stream optimization
-		var r3Y:Float = r2Y + 38;
-		shadersRuleBtn = new MiuixButton(dx + pad, r3Y, colW, 32, 'Shaders: User Choice', function()
+		var r3Y:Float = r2Y + rowStep;
+		shadersRuleBtn = new MiuixButton(dx + pad, r3Y, colW, btnH, 'Shaders: User Choice', function()
 		{
 			if (OnlineManager.room != null)
 			{
@@ -7551,10 +7553,10 @@ class OnlineRoomState extends MusicBeatState
 						showNotice('Shaders set to User Choice (each player uses their own setting).', OnlineUiKit.ACCENT_CYAN);
 				}
 			}
-		}, roomInsetCol(), roomHoverCol(), OnlineUiKit.TXT_PRIMARY, 10, 11, camUI);
+		}, roomInsetCol(), roomHoverCol(), OnlineUiKit.TXT_PRIMARY, 12, 12, camUI);
 		settingsDrawerGroup.add(shadersRuleBtn);
 
-		streamOptBtn = new MiuixButton(dx + pad + colW + halfGap, r3Y, colW, 32, tr('online_room_opt_lite', 'Stream: Fast (Lite)'), function()
+		streamOptBtn = new MiuixButton(dx + pad + colW + halfGap, r3Y, colW, btnH, tr('online_room_opt_lite', 'Stream: Fast (Lite)'), function()
 		{
 			var r = OnlineManager.room;
 			if (r == null) return;
@@ -7572,45 +7574,25 @@ class OnlineRoomState extends MusicBeatState
 			showNotice(noticeTxt, nextExt ? OnlineUiKit.ACCENT_AMBER_TXT : OnlineUiKit.ACCENT_CYAN);
 			if (OnlineManager.isSongProvider() && r.song != null && r.song.length > 0 && !r.isBaseSong && r.modFolder != null && r.modFolder.length > 0)
 				OnlineManager.selectSong(r.song, r.songPath, r.diff, r.diffList, r.modFolder, r.modTitle, r.weekName, r.syncMode, nextOpt, r.isCodename, nextExt, OnlineManager.resolveRoomVoiceTrack(r));
-		}, OnlineUiKit.ACCENT_BLUE_BG, OnlineUiKit.ACCENT_BLUE, OnlineUiKit.ACCENT_BLUE_TXT, 10, 10, camUI);
+		}, OnlineUiKit.ACCENT_BLUE_BG, OnlineUiKit.ACCENT_BLUE, OnlineUiKit.ACCENT_BLUE_TXT, 12, 11, camUI);
 		settingsDrawerGroup.add(streamOptBtn);
 
-		// row 4: sync mode (left col) + red MUTE all toggle (right col)
-		var r4Y:Float = r3Y + 38;
+		// row 4: sync mode (full width; MUTE ALL lives in the top-right popover and Notes Only is disabled online)
+		var r4Y:Float = r3Y + rowStep;
 		fairPlayBtn = null;
-		syncModeBtn = new MiuixButton(dx + pad, r4Y, colW, 32, tr('online_drawer_sync_song', 'Sync: Song Only'), function()
+		drawerMuteAllBtn = null;
+		notesOnlyBtn = null;
+		syncModeBtn = new MiuixButton(dx + pad, r4Y, dw - pad * 2, btnH, tr('online_drawer_sync_song', 'Sync: Song Only'), function()
 		{
 			var r = OnlineManager.room;
 			if (r == null) return;
 			showNotice(tr('online_notice_sync_song', 'Sync: Song Only — fast transfer of just the selected song.'), OnlineUiKit.ACCENT_CYAN);
-		}, roomInsetCol(), roomHoverCol(), OnlineUiKit.TXT_PRIMARY, 10, 11, camUI);
+		}, roomInsetCol(), roomHoverCol(), OnlineUiKit.TXT_PRIMARY, 12, 12, camUI);
 		settingsDrawerGroup.add(syncModeBtn);
 
-		drawerMuteAllBtn = new MiuixButton(dx + pad + colW + halfGap, r4Y, colW, 32, tr('online_mute_all_btn', 'MUTE ALL'), function()
-		{
-			onToggleMuteAllPressed();
-		}, 0xFFDC2626, 0xFFEF4444, 0xFFFFFFFF, 10, 11, camUI);
-		settingsDrawerGroup.add(drawerMuteAllBtn);
-
-		// row 5: notes only mode (full width after removing Transfer: Link toggle)
-		var r5Y:Float = r4Y + 38;
-		notesOnlyBtn = new MiuixButton(dx + pad, r5Y, dw - pad * 2, 32, tr('online_drawer_notes_only_off', 'Notes Only: OFF'), function()
-		{
-			if (OnlineManager.room != null)
-			{
-				var nextNotesOnly = !(OnlineManager.room.notesOnly == true);
-				OnlineManager.updateRoomSettings(null, null, null, null, null, null, null, null, null, null, null, null, null, null, nextNotesOnly);
-				showNotice(nextNotesOnly
-					? tr('online_notice_notes_only_on', 'Notes Only: ON — black background, notes, special notes & modcharts only (no stage, characters or HUD).')
-					: tr('online_notice_notes_only_off', 'Notes Only: OFF — normal stage, characters and HUD restored.'),
-					nextNotesOnly ? OnlineUiKit.ACCENT_CYAN : OnlineUiKit.TXT_PRIMARY);
-			}
-		}, roomInsetCol(), roomHoverCol(), OnlineUiKit.TXT_PRIMARY, 10, 11, camUI);
-		settingsDrawerGroup.add(notesOnlyBtn);
-
-		// row 6: live room password
-		settingsDrawerGroup.add(OnlineUiKit.makeDivider(dx + pad, r5Y + 38, dw - pad * 2, OnlineUiKit.BORDER_SUBTLE, camUI));
-		var r6LblY:Float = r5Y + 44;
+		// row 5: live room password
+		settingsDrawerGroup.add(OnlineUiKit.makeDivider(dx + pad, r4Y + 50, dw - pad * 2, OnlineUiKit.BORDER_SUBTLE, camUI));
+		var r6LblY:Float = r4Y + 58;
 		settingsDrawerGroup.add(MiuixUI.makeText(dx + pad, r6LblY, 200, 'ROOM PASSWORD', 9, OnlineUiKit.TXT_MUTED, true, LEFT, camUI));
 		roomPassStateTxt = MiuixUI.makeText(dx + dw - pad - 140, r6LblY, 140, 'OPEN', 9, OnlineUiKit.ACCENT_GREEN_TXT, true, RIGHT, camUI);
 		settingsDrawerGroup.add(roomPassStateTxt);
@@ -7630,16 +7612,16 @@ class OnlineRoomState extends MusicBeatState
 			FlxG.sound.play(Paths.sound('confirmMenu'), 0.55);
 			showNotice(nextPass.length > 0 ? 'Room password updated.' : 'Room password removed (room is open).', OnlineUiKit.ACCENT_GREEN_TXT);
 		}
-		roomPassField = OnlineUiKit.styleGameInput(new MiuixInputField(dx + pad, r6Y, passFieldW, 32, '', 'Set or change password...', 12, camUI));
+		roomPassField = OnlineUiKit.styleGameInput(new MiuixInputField(dx + pad, r6Y, passFieldW, 36, '', 'Set or change password...', 12, camUI));
 		roomPassField.maxLength = 24;
 		roomPassField.onSubmit = applyRoomPasswordNow;
 		settingsDrawerGroup.add(roomPassField);
 
-		roomPassSetBtn = OnlineUiKit.styleMiuixPrimary(new MiuixButton(dx + pad + passFieldW + 7, r6Y, passBtnW, 32, 'Save', applyRoomPasswordNow,
+		roomPassSetBtn = OnlineUiKit.styleMiuixPrimary(new MiuixButton(dx + pad + passFieldW + 7, r6Y, passBtnW, 36, 'Save', applyRoomPasswordNow,
 			OnlineUiKit.ACCENT_BLUE, OnlineUiKit.ACCENT_BLUE_HOVER, FlxColor.WHITE, 10, 11, camUI), 10);
 		settingsDrawerGroup.add(roomPassSetBtn);
 
-		roomPassClearBtn = OnlineUiKit.styleMiuixDangerSoft(new MiuixButton(dx + pad + passFieldW + passBtnW + 14, r6Y, clearBtnW, 32, 'Clear', function()
+		roomPassClearBtn = OnlineUiKit.styleMiuixDangerSoft(new MiuixButton(dx + pad + passFieldW + passBtnW + 14, r6Y, clearBtnW, 36, 'Clear', function()
 		{
 			if (OnlineManager.room == null) return;
 			if (roomPassField != null)
@@ -7655,10 +7637,10 @@ class OnlineRoomState extends MusicBeatState
 		settingsDrawerGroup.add(roomPassClearBtn);
 
 		// style all rule toggle buttons in the drawer with Miuix secondary squircle pills
-		for (btn in [winCondBtn, skinsAllowBtn, modchartsBtn, shadersRuleBtn, sideModeBtn, streamOptBtn, fairPlayBtn, syncModeBtn, notesOnlyBtn])
+		for (btn in [winCondBtn, skinsAllowBtn, modchartsBtn, shadersRuleBtn, sideModeBtn, streamOptBtn, fairPlayBtn, syncModeBtn])
 		{
 			if (btn != null)
-				OnlineUiKit.styleMiuixSecondary(btn, 10);
+				OnlineUiKit.styleMiuixSecondary(btn, 12);
 		}
 		refreshMuteAllButtons();
 
@@ -12662,7 +12644,6 @@ function spawnIsolatedLobbyChar(
 				else if (_shadersBadgeCached) chips.push({label: 'Shaders', col: mutedCol});
 				if (r.portKeys != null && r.portKeys >= 1 && r.portKeys <= 9) chips.push({label: '${r.portKeys}K', col: mutedCol});
 				if (r.overchart != null && r.overchart >= 1 && r.overchart <= 3) chips.push({label: 'OC ' + backend.OverchartUtil.getLevelLabel(r.overchart), col: mutedCol});
-				if (r.notesOnly == true) chips.push({label: tr('online_chip_notes_only', 'NOTES ONLY'), col: mutedCol});
 				chips.push({label: wcName, col: mutedCol});
 				if (!r.allowSkins) chips.push({label: 'Skins OFF', col: mutedCol});
 				if (activeSideMode == 'bf') chips.push({label: tr('online_chip_duet_right', 'Duet Right'), col: mutedCol});
