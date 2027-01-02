@@ -20520,6 +20520,16 @@ class CNECompact {
 		return CneAssets.exists(fallback) ? CneAssets.getPath(fallback) : null;
 	}
 
+	public static function resolveVoicesDiskPath(modFolder:String, songName:String, ?diff:String, ?suffix:String):String {
+		ensureModMounted(modFolder);
+		var entry = getSongEntry(modFolder, songName);
+		var rawName = (entry != null) ? entry.rawSongDir : songName;
+		var p = CnePaths.voices(rawName, diff, suffix);
+		if (CneAssets.exists(p)) return CneAssets.getPath(p);
+		var fallback = CnePaths.voices(songName, diff, suffix);
+		return CneAssets.exists(fallback) ? CneAssets.getPath(fallback) : null;
+	}
+
 	static inline function regKey(modFolder:String, songName:String):String {
 		var scope = (Mods.onlineModCacheRoot != null && Mods.onlineModCacheRoot.length > 0)
 			? ('__cache__' + Mods.onlineModCacheRoot + '::' + (Mods.onlineStrictCacheOnly ? 1 : 0) + '::')

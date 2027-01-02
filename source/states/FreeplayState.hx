@@ -1736,64 +1736,127 @@ class FreeplayState extends MusicBeatState
 				destroyFreeplayVocals();
 				if (FlxG.sound.music != null) FlxG.sound.music.volume = 0;
 
-				var songLowercase = Paths.formatToSongPath(selectedSong.songName);
-				var poop:String = Highscore.formatSong(songLowercase, curDifficulty);
-				Song.loadFromJson(poop, songLowercase);
-				if (PlayState.SONG == null)
-				{
-					FlxG.sound.play(Paths.sound('cancelMenu'));
-					return;
-				}
 				var diffName:String = Difficulty.getString(curDifficulty, false);
-				if (PlayState.SONG.needsVoices)
+				var manualInst:Sound = null;
+				if (backend.CNECompact.isActive() && backend.CNECompact.isCodenameSong(selectedSong.folder, selectedSong.songName))
 				{
-					vocals = new FlxSound();
-					try
+					var cneInstPath:String = backend.CNECompact.resolveInstDiskPath(selectedSong.folder, selectedSong.songName, diffName);
+					if (cneInstPath != null && cneInstPath.length > 0)
+						manualInst = Paths.safeSoundFromFile(cneInstPath);
+					if (manualInst == null)
 					{
-						var playerVocals:String = getVocalFromCharacter(PlayState.SONG.player1);
-						var loadedVocals = Paths.voicesForDifficulty(PlayState.SONG.song, (playerVocals != null && playerVocals.length > 0) ? playerVocals : 'Player', diffName);
-						if(loadedVocals == null) loadedVocals = Paths.voicesForDifficulty(PlayState.SONG.song, null, diffName);
-						
-						if(loadedVocals != null && loadedVocals.length > 0)
+						FlxG.sound.play(Paths.sound('cancelMenu'));
+						return;
+					}
+					var cneVoicesPath:String = backend.CNECompact.resolveVoicesDiskPath(selectedSong.folder, selectedSong.songName, diffName, '');
+					if (cneVoicesPath != null && cneVoicesPath.length > 0)
+					{
+						var vSnd:Sound = Paths.safeSoundFromFile(cneVoicesPath);
+						if (vSnd != null && vSnd.length > 0)
 						{
-							vocals.loadEmbedded(loadedVocals);
+							vocals = new FlxSound();
+							vocals.loadEmbedded(vSnd);
 							FlxG.sound.list.add(vocals);
 							vocals.persist = vocals.looped = true;
 							vocals.volume = 0.8;
 							vocals.play();
 							vocals.pause();
 						}
-						else vocals = FlxDestroyUtil.destroy(vocals);
 					}
-					catch(e:Dynamic)
+					else
 					{
-						vocals = FlxDestroyUtil.destroy(vocals);
-					}
-					
-					opponentVocals = new FlxSound();
-					try
-					{
-						var oppVocals:String = getVocalFromCharacter(PlayState.SONG.player2);
-						var loadedVocals = Paths.voicesForDifficulty(PlayState.SONG.song, (oppVocals != null && oppVocals.length > 0) ? oppVocals : 'Opponent', diffName);
-						
-						if(loadedVocals != null && loadedVocals.length > 0)
+						var pPath:String = backend.CNECompact.resolveVoicesDiskPath(selectedSong.folder, selectedSong.songName, diffName, '-Player');
+						var oPath:String = backend.CNECompact.resolveVoicesDiskPath(selectedSong.folder, selectedSong.songName, diffName, '-Opponent');
+						if (pPath != null && pPath.length > 0)
 						{
-							opponentVocals.loadEmbedded(loadedVocals);
-							FlxG.sound.list.add(opponentVocals);
-							opponentVocals.persist = opponentVocals.looped = true;
-							opponentVocals.volume = 0.8;
-							opponentVocals.play();
-							opponentVocals.pause();
+							var pSnd:Sound = Paths.safeSoundFromFile(pPath);
+							if (pSnd != null && pSnd.length > 0)
+							{
+								vocals = new FlxSound();
+								vocals.loadEmbedded(pSnd);
+								FlxG.sound.list.add(vocals);
+								vocals.persist = vocals.looped = true;
+								vocals.volume = 0.8;
+								vocals.play();
+								vocals.pause();
+							}
 						}
-						else opponentVocals = FlxDestroyUtil.destroy(opponentVocals);
-					}
-					catch(e:Dynamic)
-					{
-						opponentVocals = FlxDestroyUtil.destroy(opponentVocals);
+						if (oPath != null && oPath.length > 0)
+						{
+							var oSnd:Sound = Paths.safeSoundFromFile(oPath);
+							if (oSnd != null && oSnd.length > 0)
+							{
+								opponentVocals = new FlxSound();
+								opponentVocals.loadEmbedded(oSnd);
+								FlxG.sound.list.add(opponentVocals);
+								opponentVocals.persist = opponentVocals.looped = true;
+								opponentVocals.volume = 0.8;
+								opponentVocals.play();
+								opponentVocals.pause();
+							}
+						}
 					}
 				}
+				else
+				{
+					var songLowercase = Paths.formatToSongPath(selectedSong.songName);
+					var poop:String = Highscore.formatSong(songLowercase, curDifficulty);
+					Song.loadFromJson(poop, songLowercase);
+					if (PlayState.SONG == null)
+					{
+						FlxG.sound.play(Paths.sound('cancelMenu'));
+						return;
+					}
+					if (PlayState.SONG.needsVoices)
+					{
+						vocals = new FlxSound();
+						try
+						{
+							var playerVocals:String = getVocalFromCharacter(PlayState.SONG.player1);
+							var loadedVocals = Paths.voicesForDifficulty(PlayState.SONG.song, (playerVocals != null && playerVocals.length > 0) ? playerVocals : 'Player', diffName);
+							if(loadedVocals == null) loadedVocals = Paths.voicesForDifficulty(PlayState.SONG.song, null, diffName);
+							
+							if(loadedVocals != null && loadedVocals.length > 0)
+							{
+								vocals.loadEmbedded(loadedVocals);
+								FlxG.sound.list.add(vocals);
+								vocals.persist = vocals.looped = true;
+								vocals.volume = 0.8;
+								vocals.play();
+								vocals.pause();
+							}
+							else vocals = FlxDestroyUtil.destroy(vocals);
+						}
+						catch(e:Dynamic)
+						{
+							vocals = FlxDestroyUtil.destroy(vocals);
+						}
+						
+						opponentVocals = new FlxSound();
+						try
+						{
+							var oppVocals:String = getVocalFromCharacter(PlayState.SONG.player2);
+							var loadedVocals = Paths.voicesForDifficulty(PlayState.SONG.song, (oppVocals != null && oppVocals.length > 0) ? oppVocals : 'Opponent', diffName);
+							
+							if(loadedVocals != null && loadedVocals.length > 0)
+							{
+								opponentVocals.loadEmbedded(loadedVocals);
+								FlxG.sound.list.add(opponentVocals);
+								opponentVocals.persist = opponentVocals.looped = true;
+								opponentVocals.volume = 0.8;
+								opponentVocals.play();
+								opponentVocals.pause();
+							}
+							else opponentVocals = FlxDestroyUtil.destroy(opponentVocals);
+						}
+						catch(e:Dynamic)
+						{
+							opponentVocals = FlxDestroyUtil.destroy(opponentVocals);
+						}
+					}
 
-				var manualInst:Sound = Paths.instForDifficulty(PlayState.SONG.song, diffName);
+					manualInst = Paths.instForDifficulty(PlayState.SONG.song, diffName);
+				}
 				FlxG.sound.playMusic(manualInst, 0.8);
 				if (FlxG.sound.music != null) FlxG.sound.music.pause();
 				instPlaying = curSelected;
