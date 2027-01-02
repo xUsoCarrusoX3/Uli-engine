@@ -184,8 +184,13 @@ class OnlineCloudDrop
 	}
 
 	#if sys
-	public static function uploadBundleFile(filePath:String, ?onProgress:Float->Void, ?outMeta:{host:String, err:String}, ?excludeKeys:Array<String>, ?onlyKey:String = null):String
+	public static function uploadBundleFile(filePath:String, ?onProgress:Float->Void, ?outMeta:{host:String, err:String}, ?excludeKeys:Array<String>, ?onlyKey:String = null, ?isCancelled:Void->Bool):String
 	{
+		if (isCancelled != null && isCancelled())
+		{
+			if (outMeta != null) outMeta.err = 'cancelled';
+			return null;
+		}
 		if (filePath == null || !FileSystem.exists(filePath))
 		{
 			var missErr = 'missing bundle file';
@@ -227,6 +232,12 @@ class OnlineCloudDrop
 		{
 			for (prov in providers)
 			{
+				if (isCancelled != null && isCancelled())
+				{
+					var cErr = 'cancelled';
+					if (outMeta != null) outMeta.err = cErr;
+					return null;
+				}
 				if (onlyKey != null && onlyKey.length > 0 && prov.key != onlyKey) continue;
 				if (excludeKeys != null && excludeKeys.contains(prov.key)) continue;
 				var cooled:Bool = isHostCooledDown(prov.key);
@@ -234,13 +245,25 @@ class OnlineCloudDrop
 				if (pass == 1 && !cooled) continue;
 				var pErr = {err: ''};
 				var edgeTok:String = (prov.key == 'server_edge' && dynamicDropToken.length > 0) ? dynamicDropToken : '';
-				var url = uploadMultipartHttps(prov.host, prov.path, prov.field, filePath, monoProg, pErr, prov.extra, prov.port, edgeTok);
+				var url = uploadMultipartHttps(prov.host, prov.path, prov.field, filePath, monoProg, pErr, prov.extra, prov.port, edgeTok, isCancelled);
 				if (url != null && isAllowedDropUrl(url))
 				{
 					markHostHealthy(prov.key);
 					lastError = '';
 					if (outMeta != null) { outMeta.host = prov.host; outMeta.err = errBuf.join('; '); }
 					return url;
+				}
+				var cancelledNow = (isCancelled != null && isCancelled()) || pErr.err == 'cancelled';
+				var isLocalErr = (pErr.err == 'empty part file'
+					|| pErr.err == 'missing bundle file'
+					|| pErr.err.indexOf('file_open') >= 0);
+				if (cancelledNow || isLocalErr)
+				{
+					if (pErr.err.length > 0) errBuf.push('${prov.key}: ' + pErr.err);
+					var localFinal = errBuf.length > 0 ? errBuf.join(' | ') : (cancelledNow ? 'cancelled' : 'local file error');
+					if (!cancelledNow) lastError = localFinal;
+					if (outMeta != null) outMeta.err = localFinal;
+					return null;
 				}
 				markHostFailed(prov.key);
 				if (pErr.err.length > 0) errBuf.push('${prov.key}: ' + pErr.err);
@@ -550,12 +573,22 @@ class OnlineCloudDrop
 		return false;
 	}
 
-	static function uploadMultipartHttps(host:String, path:String, fieldName:String, filePath:String, ?onProgress:Float->Void, ?outErr:{err:String}, ?extraFields:Map<String, String>, ?port:Int = 443, ?dropToken:String = ''):String
+	static function uploadMultipartHttps(host:String, path:String, fieldName:String, filePath:String, ?onProgress:Float->Void, ?outErr:{err:String}, ?extraFields:Map<String, String>, ?port:Int = 443, ?dropToken:String = '', ?isCancelled:Void->Bool):String
 	{
 		var sock:SslSocket = null;
 		var inp:sys.io.FileInput = null;
 		try
 		{
+			if (isCancelled != null && isCancelled())
+			{
+				if (outErr != null) outErr.err = 'cancelled';
+				return null;
+			}
+			if (!FileSystem.exists(filePath))
+			{
+				if (outErr != null) outErr.err = 'missing bundle file';
+				return null;
+			}
 			var fileSize:Int = FileSystem.stat(filePath).size;
 			if (fileSize <= 0)
 			{
@@ -613,6 +646,15 @@ class OnlineCloudDrop
 			var lastCbBytes = 0;
 			while (sent < fileSize)
 			{
+				if (isCancelled != null && isCancelled())
+				{
+					try { inp.close(); } catch (_:Dynamic) {}
+					inp = null;
+					try { sock.close(); } catch (_:Dynamic) {}
+					sock = null;
+					if (outErr != null) outErr.err = 'cancelled';
+					return null;
+				}
 				var toRead = Std.int(Math.min(buf.length, fileSize - sent));
 				var n = 0;
 				try { n = inp.readBytes(buf, 0, toRead); } catch (_:haxe.io.Eof) { break; }

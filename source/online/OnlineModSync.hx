@@ -4493,13 +4493,62 @@ class OnlineModSync
 			if (ext != '.ogg' && audioOggBases.exists(al.substr(0, al.length - ext.length))) continue;
 			if (base.indexOf('_old') >= 0 || base.endsWith('-old')) continue;
 
-			var belongsOtherVar = false;
-			for (ov in knownOtherVars)
+			// Never let a song variation name that matches an active vocal token
+			// (e.g. songVariations includes "vamp" while opponentVocals is ["vamp"]) strip the vocal track.
+			var isExactWantedVoice = false;
+			if (base.startsWith('voices-'))
 			{
-				if (ov.length > 0 && (base.endsWith('-' + ov) || base.indexOf('-' + ov + '-') >= 0))
+				var vBody = base.substr(7);
+				for (wt in wantedVocalTokens)
 				{
-					belongsOtherVar = true;
-					break;
+					if (wt == null || wt.length == 0) continue;
+					var wtBase = wt.indexOf('-') > 0 ? wt.substr(0, wt.indexOf('-')) : wt;
+					if (activeVar.length > 0 && (vBody == (wt + '-' + activeVar) || vBody == (wtBase + '-' + activeVar)))
+					{
+						isExactWantedVoice = true;
+						break;
+					}
+					if (wantedInstSuffix.length > 0 && (vBody == (wt + '-' + wantedInstSuffix) || vBody == (wtBase + '-' + wantedInstSuffix)))
+					{
+						isExactWantedVoice = true;
+						break;
+					}
+					if (vBody == wt || vBody == wtBase)
+					{
+						if (activeVar.length == 0)
+						{
+							isExactWantedVoice = true;
+							break;
+						}
+						var hasVarVoice = false;
+						for (c2 in songAudioCandidates)
+						{
+							var l2 = c2.toLowerCase();
+							if (l2.endsWith('/voices-' + wt + '-' + activeVar + '.ogg') || l2.endsWith('/voices-' + wtBase + '-' + activeVar + '.ogg'))
+							{
+								hasVarVoice = true;
+								break;
+							}
+						}
+						if (!hasVarVoice)
+						{
+							isExactWantedVoice = true;
+							break;
+						}
+					}
+				}
+			}
+
+			var belongsOtherVar = false;
+			if (!isExactWantedVoice)
+			{
+				for (ov in knownOtherVars)
+				{
+					if (ov.length > 0 && (base.endsWith('-' + ov) || base.indexOf('-' + ov + '-') >= 0))
+					{
+						belongsOtherVar = true;
+						break;
+					}
 				}
 			}
 			if (belongsOtherVar) continue;

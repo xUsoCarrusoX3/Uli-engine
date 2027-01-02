@@ -3367,6 +3367,9 @@ class OnlineManager
 		{
 			_autoResyncAttempts = 0;
 			_syncRetryUiNotified = false;
+			#if sys
+			_guestRetryAttempts = 0;
+			#end
 		}
 		var myEpoch:Int = ++_manifestEpoch;
 		_diffInFlight = false;
@@ -3374,7 +3377,6 @@ class OnlineManager
 
 		#if sys
 		_p2pRetryCount = 0;
-		_guestRetryAttempts = 0;
 		_p2pRetryEpoch++;
 		_guestRetryEpoch++;
 		OnlineModSync.cancelAll();
@@ -8124,7 +8126,7 @@ class OnlineManager
 								partDoneBytes[job.idx] = frac * job.size;
 							updateHostDropUi(false);
 							uploadLock.release();
-						}, meta, exList, onlyKey);
+						}, meta, exList, onlyKey, function() return isCloudDropCancelled(tid));
 						try { if (sys.FileSystem.exists(job.path)) sys.FileSystem.deleteFile(job.path); } catch (_:Dynamic) {}
 
 						var pSec = Math.max(0.05, Sys.time() - pStart);
@@ -8134,9 +8136,13 @@ class OnlineManager
 						if (u == null || u.length == 0)
 						{
 							uploadFailed = true;
-							uploadErrDetail = meta.err.length > 0 ? meta.err : OnlineCloudDrop.lastError;
-							if (!silent)
-								OnlineModSync.addTransferLog('Cloud Drop subida Parte ${job.idx + 1} fallo: $uploadErrDetail', true);
+							var cancelledNow = isCloudDropCancelled(tid) || meta.err == 'cancelled';
+							if (!cancelledNow)
+							{
+								uploadErrDetail = meta.err.length > 0 ? meta.err : OnlineCloudDrop.lastError;
+								if (!silent)
+									OnlineModSync.addTransferLog('Cloud Drop subida Parte ${job.idx + 1} fallo: $uploadErrDetail', true);
+							}
 							uploadWorkersRunning--;
 							uploadLock.release();
 							return;
@@ -8200,6 +8206,19 @@ class OnlineManager
 
 		function cleanupParts()
 		{
+			uploadLock.acquire();
+			uploadFailed = true;
+			uploadQueue = [];
+			uploadLock.release();
+			var waitUntil = Sys.time() + 2.0;
+			while (Sys.time() < waitUntil)
+			{
+				uploadLock.acquire();
+				var active = uploadWorkersRunning;
+				uploadLock.release();
+				if (active <= 0) break;
+				Sys.sleep(0.02);
+			}
 			if (curOut != null) { try { curOut.close(); } catch (_:Dynamic) {} curOut = null; }
 			for (p in partPaths)
 			{

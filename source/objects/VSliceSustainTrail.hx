@@ -952,16 +952,38 @@ class VSliceSustainTrail extends FlxSprite
 		{
 			if (!camera.visible || !camera.exists) continue;
 			getScreenPosition(_point, camera).subtract(offset.x, offset.y);
-			if (FlxG.renderTile && camera.zoom < 1.0)
+			var zoomOutTile:Bool = (FlxG.renderTile && camera.zoom < 1.0);
+			var bx:Float = zoomOutTile ? Math.min(0.0, camera.viewMarginX) : 0.0;
+			var by:Float = zoomOutTile ? Math.min(0.0, camera.viewMarginY) : 0.0;
+			var bw:Float = zoomOutTile ? Math.max(camera.width, camera.viewWidth) : camera.width;
+			var bh:Float = zoomOutTile ? Math.max(camera.height, camera.viewHeight) : camera.height;
+			// Pre-cull off-screen trails before calling FlxDrawTrianglesItem.addTriangles:
+			// in Flixel 5.6.1, addTriangles splices culled vertices while still appending
+			// transform.alphaMultiplier into `alphas`, bleeding opponent middleScroll alpha
+			// (0.35) onto subsequent player sustain trails.
+			var vLen:Int = vertices.length;
+			var minX:Float = _point.x + vertices[0];
+			var maxX:Float = minX;
+			var minY:Float = _point.y + vertices[1];
+			var maxY:Float = minY;
+			var vi:Int = 2;
+			while (vi < vLen)
+			{
+				var vx:Float = _point.x + vertices[vi];
+				var vy:Float = _point.y + vertices[vi + 1];
+				if (vx < minX) minX = vx;
+				else if (vx > maxX) maxX = vx;
+				if (vy < minY) minY = vy;
+				else if (vy > maxY) maxY = vy;
+				vi += 2;
+			}
+			if (maxX <= bx + 0.01 || minX >= bx + bw - 0.01 || maxY <= by + 0.01 || minY >= by + bh - 0.01)
+				continue;
+			if (zoomOutTile)
 			{
 				// FlxCamera.drawTriangles uses (0, 0, width, height) for culling even when zoomed out (< 1.0)
 				// which wrongly culls camGame trails on mods with zoomed-out stages like silly billy
-				camera._bounds.set(
-					Math.min(0.0, camera.viewMarginX),
-					Math.min(0.0, camera.viewMarginY),
-					Math.max(camera.width, camera.viewWidth),
-					Math.max(camera.height, camera.viewHeight)
-				);
+				camera._bounds.set(bx, by, bw, bh);
 				var isColored:Bool = (colorTransform != null && colorTransform.hasRGBMultipliers());
 				var hasColorOffsets:Bool = (colorTransform != null && colorTransform.hasRGBAOffsets());
 				var drawItem = camera.startTrianglesBatch(graphic, antialiasing, isColored, blend, hasColorOffsets, shader);
