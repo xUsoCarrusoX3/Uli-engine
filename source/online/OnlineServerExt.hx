@@ -134,7 +134,9 @@ class OnlineServerExt
 
 	public static function resolveAvatarPath(u:String, h:String, pending:Bool):String
 	{
-		return null;
+		if (pending)
+			return '/api/avatar/' + StringTools.urlEncode(u) + '?pending=1&token=' + StringTools.urlEncode(backend.ClientPrefs.data.onlineAuthToken != null ? backend.ClientPrefs.data.onlineAuthToken : '') + '&v=' + StringTools.urlEncode(h);
+		return '/api/avatar/' + StringTools.urlEncode(u) + '?v=' + StringTools.urlEncode(h);
 	}
 
 	public static function onNetMetric(ev:String, ?opts:Dynamic) {}

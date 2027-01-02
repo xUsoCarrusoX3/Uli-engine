@@ -189,6 +189,7 @@ class OnlineModSync
 	static var _cachedBaseStageJsons:Map<String, String> = new Map();
 
 	static var _activeDownloadId:String = '';
+	static var _downloadAcceptedSrcTid:String = '';
 	static var _downloadModFolder:String = '';
 	static var _downloadDestRoot:String = '';
 	static var _downloadIsTempCache:Bool = false;
@@ -8484,6 +8485,7 @@ class OnlineModSync
 			_dlQueue = [];
 		_dlQueueBytes = 0;
 		_activeDownloadId = '';
+		_downloadAcceptedSrcTid = '';
 		_dlMutex.release();
 		if (hadWorker) _dlLock.release();
 
@@ -8541,6 +8543,7 @@ class OnlineModSync
 				_dlQueue = [];
 			_dlQueueBytes = 0;
 			_activeDownloadId = '';
+			_downloadAcceptedSrcTid = '';
 		}
 		var noDl = (_activeDownloadId.length == 0);
 		_dlMutex.release();
@@ -9532,6 +9535,7 @@ class OnlineModSync
 		_dlQueue = [{kind: 2, gen: _dlGen, data: null, tid: '', sendAck: null, onAllComplete: null}];
 		_dlQueueBytes = 0;
 		_activeDownloadId = transferId;
+		_downloadAcceptedSrcTid = '';
 		_downloadModFolder = sanitizeModFolder(modFolder);
 		_downloadIsTempCache = isTemporaryCache;
 		_downloadIsOptimized = streamOptimized;
@@ -9632,13 +9636,37 @@ class OnlineModSync
 		if (pushed) _dlLock.release();
 	}
 
+	public static function setAcceptedDownloadSrcTid(transferId:String, srcTid:String):Void
+	{
+		if (transferId == null || srcTid == null) return;
+		var cleanSrc = srcTid.trim();
+		if (cleanSrc.length == 0) return;
+		_dlMutex.acquire();
+		if (transferId == _activeDownloadId)
+			_downloadAcceptedSrcTid = cleanSrc;
+		_dlMutex.release();
+	}
+
+	static function matchesActiveDownloadTid(pktTid:String):String
+	{
+		if (pktTid == null || pktTid.length == 0 || _downloadDestRoot.length == 0) return '';
+		_dlMutex.acquire();
+		var curActive = _activeDownloadId;
+		var curSrc = _downloadAcceptedSrcTid;
+		_dlMutex.release();
+		if (curActive.length == 0) return '';
+		if (pktTid == curActive || (curSrc.length > 0 && pktTid == curSrc)) return curActive;
+		return '';
+	}
+
 	static function processGuestBinaryBundleOnWorker(data:Bytes, sendAckFn:String->Int->Int->Int->Void, onAllComplete:String->Void)
 	{
 		if (data == null || data.length < 8 || data.get(0) != MAGIC_MOD_BUNDLE) return;
 		var tidLen:Int = data.get(1);
 		if (tidLen <= 0 || 2 + tidLen + 5 > data.length) return;
 		var tid:String = data.getString(2, tidLen);
-		if (tid != _activeDownloadId || _downloadDestRoot.length == 0) return;
+		var effTid:String = matchesActiveDownloadTid(tid);
+		if (effTid.length == 0) return;
 
 		var p:Int = 2 + tidLen;
 		var seq:Int = readU32BE(data, p); p += 4;
@@ -9815,14 +9843,14 @@ class OnlineModSync
 		_downloadLastAckStamp = nowT;
 		if (sendAckFn != null)
 		{
-			var ackTid = tid;
+			var ackTid = effTid;
 			var ackSeq = seq;
 			var ackBytes = _downloadBytesDone;
 			var ackPct = pct;
 			OnlineManager.runOnMain(function() sendAckFn(ackTid, ackSeq, ackBytes, ackPct));
 		}
 		if (allFilesDoneNow)
-			finishGuestDownload(tid, onAllComplete);
+			finishGuestDownload(effTid, onAllComplete);
 	}
 
 	static function processGuestBinaryChunkOnWorker(data:Bytes, sendAckFn:String->Int->Int->Int->Void, onAllComplete:String->Void)
@@ -9837,7 +9865,8 @@ class OnlineModSync
 		var tidLen:Int = data.get(1);
 		if (tidLen <= 0 || 2 + tidLen + 17 > data.length) return;
 		var tid:String = data.getString(2, tidLen);
-		if (tid != _activeDownloadId || _downloadDestRoot.length == 0) return;
+		var effTid:String = matchesActiveDownloadTid(tid);
+		if (effTid.length == 0) return;
 
 		var p:Int = 2 + tidLen;
 		var seq:Int = readU32BE(data, p); p += 4;
@@ -10038,7 +10067,7 @@ class OnlineModSync
 				_downloadLastAckStamp = nowAckT;
 				if (sendAckFn != null)
 				{
-					var ackTid = tid;
+					var ackTid = effTid;
 					var ackSeq = seq;
 					var ackBytes = _downloadBytesDone;
 					var ackPct = pct;
@@ -10047,7 +10076,7 @@ class OnlineModSync
 			}
 
 			if (allFilesDoneNow)
-				finishGuestDownload(tid, onAllComplete);
+				finishGuestDownload(effTid, onAllComplete);
 		}
 		catch (e:Dynamic)
 		{
@@ -10103,7 +10132,7 @@ class OnlineModSync
 		lastDownloadSampleMissing = remSamples.join(', ');
 
 		_dlMutex.acquire();
-		if (_activeDownloadId == tid) _activeDownloadId = '';
+		if (_activeDownloadId == tid) { _activeDownloadId = ''; _downloadAcceptedSrcTid = ''; }
 		_dlMutex.release();
 		_downloadExpectedIndices.clear();
 		_downloadManifest = [];

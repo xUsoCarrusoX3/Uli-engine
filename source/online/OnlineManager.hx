@@ -824,6 +824,9 @@ class OnlineManager
 	static var _lastCancelledPrompt:PendingModPrompt = null;
 	#if sys
 	static var _hostDropMeta:Map<String, {modF:String, manifest:Array<OnlineModSync.ModManifestEntry>, files:Array<Int>, streamOpt:Bool, streamExt:Bool, silent:Bool, retries:Int, excluded:Array<String>}> = new Map();
+	static var _hostDropUrlCache:Map<String, {srcTid:String, urls:Array<String>, totalParts:Int, createdAt:Float}> = new Map();
+	static var _hostDropCachedKeyByTid:Map<String, String> = new Map();
+	static var _dropUsedSrcTid:Map<String, Bool> = new Map();
 	#end
 
 	#if sys
@@ -3440,7 +3443,7 @@ class OnlineManager
 								missingFiles: diffRes.missing.length,
 								missingBytes: diffRes.missingBytes
 							});
-							sendJson({t: 'modRequest', files: diffRes.missing});
+							sendJson({t: 'modRequest', files: diffRes.missing, dropReuse: true});
 							if (onRoomUpdated != null) onRoomUpdated();
 						}
 						catch (e:Dynamic)
@@ -4014,7 +4017,7 @@ class OnlineManager
 					missingFiles: autoPrompt.missingIndices.length,
 					missingBytes: autoPrompt.missingBytes
 				});
-				sendJson({t: 'modRequest', files: autoPrompt.missingIndices});
+				sendJson({t: 'modRequest', files: autoPrompt.missingIndices, dropReuse: true});
 				if (onModPromptChanged != null) onModPromptChanged();
 			});
 		};
@@ -4122,7 +4125,7 @@ class OnlineManager
 		_lastRequestedIsOpt = prompt.streamOptimized;
 		pendingModPrompt = null;
 		if (onModPromptChanged != null) onModPromptChanged();
-		sendJson({t: 'modRequest', files: prompt.missingIndices});
+		sendJson({t: 'modRequest', files: prompt.missingIndices, dropReuse: true});
 	}
 
 	public static function triggerDirectFallbackFromMirror(?reason:String = '')
@@ -6120,6 +6123,7 @@ class OnlineManager
 				var streamOpt = msg.streamOptimized == true;
 				var streamExt:Bool = streamOpt && ((msg.streamOptExtreme != null) ? (msg.streamOptExtreme == true) : isStreamOptExtreme());
 				var forceStore:Bool = (msg.forceStore == true);
+				var dropReuse:Bool = (msg.dropReuse == true);
 				var preferCacheSeed:Bool = isGuestSeed && ((Std.string(msg.syncMode) == 'song') || (_lastGuestDiffMeta != null && _lastGuestDiffMeta.isTemp));
 				var files:Array<Int> = [];
 				if (Std.isOfType(msg.files, Array))
@@ -6400,7 +6404,7 @@ class OnlineManager
 						if (!isGuestSeed && serverTransferPolicy == 'edge_only')
 						{
 							OnlineModSync.addTransferLog('[NetPolicy] Enrutando envio solo por edge (${OnlineCloudDrop.dynamicDropMode}) -> ${OnlineCloudDrop.dynamicRelayUrl}');
-							startHostCloudDropFallback(tid, modF, manifestSnap, filesSnap, streamOpt, streamExt, isSilent, null, 0, 'server_edge', null, forceStore);
+							startHostCloudDropFallback(tid, modF, manifestSnap, filesSnap, streamOpt, streamExt, isSilent, null, 0, 'server_edge', null, forceStore, dropReuse);
 						}
 						else if (!isGuestSeed && serverTransferPolicy == 'edge_first' && OnlineCloudDrop.dynamicRelayUrl.length > 0 && !OnlineCloudDrop.isHostCooledDown('server_edge'))
 						{
@@ -6408,7 +6412,7 @@ class OnlineManager
 							startHostCloudDropFallback(tid, modF, manifestSnap, filesSnap, streamOpt, streamExt, isSilent, null, 0, 'server_edge', function()
 							{
 								runHostP2P();
-							}, forceStore);
+							}, forceStore, dropReuse);
 						}
 						else
 						{
@@ -6599,6 +6603,12 @@ class OnlineManager
 				}
 				else if (tid.length > 0 && OnlineCloudDrop.isAllowedDropUrl(dropUrl))
 				{
+					var srcTid:String = msg.srcTid != null ? Std.string(msg.srcTid).trim() : '';
+					if (srcTid.length > 0)
+					{
+						_dropUsedSrcTid.set(tid, true);
+						OnlineModSync.setAcceptedDownloadSrcTid(tid, srcTid);
+					}
 					if (_guestDeferredP2PTid == tid) _guestDeferredP2PTid = '';
 					_cloudDropWatchdogGraceUntil = (localMonotonicMs() / 1000.0) + Math.max(60.0, OnlineCloudDrop.dynamicTimeoutSec);
 					OnlineP2PTransfer.cancelSession(tid);
@@ -6766,6 +6776,16 @@ class OnlineManager
 				if (cancelReason.startsWith('drop_failed') && isSongProvider() && connected && room != null && _hostDropMeta.exists(tid))
 				{
 					var dMeta = _hostDropMeta.get(tid);
+					var wasCachedKey:String = _hostDropCachedKeyByTid.exists(tid) ? _hostDropCachedKeyByTid.get(tid) : '';
+					if (wasCachedKey.length > 0)
+					{
+						_hostDropCachedKeyByTid.remove(tid);
+						_hostDropUrlCache.remove(wasCachedKey);
+						OnlineModSync.addTransferLog('[Net] Cloud Drop cache expirado — re-subiendo paquete ($tid)...');
+						startHostCloudDropFallback(tid, dMeta.modF, dMeta.manifest, dMeta.files, dMeta.streamOpt, dMeta.streamExt, dMeta.silent, dMeta.excluded, dMeta.retries, 'server_edge', null, false, false);
+						if (onRoomUpdated != null) onRoomUpdated();
+						return;
+					}
 					var parts = cancelReason.split(':');
 					var failedHost = (parts.length > 1) ? parts[1].trim() : '';
 					if (failedHost.length > 0)
@@ -6783,7 +6803,7 @@ class OnlineManager
 						return;
 					}
 				}
-				if (tid.length > 0) { _hostDropMeta.remove(tid); if (_guestDeferredP2PTid == tid) _guestDeferredP2PTid = ''; } else { _hostDropMeta.clear(); _guestDeferredP2PTid = ''; }
+				if (tid.length > 0) { _hostDropMeta.remove(tid); _hostDropCachedKeyByTid.remove(tid); _dropUsedSrcTid.remove(tid); if (_guestDeferredP2PTid == tid) _guestDeferredP2PTid = ''; } else { _hostDropMeta.clear(); _hostDropCachedKeyByTid.clear(); _guestDeferredP2PTid = ''; }
 				if (cancelReason == 'p2p_link_fallback' && connected && room != null && !isSongProvider() && _lastCancelledPrompt != null && !inMatch)
 				{
 					var fbPrompt = _lastCancelledPrompt;
@@ -6840,7 +6860,7 @@ class OnlineManager
 										missingBytes: diffRes.missingBytes
 									});
 								}
-								sendJson({t: 'modRequest', files: diffRes.missing});
+								sendJson({t: 'modRequest', files: diffRes.missing, dropReuse: true});
 								if (onRoomUpdated != null) onRoomUpdated();
 							}, meta.streamExt, currentMatchMirrorUrl);
 						});
@@ -7355,7 +7375,7 @@ class OnlineManager
 				_lastRequestedIsTemp = effTemp;
 				_lastRequestedIsOpt = streamOpt;
 				pendingModPrompt = null;
-				sendJson({t: 'modRequest', files: diffRes.missing});
+				sendJson({t: 'modRequest', files: diffRes.missing, dropReuse: true});
 			}
 			else
 			{
@@ -7400,7 +7420,7 @@ class OnlineManager
 					missingFiles: diffRes.missing.length,
 					missingBytes: diffRes.missingBytes
 				});
-				sendJson({t: 'modRequest', files: diffRes.missing});
+				sendJson({t: 'modRequest', files: diffRes.missing, dropReuse: true});
 				if (!inMatch && !isBase && mirrorUrl.length > 0 && room != null)
 				{
 					var fmKey = room.id + '|' + modFolder + '|' + mirrorUrl;
@@ -7604,6 +7624,9 @@ class OnlineManager
 			_dropDlQueue = [];
 			_cloudDropWatchdogGraceUntil = 0.0;
 			_hostDropMeta.clear();
+			_hostDropCachedKeyByTid.clear();
+			_hostDropUrlCache.clear();
+			_dropUsedSrcTid.clear();
 		}
 		_dropDlMutex.release();
 	}
@@ -7849,9 +7872,29 @@ class OnlineManager
 								song: room != null ? room.song : '',
 								reason: '$pLabel: $errDetail'
 							});
+							var wasCachedSrc = _dropUsedSrcTid.exists(failedTid);
+							_dropUsedSrcTid.remove(failedTid);
 							var reasonTag = (failedHost.length > 0) ? ('drop_failed:' + failedHost) : 'drop_failed';
 							if (connected) sendJson({t: 'modCancel', transferId: failedTid, reason: reasonTag});
-							pushLocalSystemChat('[Net] Cloud Drop fallo ($pLabel): $errDetail');
+							if (wasCachedSrc && connected && room != null && !isSongProvider() && _lastRequestedIndices != null && _lastRequestedIndices.length > 0)
+							{
+								var retryFiles = _lastRequestedIndices.copy();
+								var myEpoch = _manifestEpoch;
+								OnlineModSync.addTransferLog('[Net] Cloud Drop cache expirado en descarga — solicitando paquete fresco...');
+								sys.thread.Thread.create(function()
+								{
+									Sys.sleep(0.3);
+									runOnMain(function()
+									{
+										if (myEpoch == _manifestEpoch && connected && room != null && !isSongProvider() && !inMatch)
+											sendJson({t: 'modRequest', files: retryFiles, dropReuse: false});
+									});
+								});
+							}
+							else
+							{
+								pushLocalSystemChat('[Net] Cloud Drop fallo ($pLabel): $errDetail');
+							}
 							if (onRoomUpdated != null) onRoomUpdated();
 						});
 					}
@@ -7971,6 +8014,55 @@ class OnlineManager
 			OnlineP2PTransfer.onPeerEndpoints(tid, initialPeerEps);
 	}
 
+	static function buildHostDropCacheKey(modF:String, manifestSnap:Array<OnlineModSync.ModManifestEntry>, filesSnap:Array<Int>, streamOpt:Bool, streamExt:Bool):String
+	{
+		if (manifestSnap == null || filesSnap == null || filesSnap.length == 0) return '';
+		var sorted = filesSnap.copy();
+		sorted.sort(function(a, b) return a - b);
+		var sb = new StringBuf();
+		sb.add(modF != null ? modF : '');
+		sb.add('|');
+		sb.add(streamOpt ? '1' : '0');
+		sb.add(streamExt ? '1' : '0');
+		sb.add('|');
+		sb.add(OnlineCloudDrop.dynamicPartBytes);
+		sb.add('|');
+		sb.add(OnlineCloudDrop.dynamicCompress ? '1' : '0');
+		sb.add('|');
+		sb.add(OnlineCloudDrop.getRelayOrigin());
+		for (fi in sorted)
+		{
+			if (fi >= 0 && fi < manifestSnap.length && manifestSnap[fi] != null)
+			{
+				var me = manifestSnap[fi];
+				sb.add(';');
+				sb.add(fi);
+				sb.add(':');
+				sb.add(me.p);
+				sb.add(':');
+				sb.add(me.s);
+				sb.add(':');
+				sb.add(me.c != null ? me.c : '');
+			}
+		}
+		return haxe.crypto.Sha256.encode(sb.toString());
+	}
+
+	static function storeHostDropUrlCache(key:String, srcTid:String, urls:Array<String>, totalParts:Int):Void
+	{
+		if (key == null || key.length == 0 || srcTid == null || srcTid.length == 0 || urls == null || totalParts <= 0 || urls.length != totalParts) return;
+		_hostDropUrlCache.set(key, {srcTid: srcTid, urls: urls.copy(), totalParts: totalParts, createdAt: Sys.time()});
+		var count = 0;
+		var oldestKey = '';
+		var oldestAt = Math.POSITIVE_INFINITY;
+		for (k => v in _hostDropUrlCache)
+		{
+			count++;
+			if (v.createdAt < oldestAt) { oldestAt = v.createdAt; oldestKey = k; }
+		}
+		if (count > 32 && oldestKey.length > 0) _hostDropUrlCache.remove(oldestKey);
+	}
+
 	static function startHostCloudDropFallback(
 		tid:String,
 		modF:String,
@@ -7983,7 +8075,8 @@ class OnlineManager
 		retryNum:Int = 0,
 		?onlyKey:String = null,
 		?onEdgeOnlyFail:Void->Void = null,
-		forceStore:Bool = false
+		forceStore:Bool = false,
+		dropReuse:Bool = false
 	)
 	{
 		_dropDlMutex.acquire();
@@ -8021,6 +8114,8 @@ class OnlineManager
 			return;
 		}
 		var exList:Array<String> = (excludeHosts != null) ? excludeHosts.copy() : [];
+		var dropCacheKey:String = (onlyKey == 'server_edge' && !forceStore && exList.length == 0)
+			? buildHostDropCacheKey(modF, manifestSnap, filesSnap, streamOpt, streamExt) : '';
 		_hostDropMeta.set(tid, {
 			modF: modF,
 			manifest: manifestSnap,
@@ -8031,6 +8126,39 @@ class OnlineManager
 			retries: retryNum,
 			excluded: exList
 		});
+		if (dropReuse && dropCacheKey.length > 0 && _hostDropUrlCache.exists(dropCacheKey))
+		{
+			var cachedDrop = _hostDropUrlCache.get(dropCacheKey);
+			if (cachedDrop != null && (Sys.time() - cachedDrop.createdAt) < 1800.0 && cachedDrop.urls != null && cachedDrop.urls.length == cachedDrop.totalParts && cachedDrop.totalParts > 0)
+			{
+				_hostDropCachedKeyByTid.set(tid, dropCacheKey);
+				if (!silent)
+					OnlineModSync.addTransferLog('[Net] Cloud Drop cache HIT (${cachedDrop.totalParts} partes, src=${cachedDrop.srcTid}, 0 B re-subidos)');
+				var reuseUrls = cachedDrop.urls.copy();
+				var reuseSrc = cachedDrop.srcTid;
+				var reuseTot = cachedDrop.totalParts;
+				runOnMain(function()
+				{
+					if (!connected || room == null || isCloudDropCancelled(tid)) return;
+					for (i in 0...reuseTot)
+					{
+						sendJson({
+							t: 'p2pDropUrl',
+							transferId: tid,
+							srcTid: reuseSrc,
+							url: reuseUrls[i],
+							partIdx: i,
+							totalParts: reuseTot
+						});
+					}
+					if (silent) _silentHostTids.remove(tid);
+					sendJson({t: 'modComplete', transferId: tid});
+					if (!silent && onRoomUpdated != null) onRoomUpdated();
+				});
+				return;
+			}
+			_hostDropUrlCache.remove(dropCacheKey);
+		}
 		var tmpDir = mobile.StorageUtil.getModsCacheDirectory() + '.drop_tmp';
 		try { if (!sys.FileSystem.exists(tmpDir)) sys.FileSystem.createDirectory(tmpDir); } catch (_:Dynamic) {}
 
@@ -8046,6 +8174,7 @@ class OnlineManager
 		var uploadLock = new sys.thread.Mutex();
 		var uploadQueue:Array<{path:String, idx:Int, size:Int}> = [];
 		var uploadedUrls:Map<Int, String> = new Map();
+		var savedPartUrls:Array<String> = [];
 		var nextUrlToSend = 0;
 		var partsUploaded = 0;
 		var uploadWorkersRunning = 0;
@@ -8061,7 +8190,9 @@ class OnlineManager
 			var toEmit:Array<{idx:Int, url:String}> = [];
 			while (uploadedUrls.exists(nextUrlToSend))
 			{
-				toEmit.push({idx: nextUrlToSend, url: uploadedUrls.get(nextUrlToSend)});
+				var uEmit = uploadedUrls.get(nextUrlToSend);
+				savedPartUrls.push(uEmit);
+				toEmit.push({idx: nextUrlToSend, url: uEmit});
 				uploadedUrls.remove(nextUrlToSend);
 				nextUrlToSend++;
 			}
@@ -8315,6 +8446,7 @@ class OnlineManager
 				uploadLock.acquire();
 				var hadErr = uploadFailed || (partsUploaded < partPaths.length);
 				var emittedCount = nextUrlToSend;
+				var cachedUrlsSnap = savedPartUrls.copy();
 				var errMsg = uploadErrDetail.length > 0 ? uploadErrDetail : 'upload timeout (${partsUploaded}/${partPaths.length})';
 				var finalTotal = totalPackedBytes;
 				var finalParts = partPaths.length;
@@ -8375,6 +8507,12 @@ class OnlineManager
 					var totBps = finalTotal / totSec;
 					var summary = '[Net] Cloud Drop subido ($finalParts partes, ${OnlineModSync.formatBytes(finalTotal)} en ${Math.round(totSec * 10) / 10}s @ ${OnlineModSync.formatBytes(totBps)}/s)';
 					if (!silent) OnlineModSync.addTransferLog(summary);
+					if (dropCacheKey.length > 0 && emittedCount == finalParts && finalParts > 0 && cachedUrlsSnap.length == finalParts)
+					{
+						uploadLock.acquire();
+						storeHostDropUrlCache(dropCacheKey, doneTid, cachedUrlsSnap, finalParts);
+						uploadLock.release();
+					}
 					runOnMain(function()
 					{
 						_usedCloudDropThisSession = true;

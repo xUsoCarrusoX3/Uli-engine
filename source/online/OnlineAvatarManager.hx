@@ -486,6 +486,12 @@ class OnlineAvatarManager
 		if (srv == null) return null;
 
 		var pathUrl:String = online.OnlineServerExt.resolveAvatarPath(u, h, pending);
+		if (pathUrl == null || pathUrl.trim().length == 0)
+		{
+			pathUrl = pending
+				? ('/api/avatar/' + StringTools.urlEncode(u) + '?pending=1&token=' + StringTools.urlEncode(ClientPrefs.data.onlineAuthToken != null ? ClientPrefs.data.onlineAuthToken : '') + '&v=' + StringTools.urlEncode(h))
+				: ('/api/avatar/' + StringTools.urlEncode(u) + '?v=' + StringTools.urlEncode(h));
+		}
 
 		_inFlight.set(key, true);
 		_activeFetches++;

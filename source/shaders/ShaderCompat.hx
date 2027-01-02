@@ -57,7 +57,22 @@ class ShaderCompat
 		if (mobileSanitizeCache.exists(source))
 			return mobileSanitizeCache.get(source);
 
-		var out:String = source;
+		var out:String = source.replace('\r\n', '\n').replace('\r', '\n');
+		// Strict GLSL ES 1.00 lexers reject non-ASCII bytes (e.g. accented comments) and can report 'no main()'
+		var hasNonAscii = false;
+		for (ci in 0...out.length) { if (out.charCodeAt(ci) > 127) { hasNonAscii = true; break; } }
+		if (hasNonAscii)
+		{
+			var asciiBuf = new StringBuf();
+			for (ci in 0...out.length)
+			{
+				var cc = out.charCodeAt(ci);
+				asciiBuf.addChar(cc <= 127 ? cc : ' '.code);
+			}
+			out = asciiBuf.toString();
+		}
+		if (out.length > 0 && out.charCodeAt(out.length - 1) != '\n'.code)
+			out += '\n';
 		if (out.indexOf('e-10') >= 0 || out.indexOf('E-10') >= 0 || out.indexOf('e-9') >= 0 || out.indexOf('E-9') >= 0)
 			out = ~/\b1(?:\.0*)?[eE]-(?:10|9)\b/g.replace(out, '1.0e-4');
 		if (out.indexOf('mat4(0)') >= 0)
@@ -73,16 +88,104 @@ class ShaderCompat
 			if (endIdx >= 0 && out.indexOf('#endif', endIdx + 6) < 0 || (endIdx >= 0 && out.indexOf('#endif', endIdx + 6) >= endIdx + 20))
 				out = out.substr(0, endIdx + 6) + '\n#endif' + out.substr(endIdx + 6);
 		}
+		// Old GLSL ES 1.00 GPUs (Mali-400/T7xx, Adreno 3xx, PowerVR) crash on:
+		// 1) bare `precision highp float;` when GL_FRAGMENT_PRECISION_HIGH is absent
+		// 2) `vec3(0)` / `mat4(1)` single-int constructors & float `5.0f` suffixes
+		// 3) `#extension` placed after `precision` or any non-preprocessor token
+		if (out.indexOf('precision highp float;') >= 0 && out.indexOf('GL_FRAGMENT_PRECISION_HIGH') < 0)
+		{
+			out = ~/(^|\n)[ \t]*precision[ \t]+highp[ \t]+float[ \t]*;/g.replace(out, '$1#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif');
+		}
+		else if (out.indexOf('precision highp float;') >= 0)
+		{
+			// Guard any extra bare `precision highp float;` appearing outside the #ifdef GL_FRAGMENT_PRECISION_HIGH block
+			var pLines = out.split('\n');
+			var inHighpIf = 0;
+			var pChanged = false;
+			for (pi in 0...pLines.length)
+			{
+				var pl = pLines[pi].trim();
+				if (pl.indexOf('#ifdef GL_FRAGMENT_PRECISION_HIGH') == 0 || pl.indexOf('#if defined(GL_FRAGMENT_PRECISION_HIGH)') == 0)
+					inHighpIf++;
+				else if (pl.indexOf('#endif') == 0 && inHighpIf > 0)
+					inHighpIf--;
+				else if (inHighpIf == 0 && ~/^precision\s+highp\s+float\s*;/.match(pl))
+				{
+					pLines[pi] = '#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif';
+					pChanged = true;
+				}
+			}
+			if (pChanged) out = pLines.join('\n');
+		}
+		if (out.indexOf('(') >= 0)
+		{
+			out = ~/\b(mat[234]|vec[234])\s*\(\s*(\d+)\s*\)/g.replace(out, '$1($2.0)');
+		}
+		if (out.indexOf('f') >= 0 || out.indexOf('F') >= 0)
+		{
+			var fLines = out.split('\n');
+			var fChanged = false;
+			var fDecRe = ~/(^|[^0-9A-Za-z_.])(\d+\.\d*|\.\d+)([eE][+-]?\d+)?[fF]\b/g;
+			var fIntRe = ~/(^|[^0-9A-Za-z_.])(\d+)([eE][+-]?\d+)?[fF]\b/g;
+			for (fi in 0...fLines.length)
+			{
+				var fl = fLines[fi];
+				var fc = fl.indexOf('//');
+				var fCode = fc >= 0 ? fl.substr(0, fc) : fl;
+				var fCmt = fc >= 0 ? fl.substr(fc) : '';
+				var fNew = fDecRe.replace(fCode, '$1$2$3');
+				fNew = fIntRe.replace(fNew, '$1$2.0$3');
+				if (fNew != fCode) { fLines[fi] = fNew + fCmt; fChanged = true; }
+			}
+			if (fChanged) out = fLines.join('\n');
+		}
+
+		var derivHdrToPrepend = '';
 		if ((out.indexOf('fwidth(') >= 0 || out.indexOf('dFdx(') >= 0 || out.indexOf('dFdy(') >= 0)
 			&& out.indexOf('GL_OES_standard_derivatives') < 0
 			&& out.indexOf('HAS_DERIVATIVES') < 0)
 		{
-			var derivHdr = "#ifdef GL_ES\n#ifdef GL_OES_standard_derivatives\n#extension GL_OES_standard_derivatives : enable\n#else\n#define dFdx(v) ((v)*0.0)\n#define dFdy(v) ((v)*0.0)\n#define fwidth(v) ((v)*0.0)\n#endif\n#endif\n";
-			var hdrEndD:Int = out.indexOf('#endif\n\n');
-			if (hdrEndD >= 0 && hdrEndD < 240)
-				out = out.substr(0, hdrEndD + 8) + derivHdr + out.substr(hdrEndD + 8);
-			else
-				out = derivHdr + out;
+			derivHdrToPrepend = "#ifdef GL_ES\n#ifdef GL_OES_standard_derivatives\n#extension GL_OES_standard_derivatives : enable\n#else\n#define dFdx(v) ((v)*0.0)\n#define dFdy(v) ((v)*0.0)\n#define fwidth(v) ((v)*0.0)\n#endif\n#endif\n";
+		}
+
+		// strict GLSL ES 1.00 forbids float * int inside #define macros (e.g. #define TWO_PI (PI*2) in bloom.frag)
+		if (out.indexOf('#define') >= 0)
+		{
+			var dLines = out.split('\n');
+			var dChanged = false;
+			var piMulR = ~/\b(PI|TWO_PI|HALF_PI|TAU|M_PI|Pi)\s*(\*|\/)\s*(\d+)(?![0-9A-Za-z_.])/g;
+			var piMulL = ~/(^|[^0-9A-Za-z_.])(\d+)(?![0-9A-Za-z_.])(\s*(\*|\/)\s*(?:PI|TWO_PI|HALF_PI|TAU|M_PI|Pi)\b)/g;
+			var flMulR = ~/(\d+\.\d*|\.\d+)(\s*(\*|\/)\s*)(\d+)(?![0-9A-Za-z_.])/g;
+			var flMulL = ~/(^|[^0-9A-Za-z_.])(\d+)(?![0-9A-Za-z_.])(\s*(\*|\/)\s*(?:\d+\.\d*|\.\d+))/g;
+			for (li in 0...dLines.length)
+			{
+				var ln = dLines[li];
+				if (!~/^\s*#\s*define\b/.match(ln)) continue;
+				var cmtIdx = ln.indexOf('//');
+				var codePart = cmtIdx >= 0 ? ln.substr(0, cmtIdx) : ln;
+				var cmtPart = cmtIdx >= 0 ? ln.substr(cmtIdx) : '';
+				var fixed = piMulR.replace(codePart, '$1$2$3.0');
+				fixed = piMulL.replace(fixed, '$1$2.0$3');
+				fixed = flMulR.replace(fixed, '$1$2$4.0');
+				fixed = flMulL.replace(fixed, '$1$2.0$3');
+				if (fixed != codePart) { dLines[li] = fixed + cmtPart; dChanged = true; }
+			}
+			if (dChanged) out = dLines.join('\n');
+		}
+
+		// strict GLSL ES 1.00 forbids float / uniform int (e.g. 1.0 / quality in bloom.frag)
+		if (out.indexOf('uniform') >= 0 && out.indexOf(' int ') >= 0)
+		{
+			var uIntRe = ~/\buniform\s+(?:(?:lowp|mediump|highp)\s+)?int\s+([A-Za-z_]\w*)\s*;/g;
+			var uPos = 0;
+			while (uIntRe.matchSub(out, uPos))
+			{
+				var uname:String = uIntRe.matched(1);
+				var fDivU = new EReg('(\\d+\\.\\d*|\\.\\d+)(\\s*\\/\\s*)' + uname + '\\b', 'g');
+				out = fDivU.replace(out, '$1$2float(' + uname + ')');
+				var mpU = uIntRe.matchedPos();
+				uPos = mpU.pos + mpU.len;
+			}
 		}
 
 		// strict GLSL ES 1.00 forbids float / const int (e.g. sumcol.a / num_iter in BarrelBlurEffect)
@@ -112,9 +215,16 @@ class ShaderCompat
 			{
 				var helpers =
 					"float __uli_pow(float b, float e) { return (e == 0.0) ? 1.0 : ((b <= 0.0) ? 0.0 : pow(b, e)); }\n" +
+					"float __uli_pow(float b, int e) { return __uli_pow(b, float(e)); }\n" +
 					"vec2 __uli_pow(vec2 b, vec2 e) { return pow(max(b, vec2(0.00001)), e); }\n" +
+					"vec2 __uli_pow(vec2 b, float e) { return pow(max(b, vec2(0.00001)), vec2(e)); }\n" +
 					"vec3 __uli_pow(vec3 b, vec3 e) { return pow(max(b, vec3(0.00001)), e); }\n" +
-					"vec4 __uli_pow(vec4 b, vec4 e) { return pow(max(b, vec4(0.00001)), e); }\n";
+					"vec3 __uli_pow(vec3 b, float e) { return pow(max(b, vec3(0.00001)), vec3(e)); }\n" +
+					"vec2 __uli_pow(vec2 b, int e) { return pow(max(b, vec2(0.00001)), vec2(float(e))); }\n" +
+					"vec3 __uli_pow(vec3 b, int e) { return pow(max(b, vec3(0.00001)), vec3(float(e))); }\n" +
+					"vec4 __uli_pow(vec4 b, vec4 e) { return pow(max(b, vec4(0.00001)), e); }\n" +
+					"vec4 __uli_pow(vec4 b, float e) { return pow(max(b, vec4(0.00001)), vec4(e)); }\n" +
+					"vec4 __uli_pow(vec4 b, int e) { return pow(max(b, vec4(0.00001)), vec4(float(e))); }\n";
 				var hdrEnd:Int = rewritten.indexOf('#endif\n\n');
 				if (hdrEnd >= 0 && hdrEnd < 240)
 				{
@@ -125,6 +235,59 @@ class ShaderCompat
 				{
 					out = helpers + rewritten;
 				}
+			}
+		}
+
+		// Hoist all #extension directives (and injected OES_standard_derivatives guard) before `precision` / code
+		// per GLSL ES 1.00 spec (strictly required on older Mali/Adreno/PowerVR GPUs).
+		var hoistedExts:Array<String> = [];
+		if (out.indexOf('#extension') >= 0)
+		{
+			var eLines = out.split('\n');
+			var keptLines:Array<String> = [];
+			var seenExts:Map<String, Bool> = new Map();
+			var extNameRe = ~/^#\s*extension\s+([A-Za-z_]\w*)\s*:\s*(enable|require|warn|disable)/;
+			for (ei in 0...eLines.length)
+			{
+				var el = eLines[ei];
+				var et = el.trim();
+				if (~/^#\s*extension\b/.match(et))
+				{
+					if (extNameRe.match(et))
+					{
+						var extName = extNameRe.matched(1);
+						if (!seenExts.exists(extName))
+						{
+							seenExts.set(extName, true);
+							if (extName == 'GL_OES_standard_derivatives')
+								hoistedExts.push('#ifdef GL_ES\n#ifdef GL_OES_standard_derivatives\n#extension GL_OES_standard_derivatives : enable\n#else\n#define dFdx(v) ((v)*0.0)\n#define dFdy(v) ((v)*0.0)\n#define fwidth(v) ((v)*0.0)\n#endif\n#endif');
+							else
+								hoistedExts.push('#ifdef GL_ES\n#extension ' + extName + ' : warn\n#endif');
+						}
+					}
+					else
+					{
+						hoistedExts.push('#ifdef GL_ES\n' + et + '\n#endif');
+					}
+					continue;
+				}
+				keptLines.push(el);
+			}
+			if (hoistedExts.length > 0)
+				out = keptLines.join('\n');
+		}
+		var topPrefix = derivHdrToPrepend + (hoistedExts.length > 0 ? (hoistedExts.join('\n') + '\n') : '');
+		if (topPrefix.length > 0)
+		{
+			var verRe = ~/^([ \t]*#\s*version[^\n]*\n)/;
+			if (verRe.match(out))
+			{
+				var vm = verRe.matchedPos();
+				out = out.substr(0, vm.pos + vm.len) + topPrefix + out.substr(vm.pos + vm.len);
+			}
+			else
+			{
+				out = topPrefix + out;
 			}
 		}
 
@@ -2685,6 +2848,8 @@ class ShaderCompat
 					{
 						if (node.ty == 'float' && rNode.ty == 'int')
 							rNode = coerceNodeFloat(rNode);
+						else if (node.ty == 'vec4' && rNode.ty == 'vec3')
+							rNode = {text: ' vec4(' + rNode.text.trim() + ', 1.0)', ty: 'vec4', isIntLit: false};
 					}
 					else
 					{
