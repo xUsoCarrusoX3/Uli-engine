@@ -3932,8 +3932,440 @@ class OnlineModSync
 		return out;
 	}
 
+	static function collectVSliceModularLiteRelPaths(rootDir:String, allFiles:Array<String>, songName:String, diff:String, ?voiceTrack:String = ''):Array<String>
+	{
+		var lowerMap:Map<String, String> = new Map();
+		var dirBuckets:Map<String, Array<String>> = new Map();
+		var subPrefixes:Array<String> = ['', 'shared/', 'preload/', '_merge/'];
+		for (rel in allFiles)
+		{
+			var low = rel.toLowerCase();
+			lowerMap.set(low, rel);
+			var slash = low.lastIndexOf('/');
+			while (slash > 0)
+			{
+				var d = low.substr(0, slash);
+				var b = dirBuckets.get(d);
+				if (b == null) { b = []; dirBuckets.set(d, b); }
+				b.push(rel);
+				slash = d.lastIndexOf('/');
+			}
+		}
+
+		var selected:Map<String, Bool> = new Map();
+		var scanQueue:Array<String> = [];
+		var scanned:Map<String, Bool> = new Map();
+		var charsQueue:Array<String> = [];
+		var charsSeen:Map<String, Bool> = new Map();
+		var stagesQueue:Array<String> = [];
+		var stagesSeen:Map<String, Bool> = new Map();
+
+		function stripKnownPrefix(low:String):String
+		{
+			var out = low;
+			for (sp in subPrefixes)
+			{
+				if (sp.length > 0 && out.startsWith(sp))
+				{
+					out = out.substr(sp.length);
+					break;
+				}
+			}
+			return out;
+		}
+
+		function addRel(rel:String, scanText:Bool = true)
+		{
+			if (rel == null || rel.length == 0) return;
+			var canon = lowerMap.get(rel.toLowerCase());
+			if (canon == null) return;
+			selected.set(canon, true);
+			var cl = canon.toLowerCase();
+			if (scanText && (cl.endsWith('.hxc') || cl.endsWith('.hx') || cl.endsWith('.json') || cl.endsWith('.lua')) && !scanned.exists(canon))
+			{
+				scanned.set(canon, true);
+				scanQueue.push(canon);
+			}
+		}
+
+		function addDir(subDir:String, scanText:Bool = true)
+		{
+			var clean = subDir.replace('\\', '/').toLowerCase();
+			while (clean.startsWith('/')) clean = clean.substr(1);
+			while (clean.endsWith('/')) clean = clean.substr(0, clean.length - 1);
+			for (sp in subPrefixes)
+			{
+				var b = dirBuckets.get((sp + clean).toLowerCase());
+				if (b != null)
+					for (r in b) addRel(r, scanText);
+			}
+		}
+
+		inline function alnumOnly(str:String):String
+		{
+			if (str == null) return '';
+			var sb = new StringBuf();
+			var l = str.toLowerCase();
+			for (i in 0...l.length)
+			{
+				var c = l.charCodeAt(i);
+				if ((c >= 97 && c <= 122) || (c >= 48 && c <= 57)) sb.addChar(c);
+			}
+			return sb.toString();
+		}
+
+		var charDirNames:Map<String, String> = new Map();
+		var stageDirNames:Map<String, String> = new Map();
+		var charRootFiles:Map<String, Array<String>> = new Map();
+		var stageRootFiles:Map<String, Array<String>> = new Map();
+		for (rel in allFiles)
+		{
+			var sub = stripKnownPrefix(rel.toLowerCase());
+			if (sub.startsWith('gameplay/characters/'))
+			{
+				var rest = sub.substr(20);
+				var sl = rest.indexOf('/');
+				if (sl > 0) charDirNames.set(rest.substr(0, sl), 'gameplay/characters/' + rest.substr(0, sl));
+				else
+				{
+					var dot = rest.lastIndexOf('.');
+					var st = dot > 0 ? rest.substr(0, dot) : rest;
+					var arr = charRootFiles.get(st);
+					if (arr == null) { arr = []; charRootFiles.set(st, arr); }
+					arr.push(rel);
+				}
+			}
+			else if (sub.startsWith('gameplay/stages/'))
+			{
+				var rest = sub.substr(16);
+				var sl = rest.indexOf('/');
+				if (sl > 0) stageDirNames.set(rest.substr(0, sl), 'gameplay/stages/' + rest.substr(0, sl));
+				else
+				{
+					var dot = rest.lastIndexOf('.');
+					var st = dot > 0 ? rest.substr(0, dot) : rest;
+					var arr = stageRootFiles.get(st);
+					if (arr == null) { arr = []; stageRootFiles.set(st, arr); }
+					arr.push(rel);
+				}
+			}
+		}
+
+		function queueChar(name:String)
+		{
+			if (name == null) return;
+			var k = name.trim().toLowerCase();
+			if (k.length == 0 || charsSeen.exists(k)) return;
+			charsSeen.set(k, true);
+			charsQueue.push(k);
+		}
+
+		function queueStage(name:String)
+		{
+			if (name == null) return;
+			var k = name.trim().toLowerCase();
+			if (k.length == 0 || stagesSeen.exists(k)) return;
+			stagesSeen.set(k, true);
+			stagesQueue.push(k);
+			var mapped = backend.VSliceModCompat.mapVSliceStage(k);
+			if (mapped != null && mapped.length > 0 && !stagesSeen.exists(mapped.toLowerCase()))
+			{
+				stagesSeen.set(mapped.toLowerCase(), true);
+				stagesQueue.push(mapped.toLowerCase());
+			}
+		}
+
+		// Core compact V-Slice 0.8+ modular runtime directories and root helpers
+		addRel('_polymod_meta.json', false);
+		addRel('_polymod_icon.png', false);
+		addRel('pack.json', false);
+		addRel('pack.png', false);
+		for (d in ['shaders', '_merge', 'gameplay/general', 'gameplay/notekinds', 'gameplay/notestyles', 'gameplay/playable-characters', 'gameplay/sounds', 'ui/editors/chart-editor/events', 'ui/substate'])
+			addDir(d, true);
+		for (rel in allFiles)
+		{
+			var low = rel.toLowerCase();
+			if (low.indexOf('/') < 0 && (low.endsWith('.hxc') || low.endsWith('.hx')))
+				addRel(rel, true);
+		}
+
+		// Match song folder(s) under gameplay/songs/<folder>/
+		var normSlug = songName != null ? backend.Paths.formatToSongPath(songName) : '';
+		var rawLower = songName != null ? songName.trim().toLowerCase() : '';
+		var alnumSlug = alnumOnly(songName);
+		var matchedSlugs:Map<String, Bool> = new Map();
+		if (normSlug.length > 0) matchedSlugs.set(normSlug, true);
+		if (rawLower.length > 0) matchedSlugs.set(rawLower, true);
+
+		for (rel in allFiles)
+		{
+			var sub = stripKnownPrefix(rel.toLowerCase());
+			if (!sub.startsWith('gameplay/songs/') || !sub.endsWith('.json') || sub.indexOf('metadata') < 0) continue;
+			var rest = sub.substr(15);
+			var sl = rest.indexOf('/');
+			if (sl <= 0) continue;
+			var folder = rest.substr(0, sl);
+			if (folder == rawLower || backend.Paths.formatToSongPath(folder) == normSlug || (alnumSlug.length > 0 && alnumOnly(folder) == alnumSlug))
+			{
+				matchedSlugs.set(folder, true);
+				continue;
+			}
+			try
+			{
+				var metaObj = parseLooseJson(File.getContent(rootDir + '/' + rel));
+				if (metaObj != null && metaObj.songName != null)
+				{
+					var dn = Std.string(metaObj.songName).trim();
+					if (dn.toLowerCase() == rawLower || backend.Paths.formatToSongPath(dn) == normSlug || (alnumSlug.length > 0 && alnumOnly(dn) == alnumSlug))
+						matchedSlugs.set(folder, true);
+				}
+			}
+			catch (_:Dynamic) {}
+		}
+
+		var normDiffLow:String = (diff != null) ? diff.trim().toLowerCase() : '';
+		var normVtLow:String = (voiceTrack != null) ? voiceTrack.trim().toLowerCase() : '';
+		var activeVar = '';
+		if (normDiffLow == 'erect' || normDiffLow == 'nightmare') activeVar = 'erect';
+		else if (normVtLow.length > 0) activeVar = normVtLow;
+		else if (normDiffLow.length > 0 && normDiffLow != 'easy' && normDiffLow != 'normal' && normDiffLow != 'hard') activeVar = normDiffLow;
+
+		// Collect known other variations inside matched song folder(s)
+		var knownOtherVars:Array<String> = [];
+		var varSeen:Map<String, Bool> = new Map();
+		var matchedSongFiles:Array<String> = [];
+		var hasVarMeta = false;
+		for (rel in allFiles)
+		{
+			var sub = stripKnownPrefix(rel.toLowerCase());
+			if (!sub.startsWith('gameplay/songs/')) continue;
+			var rest = sub.substr(15);
+			var sl = rest.indexOf('/');
+			if (sl <= 0) continue;
+			var folder = rest.substr(0, sl);
+			if (!matchedSlugs.exists(folder) && !matchedSlugs.exists(backend.Paths.formatToSongPath(folder))) continue;
+			matchedSongFiles.push(rel);
+			var fName = rest.substr(sl + 1);
+			if (fName.indexOf('/') < 0 && fName.endsWith('.json'))
+			{
+				var mIdx = fName.indexOf('-metadata-');
+				if (mIdx > 0)
+				{
+					var vName = fName.substr(mIdx + 10, fName.length - (mIdx + 10) - 5);
+					if (vName.length > 0)
+					{
+						if (vName == activeVar) hasVarMeta = true;
+						if (!varSeen.exists(vName)) { varSeen.set(vName, true); knownOtherVars.push(vName); }
+					}
+				}
+			}
+		}
+		if (activeVar.length > 0 && activeVar != 'erect' && !hasVarMeta) activeVar = '';
+		var otherVars = knownOtherVars.filter(function(v) return v != activeVar);
+
+		function isOtherVarFile(fileNameLow:String):Bool
+		{
+			if (otherVars.length == 0) return false;
+			var dot = fileNameLow.lastIndexOf('.');
+			var stem = dot > 0 ? fileNameLow.substr(0, dot) : fileNameLow;
+			for (ov in otherVars)
+			{
+				if (stem == ov || stem.endsWith('-' + ov)) return true;
+			}
+			return false;
+		}
+
+		// Include active song JSON/script/audio/video files & seed metadata stage/chars
+		var pendingVideos:Array<String> = [];
+		var wantedVocals:Map<String, Bool> = new Map();
+		var albumName = '';
+		for (rel in matchedSongFiles)
+		{
+			var sub = stripKnownPrefix(rel.toLowerCase());
+			var rest = sub.substr(15);
+			var sl = rest.indexOf('/');
+			var inner = rest.substr(sl + 1);
+			var baseName = inner.indexOf('/') >= 0 ? inner.substr(inner.lastIndexOf('/') + 1) : inner;
+			if (inner.startsWith('videos/'))
+			{
+				if (!isOtherVarFile(baseName)) pendingVideos.push(rel);
+				continue;
+			}
+			if (baseName.endsWith('.json') || baseName.endsWith('.hxc') || baseName.endsWith('.hx'))
+			{
+				if (isOtherVarFile(baseName)) continue;
+				addRel(rel, true);
+				if (baseName.endsWith('.json') && baseName.indexOf('metadata') >= 0)
+				{
+					try
+					{
+						var meta = parseLooseJson(File.getContent(rootDir + '/' + rel));
+						var pd:Dynamic = (meta != null && meta.playData != null) ? meta.playData : null;
+						if (pd != null)
+						{
+							if (pd.stage != null) queueStage(Std.string(pd.stage));
+							if (pd.album != null) albumName = Std.string(pd.album).trim().toLowerCase();
+							if (pd.characters != null)
+							{
+								if (pd.characters.player != null) queueChar(Std.string(pd.characters.player));
+								if (pd.characters.opponent != null) queueChar(Std.string(pd.characters.opponent));
+								if (pd.characters.girlfriend != null) queueChar(Std.string(pd.characters.girlfriend));
+								for (vf in [pd.characters.playerVocals, pd.characters.opponentVocals])
+								{
+									if (vf != null && Std.isOfType(vf, Array))
+										for (vt in (cast vf : Array<Dynamic>))
+											if (vt != null) wantedVocals.set(Std.string(vt).trim().toLowerCase(), true);
+								}
+							}
+						}
+					}
+					catch (_:Dynamic) {}
+				}
+			}
+			else if (baseName.endsWith('.ogg'))
+			{
+				if (isOtherVarFile(baseName)) continue;
+				if (activeVar.length == 0 && baseName.startsWith('voices-') && wantedVocals.keys().hasNext())
+				{
+					var vBody = baseName.substr(7, baseName.length - 11);
+					if (!wantedVocals.exists(vBody))
+					{
+						var isOther = false;
+						for (ov in otherVars) if (vBody.endsWith('-' + ov)) { isOther = true; break; }
+						if (isOther) continue;
+					}
+				}
+				addRel(rel, false);
+			}
+			else
+			{
+				if (!isOtherVarFile(baseName)) addRel(rel, false);
+			}
+		}
+
+		// Include matching story level JSON(s) & album icon
+		for (rel in allFiles)
+		{
+			var sub = stripKnownPrefix(rel.toLowerCase());
+			if (sub.startsWith('ui/story-mode/levels/') && sub.endsWith('.json'))
+			{
+				try
+				{
+					var lvlTxt = File.getContent(rootDir + '/' + rel).toLowerCase();
+					for (slug in matchedSlugs.keys())
+						if (lvlTxt.indexOf('"' + slug + '"') >= 0) { addRel(rel, false); break; }
+				}
+				catch (_:Dynamic) {}
+			}
+			else if (albumName.length > 0 && sub.startsWith('ui/freeplay/albums/' + albumName + '.'))
+				addRel(rel, false);
+		}
+
+		var quoteRe = ~/"([^"\r\n]{2,140})"|'([^'\r\n]{2,140})'/g;
+		var vidRefs:Map<String, Bool> = new Map();
+		var scanIdx = 0;
+		var charIdx = 0;
+		var stageIdx = 0;
+		while (charIdx < charsQueue.length || stageIdx < stagesQueue.length || scanIdx < scanQueue.length)
+		{
+			while (stageIdx < stagesQueue.length)
+			{
+				var stName = stagesQueue[stageIdx++];
+				if (stageDirNames.exists(stName)) addDir(stageDirNames.get(stName), true);
+				if (stageRootFiles.exists(stName)) for (r in stageRootFiles.get(stName)) addRel(r, true);
+			}
+			while (charIdx < charsQueue.length)
+			{
+				var chName = charsQueue[charIdx++];
+				if (charDirNames.exists(chName)) addDir(charDirNames.get(chName), true);
+				if (charRootFiles.exists(chName)) for (r in charRootFiles.get(chName)) addRel(r, true);
+				for (rel in allFiles)
+				{
+					var sub = stripKnownPrefix(rel.toLowerCase());
+					if (sub.startsWith('ui/freeplay/characters/' + chName + '.'))
+						addRel(rel, false);
+				}
+			}
+			while (scanIdx < scanQueue.length)
+			{
+				var sRel = scanQueue[scanIdx++];
+				try
+				{
+					var abs = rootDir + '/' + sRel;
+					if (!FileSystem.exists(abs) || FileSystem.stat(abs).size > 2 * 1024 * 1024) continue;
+					var txt = File.getContent(abs);
+					var pos = 0;
+					while (quoteRe.matchSub(txt, pos))
+					{
+						var mp = quoteRe.matchedPos();
+						pos = mp.pos + mp.len;
+						var raw = quoteRe.matched(1) != null ? quoteRe.matched(1) : quoteRe.matched(2);
+						if (raw == null) continue;
+						var clean = backend.VSliceModCompat.stripLibraryPrefix(raw).trim().replace('\\', '/');
+						while (clean.startsWith('/')) clean = clean.substr(1);
+						var cl = clean.toLowerCase();
+						if (cl.length < 2) continue;
+						var isMetaJson = sRel.toLowerCase().indexOf('metadata') >= 0 && sRel.toLowerCase().endsWith('.json');
+						if (!isMetaJson && charDirNames.exists(cl)) queueChar(cl);
+						if (!isMetaJson && stageDirNames.exists(cl)) queueStage(cl);
+						if (cl.startsWith('characters/'))
+						{
+							var cStem = cl.substr(11);
+							var dotC = cStem.lastIndexOf('.');
+							if (dotC > 0) cStem = cStem.substr(0, dotC);
+							if (charRootFiles.exists(cStem)) for (r in charRootFiles.get(cStem)) addRel(r, true);
+							if (charDirNames.exists(cStem)) queueChar(cStem);
+						}
+						if (cl.indexOf('videos/') >= 0)
+						{
+							var vBase = cl.substr(cl.lastIndexOf('/') + 1);
+							var vDot = vBase.lastIndexOf('.');
+							if (vDot > 0) vBase = vBase.substr(0, vDot);
+							if (vBase.length > 0) vidRefs.set(vBase, true);
+						}
+						for (ext in ['', '.png', '.xml', '.txt', '.json', '.ogg', '.mp4', '.webm', '.hxc', '.hx'])
+						{
+							for (sp in subPrefixes)
+								addRel(sp + cl + ext, ext == '.json' || ext == '.hxc' || ext == '.hx');
+						}
+					}
+				}
+				catch (_:Dynamic) {}
+			}
+		}
+
+		for (vRel in pendingVideos)
+		{
+			var vl = vRel.toLowerCase();
+			var vBase = vl.substr(vl.lastIndexOf('/') + 1);
+			var vDot = vBase.lastIndexOf('.');
+			if (vDot > 0) vBase = vBase.substr(0, vDot);
+			if (!vidRefs.keys().hasNext() || vidRefs.exists(vBase))
+				addRel(vRel, false);
+		}
+
+		var out:Array<String> = [];
+		for (k in selected.keys()) out.push(k);
+		out.sort(function(a, b) return a < b ? -1 : (a > b ? 1 : 0));
+		return out;
+	}
+
 	static function collectVSliceLiteRelPaths(rootDir:String, allFiles:Array<String>, songName:String, diff:String, ?voiceTrack:String = ''):Array<String>
 	{
+		var hasModularSongs = false;
+		var hasLegacySongs = false;
+		for (rel in allFiles)
+		{
+			var l = rel.toLowerCase();
+			if (l.startsWith('shared/')) l = l.substr(7);
+			else if (l.startsWith('preload/')) l = l.substr(8);
+			else if (l.startsWith('_merge/')) l = l.substr(7);
+			if (l.startsWith('gameplay/songs/')) hasModularSongs = true;
+			else if (l.startsWith('data/songs/')) hasLegacySongs = true;
+		}
+		if (hasModularSongs && !hasLegacySongs)
+			return collectVSliceModularLiteRelPaths(rootDir, allFiles, songName, diff, voiceTrack);
+
 		var lowerMap:Map<String, String> = new Map();
 		var dirPrefixes:Map<String, Array<String>> = new Map();
 		var subPrefixes:Array<String> = ['', 'shared/', 'preload/'];
