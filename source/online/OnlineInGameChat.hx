@@ -507,22 +507,22 @@ class OnlineInGameChat extends FlxGroup
 		drawerGroup = new FlxGroup();
 		add(drawerGroup);
 
-		// Concept A ("Burbujas cristal") merged with Uli Engine's real OnlineInGameChat drawer + REAL emojis
-		drawerW = Std.int(Math.min(396, FlxG.width - 32));
-		drawerH = 336;
+		// Concept A ("Minimal Matte Deck"): matte #121622 surface, hairline 1px rim, keycap chips, unified emoji strip
+		drawerW = Std.int(Math.min(410, FlxG.width - 32));
+		drawerH = 342;
 		drawerX = Math.max(12, FlxG.width - drawerW - 16);
 		drawerY = 70;
 
-		// Soft diffused drop shadow behind the crystal drawer
+		// Soft subtle drop shadow behind the matte drawer
 		var shPad = 14;
 		var shBmp = new openfl.display.BitmapData(drawerW + shPad * 2, drawerH + shPad * 2, true, 0x00000000);
 		var shShape = new openfl.display.Shape();
 		var sg = shShape.graphics;
 		for (layer in 0...5)
 		{
-			var sp:Float = (4 - layer) * 2.8;
-			sg.beginFill(0x03050C, 0.045 + layer * 0.03);
-			sg.drawRoundRect(shPad - sp, shPad + 4.0 - sp * 0.7, drawerW + sp * 2.0, drawerH + sp * 1.4, 44 + sp, 44 + sp);
+			var sp:Float = (4 - layer) * 2.4;
+			sg.beginFill(0x03050C, 0.038 + layer * 0.025);
+			sg.drawRoundRect(shPad - sp, shPad + 4.0 - sp * 0.7, drawerW + sp * 2.0, drawerH + sp * 1.4, 36 + sp, 36 + sp);
 			sg.endFill();
 		}
 		shBmp.draw(shShape, null, null, null, null, true);
@@ -534,8 +534,8 @@ class OnlineInGameChat extends FlxGroup
 		shSpr.cameras = [cam];
 		drawerGroup.add(shSpr);
 
-		// Translucent frosted crystal drawer surface + specular hairline rim
-		var dBmp = OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, drawerW, drawerH, 22, 0xD2121620, 0x68FFFFFF, 1.15, 0.14);
+		// Matte translucent deck surface + delicate hairline rim
+		var dBmp = OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, drawerW, drawerH, 18, 0xE0121622, 0x26FFFFFF, 1.0, 0.05);
 		var dSpr = new FlxSprite(drawerX, drawerY);
 		dSpr.loadGraphic(dBmp, false, 0, 0, true);
 		try { dBmp.dispose(); } catch (_:Dynamic) {}
@@ -544,9 +544,9 @@ class OnlineInGameChat extends FlxGroup
 		dSpr.cameras = [cam];
 		drawerGroup.add(dSpr);
 
-		// Header: "Chat" + keybind hint + circular × button (no "N online" pill)
-		var titleTxt = new FlxText(drawerX + 18, drawerY + 13, 60, 'Chat', 16);
-		titleTxt.setFormat(Paths.font('loadScreenBold.ttf'), 16, 0xFFFFFFFF, LEFT);
+		// Header: "Chat" + keycap chips ([T] close · [Enter] send) + ghost × button
+		var titleTxt = new FlxText(drawerX + 18, drawerY + 13, 60, 'Chat', 17);
+		titleTxt.setFormat(Paths.font('loadScreenBold.ttf'), 17, 0xFFF2F5FC, LEFT);
 		titleTxt.antialiasing = true;
 		titleTxt.scrollFactor.set();
 		titleTxt.cameras = [cam];
@@ -555,22 +555,70 @@ class OnlineInGameChat extends FlxGroup
 		drawerOnlineTxt = null;
 
 		var chatKeyLbl:String = (backend.Controls.instance != null) ? backend.Controls.instance.getOnlineChatKeyLabel() : 'T';
-		drawerHintTxt = new FlxText(drawerX + 68, drawerY + 18, drawerW - 120, #if mobile 'Tap below to type' #else '$chatKeyLbl close · Enter send' #end, 10);
-		drawerHintTxt.setFormat(Paths.font('loadScreen.ttf'), 10, 0xA8DCE6F8, LEFT);
+		#if !mobile
+		var k1W:Int = Std.int(Math.max(20, 8 + chatKeyLbl.length * 7));
+		var k1BgBmp = OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, k1W, 18, 5, 0x18FFFFFF, 0x26FFFFFF, 1.0, 0.0);
+		var k1Bg = new FlxSprite(drawerX + 68, drawerY + 16);
+		k1Bg.loadGraphic(k1BgBmp, false, 0, 0, true);
+		try { k1BgBmp.dispose(); } catch (_:Dynamic) {}
+		k1Bg.scrollFactor.set();
+		k1Bg.cameras = [cam];
+		drawerGroup.add(k1Bg);
+
+		drawerHintTxt = new FlxText(drawerX + 68, drawerY + 18, k1W, chatKeyLbl, 9);
+		drawerHintTxt.setFormat(Paths.font('loadScreenBold.ttf'), 9, 0xE6DCE6F8, CENTER);
 		drawerHintTxt.antialiasing = true;
 		drawerHintTxt.scrollFactor.set();
 		drawerHintTxt.cameras = [cam];
 		drawerGroup.add(drawerHintTxt);
 
-		// Use opaque dark-slate RGB with bg.alpha (FlxSprite.color strips alpha, which made 0x22FFFFFF draw solid white!)
+		var closeLblTxt = new FlxText(drawerX + 68 + k1W + 6, drawerY + 18, 42, 'close', 10);
+		closeLblTxt.setFormat(Paths.font('loadScreen.ttf'), 10, 0xC8AAB6CA, LEFT);
+		closeLblTxt.antialiasing = true;
+		closeLblTxt.scrollFactor.set();
+		closeLblTxt.cameras = [cam];
+		drawerGroup.add(closeLblTxt);
+
+		var k2X:Float = drawerX + 68 + k1W + 44;
+		var k2BgBmp = OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, 38, 18, 5, 0x18FFFFFF, 0x26FFFFFF, 1.0, 0.0);
+		var k2Bg = new FlxSprite(k2X, drawerY + 16);
+		k2Bg.loadGraphic(k2BgBmp, false, 0, 0, true);
+		try { k2BgBmp.dispose(); } catch (_:Dynamic) {}
+		k2Bg.scrollFactor.set();
+		k2Bg.cameras = [cam];
+		drawerGroup.add(k2Bg);
+
+		var k2Txt = new FlxText(k2X, drawerY + 18, 38, 'Enter', 9);
+		k2Txt.setFormat(Paths.font('loadScreenBold.ttf'), 9, 0xE6DCE6F8, CENTER);
+		k2Txt.antialiasing = true;
+		k2Txt.scrollFactor.set();
+		k2Txt.cameras = [cam];
+		drawerGroup.add(k2Txt);
+
+		var sendLblTxt = new FlxText(k2X + 44, drawerY + 18, 42, 'send', 10);
+		sendLblTxt.setFormat(Paths.font('loadScreen.ttf'), 10, 0xC8AAB6CA, LEFT);
+		sendLblTxt.antialiasing = true;
+		sendLblTxt.scrollFactor.set();
+		sendLblTxt.cameras = [cam];
+		drawerGroup.add(sendLblTxt);
+		#else
+		drawerHintTxt = new FlxText(drawerX + 68, drawerY + 18, drawerW - 120, 'Tap below to type', 10);
+		drawerHintTxt.setFormat(Paths.font('loadScreen.ttf'), 10, 0xC8AAB6CA, LEFT);
+		drawerHintTxt.antialiasing = true;
+		drawerHintTxt.scrollFactor.set();
+		drawerHintTxt.cameras = [cam];
+		drawerGroup.add(drawerHintTxt);
+		#end
+
+		// Subtle ghost rounded-square × button
 		closeBtn = new MiuixButton(drawerX + drawerW - 40, drawerY + 12, 26, 26, '', function() closeDrawer(),
-			0xFF2B3242, 0xFFE11D48, 0xFFFFFFFF, 13, 11, cam);
-		closeBtn.bg.alpha = 0.78;
+			0xFF202634, 0xFFE11D48, 0xFFFFFFFF, 8, 11, cam);
+		closeBtn.bg.alpha = 0.55;
 		drawerGroup.add(closeBtn);
 		var xBmp = new openfl.display.BitmapData(24, 24, true, 0x00000000);
 		var xSh = new openfl.display.Shape();
 		var xg = xSh.graphics;
-		xg.lineStyle(2.6, 0xF0F4FC, 0.94, false, openfl.display.LineScaleMode.NORMAL, openfl.display.CapsStyle.ROUND);
+		xg.lineStyle(2.4, 0xD0DAE9, 0.90, false, openfl.display.LineScaleMode.NORMAL, openfl.display.CapsStyle.ROUND);
 		xg.moveTo(6.5, 6.5); xg.lineTo(17.5, 17.5);
 		xg.moveTo(17.5, 6.5); xg.lineTo(6.5, 17.5);
 		xBmp.draw(xSh, null, null, null, null, true);
@@ -584,36 +632,44 @@ class OnlineInGameChat extends FlxGroup
 		xIco.cameras = [cam];
 		drawerGroup.add(xIco);
 
-		var headerDiv = new FlxSprite(drawerX + 16, drawerY + 46).makeGraphic(drawerW - 32, 1, 0x26FFFFFF);
+		var headerDiv = new FlxSprite(drawerX + 16, drawerY + 46).makeGraphic(drawerW - 32, 1, 0x1AFFFFFF);
 		headerDiv.scrollFactor.set();
 		headerDiv.cameras = [cam];
 		drawerGroup.add(headerDiv);
 
-		feedEmptyTxt = new FlxText(drawerX + 24, drawerY + 110, drawerW - 48, 'No messages yet. Say hi!', 12);
-		feedEmptyTxt.setFormat(Paths.font('loadScreen.ttf'), 12, 0x99CBD5E1, CENTER);
+		feedEmptyTxt = new FlxText(drawerX + 24, drawerY + 114, drawerW - 48, 'No messages yet. Say hi!', 12);
+		feedEmptyTxt.setFormat(Paths.font('loadScreen.ttf'), 12, 0x9994A3B8, CENTER);
 		feedEmptyTxt.antialiasing = true;
 		feedEmptyTxt.scrollFactor.set();
 		feedEmptyTxt.cameras = [cam];
 		drawerGroup.add(feedEmptyTxt);
 
-		// Legacy row pairs kept invisible for compatibility; bubbles render inside feedRowsGroup
+		// Inline message feed renders inside feedRowsGroup
 		feedRowPairs = [];
 		feedRowsGroup = new FlxGroup();
 		drawerGroup.add(feedRowsGroup);
 
-		// REAL OnlineEmojiUtil.EMOJIS quick-emoji row in translucent frosted pills
-		var eRowY:Float = drawerY + 236;
+		// Unified recessed emoji strip (single sleek bar instead of 12 boxy squares)
+		var eRowY:Float = drawerY + 244;
+		var eBarW:Int = drawerW - 32;
+		var eBarBmp = OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, eBarW, 34, 11, 0x0EFFFFFF, 0x18FFFFFF, 1.0, 0.0);
+		var eBarSpr = new FlxSprite(drawerX + 16, eRowY);
+		eBarSpr.loadGraphic(eBarBmp, false, 0, 0, true);
+		try { eBarBmp.dispose(); } catch (_:Dynamic) {}
+		eBarSpr.antialiasing = true;
+		eBarSpr.scrollFactor.set();
+		eBarSpr.cameras = [cam];
+		drawerGroup.add(eBarSpr);
+
 		var eCount:Int = OnlineEmojiUtil.EMOJIS.length;
-		var availW:Int = drawerW - 32;
-		var eGap = 5;
-		var eSlotW = Std.int(Math.max(24, Math.floor((availW - (eCount - 1) * eGap) / eCount)));
-		var eStartX:Float = drawerX + 16 + Math.floor((availW - (eCount * eSlotW + (eCount - 1) * eGap)) * 0.5);
-		var icoSz = Std.int(Math.min(20, eSlotW - 8));
+		var eSlotW:Int = Std.int(Math.max(22, Math.floor((eBarW - 12) / eCount)));
+		var eStartX:Float = drawerX + 16 + Math.floor((eBarW - eCount * eSlotW) * 0.5);
+		var icoSz = Std.int(Math.min(19, eSlotW - 6));
 		for (ei in 0...eCount)
 		{
 			var em = OnlineEmojiUtil.EMOJIS[ei];
-			var ex:Float = eStartX + ei * (eSlotW + eGap);
-			var eb = new MiuixButton(ex, eRowY, eSlotW, 32, '', function()
+			var ex:Float = eStartX + ei * eSlotW;
+			var eb = new MiuixButton(ex, eRowY + 2, eSlotW, 30, '', function()
 			{
 				if (inputField != null && inputField.text.trim().length > 0)
 					inputField.text = inputField.text + ' ' + em.code;
@@ -622,24 +678,24 @@ class OnlineInGameChat extends FlxGroup
 					OnlineManager.sendChat(em.code);
 					closeDrawer();
 				}
-			}, 0xFF283040, 0xFF3E4A63, 0xFFFFFFFF, 11, 10, cam);
-			eb.bg.alpha = 0.72;
+			}, 0xFF283244, 0xFF3E4A63, 0xFFFFFFFF, 8, 10, cam);
+			eb.bg.alpha = 0.01;
 			drawerGroup.add(eb);
 			quickBtns.push(eb);
 
 			var icoGfx = OnlineEmojiUtil.getEmojiGraphic(em.id, icoSz);
 			if (icoGfx != null)
 			{
-				var ico = new FlxSprite(ex + Math.floor((eSlotW - icoSz) * 0.5), eRowY + Math.floor((32 - icoSz) * 0.5), icoGfx);
+				var ico = new FlxSprite(ex + Math.floor((eSlotW - icoSz) * 0.5), eRowY + Math.floor((34 - icoSz) * 0.5), icoGfx);
 				ico.scrollFactor.set();
 				ico.cameras = [cam];
 				drawerGroup.add(ico);
 			}
 		}
 
-		// Capsule input bar + circular blue ↑ vector send button
+		// Flat matte input pill + muted slate-blue circular ↑ vector send button
 		var inpY:Float = drawerY + drawerH - 52;
-		var inpBgBmp = OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, drawerW - 78, 38, 19, 0x28FFFFFF, 0x52FFFFFF, 1.0, 0.08);
+		var inpBgBmp = OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, drawerW - 78, 38, 19, 0x14FFFFFF, 0x28FFFFFF, 1.0, 0.0);
 		var inpBgSpr = new FlxSprite(drawerX + 16, inpY);
 		inpBgSpr.loadGraphic(inpBgBmp, false, 0, 0, true);
 		try { inpBgBmp.dispose(); } catch (_:Dynamic) {}
@@ -653,7 +709,6 @@ class OnlineInGameChat extends FlxGroup
 		inputField.input.androidSendAction = true;
 		inputField.onSubmit = sendAndClose;
 		inputField.alpha = 1.0;
-		// Keep only the sleek capsule inpBgSpr; suppress MiuixInputField's own inner frame on focus/visible toggles.
 		inputField.showBackground = false;
 		@:privateAccess
 		{
@@ -663,7 +718,7 @@ class OnlineInGameChat extends FlxGroup
 		drawerGroup.add(inputField);
 
 		sendBtn = new MiuixButton(drawerX + drawerW - 54, inpY + 1, 36, 36, '', function() sendAndClose(),
-			0xFF277AF7, 0xFF3E8BFF, FlxColor.WHITE, 18, 13, cam);
+			0xFF487ECC, 0xFF5A90DE, FlxColor.WHITE, 18, 13, cam);
 		sendBtn.bg.alpha = 0.94;
 		drawerGroup.add(sendBtn);
 
@@ -715,11 +770,12 @@ class OnlineInGameChat extends FlxGroup
 
 		drawerGroup.visible = true;
 		drawerGroup.active = true;
+		if (bubbleGroup != null) bubbleGroup.visible = false;
 		#if !mobile
 		if (drawerHintTxt != null)
 		{
 			var chatKeyLbl:String = (backend.Controls.instance != null) ? backend.Controls.instance.getOnlineChatKeyLabel() : 'T';
-			drawerHintTxt.text = '$chatKeyLbl close · Enter send';
+			drawerHintTxt.text = chatKeyLbl;
 		}
 		if (drawerOnlineTxt != null)
 		{
@@ -757,6 +813,7 @@ class OnlineInGameChat extends FlxGroup
 		}
 		drawerGroup.visible = false;
 		drawerGroup.active = false;
+		if (bubbleGroup != null) bubbleGroup.visible = true;
 		#if !mobile
 		FlxG.mouse.visible = _wasMouseVisible;
 		#end
@@ -1334,14 +1391,14 @@ class OnlineInGameChat extends FlxGroup
 		}
 		if (feedEmptyTxt != null) feedEmptyTxt.visible = false;
 
-		// Concept A crystal bubbles inside the stream area (bottom-up newest messages, full wrapped text)
-		var streamTop:Float = drawerY + 54;
-		var streamBot:Float = drawerY + 226;
+		// Concept A ("Minimal Matte Deck"): inline clean rows, soft blue accent row for own messages
+		var streamTop:Float = drawerY + 52;
+		var streamBot:Float = drawerY + 236;
 		var maxScroll:Int = Std.int(Math.max(0, curCount - 1));
 		if (_feedScrollOffset < 0) _feedScrollOffset = 0;
 		if (_feedScrollOffset > maxScroll) _feedScrollOffset = maxScroll;
 		var endIdx:Int = curCount - _feedScrollOffset;
-		var startIdx:Int = Std.int(Math.max(0, endIdx - 6));
+		var startIdx:Int = Std.int(Math.max(0, endIdx - 8));
 
 		var curY:Float = streamBot;
 		var idx:Int = endIdx - 1;
@@ -1349,6 +1406,7 @@ class OnlineInGameChat extends FlxGroup
 		while (idx >= startIdx)
 		{
 			var entry = OnlineManager.chatLog[idx];
+			var prevEntry = (idx > startIdx) ? OnlineManager.chatLog[idx - 1] : null;
 			idx--;
 			if (entry == null) continue;
 
@@ -1361,14 +1419,14 @@ class OnlineInGameChat extends FlxGroup
 
 			if (isSys)
 			{
-				var st = new FlxText(drawerX + 18, 0, drawerW - 36, '• ' + body, 11);
-				st.setFormat(Paths.font('loadScreen.ttf'), 11, 0xFFCBD5E1, CENTER);
+				var st = new FlxText(drawerX + 26, 0, drawerW - 44, body, 11);
+				st.setFormat(Paths.font('loadScreen.ttf'), 11, 0xFF6EE7B7, LEFT);
 				st.wordWrap = true;
 				st.antialiasing = true;
 				st.scrollFactor.set();
 				st.cameras = [cam];
 				st.drawFrame(true);
-				var sysH:Float = Math.max(22, Math.ceil(st.height) + 6);
+				var sysH:Float = Math.max(20, Math.ceil(st.height) + 4);
 				curY -= sysH + 4;
 				if (drawnAny && curY < streamTop)
 				{
@@ -1376,24 +1434,44 @@ class OnlineInGameChat extends FlxGroup
 					break;
 				}
 				if (curY < streamTop) curY = streamTop;
-				st.y = curY + 3;
+				st.y = curY + 2;
 				feedRowsGroup.add(st);
 				drawnAny = true;
 				continue;
 			}
 
-			var nameH:Float = isMe ? 2 : 16;
-			var maxTextW:Float = drawerW - 82;
+			var groupedPrev:Bool = (!isMe && prevEntry != null && prevEntry.system != true && prevEntry.from != null && prevEntry.from == entry.from);
+			var dispName:String = OnlineManager.resolveDisplayName(entry.from, entry.name, entry.isAccount, entry.displayName);
+			if (!dispName.startsWith('@')) dispName = '@' + dispName;
+			var customCol:Null<FlxColor> = (entry.color != null && entry.color.trim().length > 0) ? FlxColor.fromString(entry.color.trim()) : null;
+			var nCol:Int = isMe ? 0xFF93C5FD : ((customCol != null) ? customCol : 0xFF60A5FA);
 
-			// Measure real rendered pixel width & wrap long messages cleanly instead of truncating at 36 chars.
+			var nameW:Float = 0;
+			var nt:FlxText = null;
+			if (!groupedPrev)
+			{
+				nt = new FlxText(0, 0, 0, dispName, 12);
+				nt.setFormat(Paths.font('loadScreenBold.ttf'), 12, nCol, LEFT);
+				nt.wordWrap = false;
+				nt.autoSize = true;
+				nt.antialiasing = true;
+				nt.scrollFactor.set();
+				nt.cameras = [cam];
+				nt.drawFrame(true);
+				nameW = (nt.textField != null && nt.textField.textWidth > 0) ? Math.ceil(nt.textField.textWidth + 4) : Math.ceil(dispName.length * 7.0);
+				if (nameW > 130) nameW = 130;
+			}
+
+			var contentStartX:Float = isMe ? (drawerX + 26 + nameW + 6) : (drawerX + 28 + (groupedPrev ? 8 : (nameW + 8)));
+			var maxTextW:Float = Math.max(80, (drawerX + drawerW - 22) - contentStartX);
+
 			var mt:FlxText = null;
 			var realTextW:Float = 0;
-			var realTextH:Float = 0;
-			var isMultiLine:Bool = false;
+			var realTextH:Float = 16;
 			if (body.length > 0)
 			{
 				mt = new FlxText(0, 0, 0, body, 12);
-				mt.setFormat(Paths.font('loadScreen.ttf'), 12, 0xFFF8FAFF, LEFT);
+				mt.setFormat(Paths.font('loadScreen.ttf'), 12, 0xFFEEF2F9, LEFT);
 				mt.wordWrap = false;
 				mt.autoSize = true;
 				mt.antialiasing = true;
@@ -1409,10 +1487,7 @@ class OnlineInGameChat extends FlxGroup
 					mt.wordWrap = true;
 					mt.fieldWidth = maxTextW;
 					mt.drawFrame(true);
-					isMultiLine = true;
-					realTextW = (mt.textField != null && mt.textField.textWidth > 0)
-						? Math.min(maxTextW, Math.ceil(mt.textField.textWidth + 4))
-						: maxTextW;
+					realTextW = maxTextW;
 				}
 				else
 				{
@@ -1424,69 +1499,67 @@ class OnlineInGameChat extends FlxGroup
 				realTextH = Math.ceil(mt.height);
 			}
 			var rawEmojiSpan:Float = (emojiCount > 0) ? (emojiCount * 18 + (emojiCount - 1) * 3) : 0;
-			var emojiGap:Float = (body.length > 0 && emojiCount > 0) ? 6.0 : 0.0;
-			var inlineEmojis:Bool = (body.length > 0 && emojiCount > 0 && !isMultiLine && (realTextW + emojiGap + rawEmojiSpan <= maxTextW));
-			var contentW:Float = (body.length == 0)
-				? rawEmojiSpan
-				: (inlineEmojis ? (realTextW + emojiGap + rawEmojiSpan) : Math.max(realTextW, rawEmojiSpan));
-			var contentH:Float = (body.length == 0)
-				? 18
-				: (inlineEmojis ? Math.max(realTextH, 18) : (realTextH + (emojiCount > 0 ? 22 : 0)));
-			var bubW:Int = Std.int(Math.max(46, Math.min(drawerW - 56, Math.ceil(contentW) + 26)));
-			var bubH:Int = Std.int(Math.max(34, Math.ceil(contentH) + 16));
-			var maxBubH:Int = Std.int(Math.max(34, streamBot - streamTop - nameH - 4));
-			if (!drawnAny && bubH > maxBubH) bubH = maxBubH;
-
-			curY -= (bubH + nameH + 6);
+			var rowH:Int = Std.int(Math.max(isMe ? 28 : 22, Math.max(realTextH, emojiCount > 0 ? 18 : 0) + (isMe ? 10 : 6)));
+			curY -= (rowH + (groupedPrev ? 2 : 5));
 			if (drawnAny && curY < streamTop)
 			{
+				if (nt != null) try { nt.destroy(); } catch (_:Dynamic) {}
 				if (mt != null) try { mt.destroy(); } catch (_:Dynamic) {}
 				break;
 			}
 			if (curY < streamTop) curY = streamTop;
-			var bubX:Float = isMe ? (drawerX + drawerW - 16 - bubW) : (drawerX + 16);
-			var bubY:Float = curY + nameH;
 
-			if (!isMe)
+			if (isMe)
 			{
-				var dispName:String = OnlineManager.resolveDisplayName(entry.from, entry.name, entry.isAccount, entry.displayName);
-				var customCol:Null<FlxColor> = (entry.color != null && entry.color.trim().length > 0) ? FlxColor.fromString(entry.color.trim()) : null;
-				var nCol:Int = (customCol != null) ? customCol : 0xFFB8DCFF;
-				var nt = new FlxText(drawerX + 20, curY, drawerW - 60, dispName, 11);
-				nt.setFormat(Paths.font('loadScreenBold.ttf'), 11, nCol, LEFT);
-				nt.antialiasing = true;
-				nt.scrollFactor.set();
-				nt.cameras = [cam];
+				var rBmp = OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, drawerW - 28, rowH, 8, 0x1C3B82F6, 0x00000000, 0.0, 0.0);
+				var rSpr = new FlxSprite(drawerX + 14, curY);
+				rSpr.loadGraphic(rBmp, false, 0, 0, true);
+				try { rBmp.dispose(); } catch (_:Dynamic) {}
+				rSpr.scrollFactor.set();
+				rSpr.cameras = [cam];
+				feedRowsGroup.add(rSpr);
+
+				var barSpr = new FlxSprite(drawerX + 14, curY + 4).makeGraphic(3, Std.int(Math.max(12, rowH - 8)), 0xE660A5FA);
+				barSpr.scrollFactor.set();
+				barSpr.cameras = [cam];
+				feedRowsGroup.add(barSpr);
+			}
+			else if (!groupedPrev)
+			{
+				var dotBmp = new openfl.display.BitmapData(8, 8, true, 0x00000000);
+				var dSh = new openfl.display.Shape();
+				dSh.graphics.beginFill(nCol & 0xFFFFFF, 1.0);
+				dSh.graphics.drawCircle(4, 4, 3);
+				dSh.graphics.endFill();
+				dotBmp.draw(dSh, null, null, null, null, true);
+				var dotSpr = new FlxSprite(drawerX + 16, curY + Math.round((rowH - 6) * 0.5));
+				dotSpr.loadGraphic(dotBmp, false, 0, 0, true);
+				try { dotBmp.dispose(); } catch (_:Dynamic) {}
+				dotSpr.setGraphicSize(6, 6);
+				dotSpr.updateHitbox();
+				dotSpr.antialiasing = true;
+				dotSpr.scrollFactor.set();
+				dotSpr.cameras = [cam];
+				feedRowsGroup.add(dotSpr);
+			}
+
+			if (nt != null)
+			{
+				nt.setPosition(isMe ? (drawerX + 26) : (drawerX + 28), curY + Math.round((rowH - nt.height) * 0.5));
 				feedRowsGroup.add(nt);
 			}
 
-			var bFill:Int = isMe ? 0xC8277AF7 : 0x2EFFFFFF;
-			var bRim:Int = isMe ? 0x8AAFD6FF : 0x48FFFFFF;
-			var bBmp = OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, bubW, bubH, 16, bFill, bRim, 0.95, 0.09);
-			var bSpr = new FlxSprite(bubX, bubY);
-			bSpr.loadGraphic(bBmp, false, 0, 0, true);
-			try { bBmp.dispose(); } catch (_:Dynamic) {}
-			bSpr.antialiasing = true;
-			bSpr.scrollFactor.set();
-			bSpr.cameras = [cam];
-			feedRowsGroup.add(bSpr);
-
 			if (mt != null)
 			{
-				var contentX:Float = bubX + 13;
-				var textY:Float = (isMultiLine || (emojiCount > 0 && !inlineEmojis)) ? (bubY + 8) : (bubY + Math.round((bubH - realTextH) * 0.5));
-				mt.setPosition(contentX, textY);
+				mt.setPosition(contentStartX, curY + (realTextH > 20 ? 4 : Math.round((rowH - realTextH) * 0.5)));
 				feedRowsGroup.add(mt);
 			}
 
 			if (emojiCount > 0)
 			{
-				var ex:Float = (mt == null)
-					? (bubX + (bubW - rawEmojiSpan) * 0.5)
-					: (inlineEmojis ? (bubX + 13 + realTextW + emojiGap) : (bubX + 13));
-				var ey:Float = (mt == null || inlineEmojis)
-					? (bubY + (bubH - 18) * 0.5)
-					: (bubY + 8 + realTextH + 4);
+				var ex:Float = (mt == null) ? contentStartX : (contentStartX + realTextW + 6);
+				if (ex + rawEmojiSpan > drawerX + drawerW - 18) ex = Math.max(contentStartX, drawerX + drawerW - 18 - rawEmojiSpan);
+				var ey:Float = curY + Math.round((rowH - 18) * 0.5);
 				for (eid in parsed.emojiIds)
 				{
 					var eg = OnlineEmojiUtil.getEmojiGraphic(eid, 18);
@@ -1507,6 +1580,7 @@ class OnlineInGameChat extends FlxGroup
 	override public function update(elapsed:Float)
 	{
 		super.update(elapsed);
+		if (bubbleGroup != null) bubbleGroup.visible = !isOpen;
 
 		var expiredBubbles:Array<String> = null;
 		for (ownerKey => bub in _bubbles)
