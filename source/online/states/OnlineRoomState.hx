@@ -71,6 +71,7 @@ typedef LobbyStageActor =
 	var plateAvatar:FlxSprite;
 	var plateAvatarIcon:FlxSprite;
 	var plateAvatarHash:String;
+	var plateTagsSig:String;
 	var plateStatusTxt:FlxText;
 	var plateStatusStr:String;
 	var plateStatusCol:Int;
@@ -9396,7 +9397,7 @@ function spawnIsolatedLobbyChar(
 		return {label: 'Not Ready', col: 0xFF94A3B8};
 	}
 
-	function resolveMemberCardMeta(playerId:String):{name:String, hash:String, skin:String, isHost:Bool}
+	function resolveMemberCardMeta(playerId:String):{name:String, hash:String, skin:String, isHost:Bool, tags:Array<Dynamic>}
 	{
 		var r = OnlineManager.room;
 		if (r != null && r.members != null)
@@ -9410,12 +9411,13 @@ function spawnIsolatedLobbyChar(
 						name: m.name != null ? m.name : '',
 						hash: h,
 						skin: m.skin != null ? m.skin : '',
-						isHost: m.isHost == true
+						isHost: m.isHost == true,
+						tags: m.tags
 					};
 				}
 			}
 		}
-		return {name: '', hash: '', skin: '', isHost: false};
+		return {name: '', hash: '', skin: '', isHost: false, tags: null};
 	}
 
 	function disposeActorPlateSprite(sp:FlxSprite)
@@ -9583,7 +9585,7 @@ function spawnIsolatedLobbyChar(
 	}
 
 	function buildActorNameplate(slotCenterX:Float, headWorldY:Float, isBf:Bool, tagTxt:String, playerId:String):{
-		bg:FlxSprite, txt:FlxText, avatar:FlxSprite, avatarIcon:FlxSprite, avatarHash:String,
+		bg:FlxSprite, txt:FlxText, avatar:FlxSprite, avatarIcon:FlxSprite, avatarHash:String, tagsSig:String,
 		statusTxt:FlxText, statusStr:String, statusCol:Int,
 		pillY:Float, pingBg:FlxSprite, pingIcon:FlxSprite, pingTxt:FlxText,
 		pingStr:String, pingCol:Int, pingBars:Int, pingW:Int,
@@ -9615,7 +9617,10 @@ function spawnIsolatedLobbyChar(
 		plateTxt.autoSize = false;
 
 		// Sleek floating lobby card (clean gap above head + bold geometric font, wide enough for [HOST])
-		var cardH = 88;
+		var cardTags = online.OnlineTagChip.parseTags(meta.tags);
+		var cardTagsSig:String = online.OnlineTagChip.signature(meta.tags);
+		var hasCardTags:Bool = (cardTags.length > 0);
+		var cardH = hasCardTags ? 114 : 88;
 		var avSize = 68;
 		var chipW = 90;
 		var chipH = 24;
@@ -9631,6 +9636,11 @@ function spawnIsolatedLobbyChar(
 		var plateFill:Int = OnlineUiKit.isDarkMode ? 0xBA0B101C : 0xD8FFFFFF;
 		var blurBd:BitmapData = ensureLobbyBlurBackdrop(false);
 		var fbBmp = OnlineUiKit.buildFrostedCardBitmap(blurBd, cardX, cardY, cardW, cardH, 22, plateFill, rimCol, 1.0, 0.14);
+		if (hasCardTags)
+		{
+			var tagRowLocalX:Float = hasAvPhoto ? (10 + avSize + 15) : 16;
+			online.OnlineTagChip.drawRowIntoBitmap(fbBmp, meta.tags, tagRowLocalX, 82, cardW - 14, 21, 10, 6);
+		}
 		var plateGfx = flixel.graphics.FlxGraphic.fromBitmapData(fbBmp, false, '__uli_np_${playerId}_${cardW}x${cardH}_${Std.random(999999)}', false);
 		var plateBg:FlxSprite = new FlxSprite(cardX, cardY);
 		if (Paths.isGraphicValid(plateGfx))
@@ -9649,7 +9659,7 @@ function spawnIsolatedLobbyChar(
 		if (hasAvPhoto)
 		{
 			var avCx = cardX + 10 + avSize * 0.5;
-			var avCy = cardY + cardH * 0.5;
+			var avCy = cardY + 44;
 			plateAvatar = online.OnlineAvatarManager.makeSquirclePhotoSprite(
 				avCx, avCy, avSize, avBmp, 'np2_' + meta.name + '_' + meta.hash, 0x58FFFFFF, OnlineUiKit.BG_INSET, camUI
 			);
@@ -9860,6 +9870,7 @@ function spawnIsolatedLobbyChar(
 		return {
 			bg: plateBg, txt: plateTxt, avatar: plateAvatar, avatarIcon: plateAvatarIcon,
 			avatarHash: hasAvPhoto ? meta.hash : '',
+			tagsSig: cardTagsSig,
 			statusTxt: plateStatusTxt, statusStr: stInfo.label, statusCol: stInfo.col,
 			pillY: cardY, pingBg: null, pingIcon: pingIcon, pingTxt: pingTxt,
 			pingStr: pState.label, pingCol: pState.col, pingBars: pState.bars, pingW: Std.int(infoW),
@@ -10058,6 +10069,7 @@ function spawnIsolatedLobbyChar(
 			plateAvatar: plate.avatar,
 			plateAvatarIcon: plate.avatarIcon,
 			plateAvatarHash: plate.avatarHash,
+			plateTagsSig: plate.tagsSig,
 			plateStatusTxt: plate.statusTxt,
 			plateStatusStr: plate.statusStr,
 			plateStatusCol: plate.statusCol,
@@ -10170,7 +10182,8 @@ function spawnIsolatedLobbyChar(
 				var liveAvInfo = resolveMemberCardMeta(entry.playerId);
 				var liveAvReady:Bool = (liveAvInfo.hash.length > 0 && online.OnlineAvatarManager.getBitmap(liveAvInfo.name, liveAvInfo.hash, false) != null);
 				var wantAvHash:String = liveAvReady ? liveAvInfo.hash : '';
-				var avatarChanged = (existing.plateAvatarHash != wantAvHash);
+				var wantTagsSig:String = online.OnlineTagChip.signature(liveAvInfo.tags);
+				var avatarChanged = (existing.plateAvatarHash != wantAvHash || existing.plateTagsSig != wantTagsSig);
 				if (movedSlot || existing.tagTxt != tagTxt || avatarChanged)
 				{
 					if (existing.plateBg != null) disposeActorPlateSprite(existing.plateBg);
@@ -10215,6 +10228,7 @@ function spawnIsolatedLobbyChar(
 					existing.plateAvatar = plate.avatar;
 					existing.plateAvatarIcon = plate.avatarIcon;
 					existing.plateAvatarHash = plate.avatarHash;
+					existing.plateTagsSig = plate.tagsSig;
 					existing.plateStatusTxt = plate.statusTxt;
 					existing.plateStatusStr = plate.statusStr;
 					existing.plateStatusCol = plate.statusCol;
@@ -12283,7 +12297,8 @@ function spawnIsolatedLobbyChar(
 			sigBuf.add(m.modState); sigBuf.add(':');
 			sigBuf.add(m.modPercent); sigBuf.add(':');
 			sigBuf.add(m.globalRank != null ? m.globalRank : 0); sigBuf.add(':');
-			sigBuf.add(m.globalFP != null ? Std.int(m.globalFP) : 0); sigBuf.add(';');
+			sigBuf.add(m.globalFP != null ? Std.int(m.globalFP) : 0); sigBuf.add(':');
+			sigBuf.add(online.OnlineTagChip.signature(m.tags)); sigBuf.add(';');
 		}
 		var sig:String = sigBuf.toString();
 		if (sig == _lastRosterSig) return;
@@ -12378,16 +12393,20 @@ function spawnIsolatedLobbyChar(
 				var nameTxt = makeRosterText(textLeftX, nameY, nameMaxW, nameLabel, compact ? 11 : 14, OnlineUiKit.TXT_PRIMARY, true, LEFT);
 				rosterGroup.add(nameTxt);
 
+				nameTxt.drawFrame(true);
+				var measuredNameW:Float = (nameTxt.textField != null && nameTxt.textField.textWidth > 0)
+					? Math.min(nameMaxW, nameTxt.textField.textWidth + 10)
+					: Math.min(nameMaxW, nameLabel.length * (compact ? 6.5 : 8.0) + 10);
+				var afterNameX:Float = textLeftX + measuredNameW;
 				if (hasRoleTag)
 				{
-					nameTxt.drawFrame(true);
-					var measuredNameW:Float = (nameTxt.textField != null && nameTxt.textField.textWidth > 0)
-						? Math.min(nameMaxW, nameTxt.textField.textWidth + 10)
-						: Math.min(nameMaxW, nameLabel.length * (compact ? 6.5 : 8.0) + 10);
 					var rCol:Int = p.isHost ? OnlineUiKit.ACCENT_AMBER_TXT : OnlineUiKit.ACCENT_VIOLET_TXT;
-					var roleTxt = makeRosterText(textLeftX + measuredNameW, nameY + (compact ? 1 : 2), roleTagW, roleText, compact ? 9 : 10, rCol, true, LEFT);
+					var roleTxt = makeRosterText(afterNameX, nameY + (compact ? 1 : 2), roleTagW, roleText, compact ? 9 : 10, rCol, true, LEFT);
 					rosterGroup.add(roleTxt);
+					afterNameX += roleTagW + 4;
 				}
+				if (p.tags != null)
+					online.OnlineTagChip.renderRowToSpriteGroup(rosterGroup, p.tags, afterNameX, nameY + (compact ? 0 : 1), badgeX - 6, compact ? 14 : 17, 9, 4, camUI);
 
 				var teamLbl = p.bfSide ? tr('online_team_right', 'Team Right') : tr('online_team_left', 'Team Left');
 				var skLabel = if (OnlineManager.isPlayerSkinHidden(p.id))
@@ -14691,7 +14710,8 @@ function spawnIsolatedLobbyChar(
 			var avInfo = resolveMemberCardMeta(pid);
 			var ready:Bool = (avInfo.hash.length > 0 && online.OnlineAvatarManager.getBitmap(avInfo.name, avInfo.hash, false) != null);
 			var wantHash:String = ready ? avInfo.hash : '';
-			if (actor.plateAvatarHash == wantHash) continue;
+			var wantTagsSig:String = online.OnlineTagChip.signature(avInfo.tags);
+			if (actor.plateAvatarHash == wantHash && actor.plateTagsSig == wantTagsSig) continue;
 			if (actor.plateBg != null) disposeActorPlateSprite(actor.plateBg);
 			if (actor.plateTxt != null) { FlxTween.cancelTweensOf(actor.plateTxt); nameplatesGroup.remove(actor.plateTxt, true); try { actor.plateTxt.destroy(); } catch (_:Dynamic) {} }
 			if (actor.plateAvatar != null) { FlxTween.cancelTweensOf(actor.plateAvatar); nameplatesGroup.remove(actor.plateAvatar, true); try { actor.plateAvatar.destroy(); } catch (_:Dynamic) {} }
@@ -14713,6 +14733,7 @@ function spawnIsolatedLobbyChar(
 			actor.plateAvatar = plate.avatar;
 			actor.plateAvatarIcon = plate.avatarIcon;
 			actor.plateAvatarHash = plate.avatarHash;
+			actor.plateTagsSig = plate.tagsSig;
 			actor.plateStatusTxt = plate.statusTxt;
 			actor.plateStatusStr = plate.statusStr;
 			actor.plateStatusCol = plate.statusCol;

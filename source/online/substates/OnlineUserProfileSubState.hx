@@ -193,7 +193,7 @@ class OnlineUserProfileSubState extends MusicBeatSubstate
 		_metaTxt = MiuixUI.makeText(_mx + 28, _my + 96, innerW - 80, '', 12, OnlineUiKit.TXT_MUTED, false, LEFT, _camModal);
 		_contentGroup.add(_metaTxt);
 
-		rebuildProfileAvatar(_username, _fallbackFriend != null ? _fallbackFriend.skin : '', _fallbackFriend != null ? _fallbackFriend.avatarHash : '', '', '', false);
+		rebuildProfileAvatar(_username, _fallbackFriend != null ? _fallbackFriend.skin : '', _fallbackFriend != null ? _fallbackFriend.avatarHash : '', '', '', false, null);
 
 		// Bio / Description inset card
 		var bioLblY:Float = _my + 132;
@@ -346,7 +346,7 @@ class OnlineUserProfileSubState extends MusicBeatSubstate
 		OnlineManager.requestUserProfile(_username);
 	}
 
-	function layoutHeaderText(hasPhoto:Bool, role:String, isBanned:Bool = false)
+	function layoutHeaderText(hasPhoto:Bool, role:String, isBanned:Bool = false, ?tags:Array<Dynamic> = null)
 	{
 		_hasAvatarPhoto = hasPhoto;
 		var textX:Float = hasPhoto ? (_mx + 28 + 88 + 20) : (_mx + 28);
@@ -365,16 +365,16 @@ class OnlineUserProfileSubState extends MusicBeatSubstate
 			for (m in _badgeGroup.members)
 				if (m != null) m.destroy();
 			_badgeGroup.clear();
+			var nextX:Float = textX + ((_nameTxt != null && _nameTxt.textField != null && _nameTxt.textField.textWidth > 0)
+				? Math.ceil(_nameTxt.textField.textWidth)
+				: (_nameTxt != null ? _nameTxt.text.length * 14.5 : 0)) + 12;
+			var by:Float = (_nameTxt != null ? _nameTxt.y : (_my + 36)) + 5;
 			var badgeTxt:String = isBanned ? 'BANNED' : ((role != null && role.toLowerCase() == 'admin') ? 'ADMIN' : '');
 			if (badgeTxt.length > 0 && _nameTxt != null)
 			{
-				var nameW:Float = (_nameTxt.textField != null && _nameTxt.textField.textWidth > 0)
-					? Math.ceil(_nameTxt.textField.textWidth)
-					: (_nameTxt.text.length * 14.5);
 				var bw = isBanned ? 78 : 68;
 				var bh = 22;
-				var bx:Float = Math.min(_mx + _mw - 64 - bw, textX + nameW + 12);
-				var by:Float = _nameTxt.y + 5;
+				var bx:Float = Math.min(_mx + _mw - 64 - bw, nextX);
 				var bgCol = isBanned ? 0x42EF4444 : 0x34F59E0B;
 				var rimCol = isBanned ? 0xCCEF4444 : 0x96F59E0B;
 				var txtCol = isBanned ? 0xFFFCA5A5 : OnlineUiKit.ACCENT_AMBER_TXT;
@@ -385,14 +385,17 @@ class OnlineUserProfileSubState extends MusicBeatSubstate
 				bTxt.scrollFactor.set();
 				bTxt.cameras = [_camModal];
 				_badgeGroup.add(bTxt);
+				nextX = bx + bw + 6;
 			}
+			if (tags != null && _nameTxt != null)
+				online.OnlineTagChip.renderRowToGroup(_badgeGroup, tags, nextX, by, _mx + _mw - 64, 22, 10, 6, _camModal);
 		}
 		if (_nameTxt != null) _nameTxt.autoSize = false;
 		if (_statusTxt != null) { _statusTxt.x = textX; _statusTxt.fieldWidth = Math.max(80, maxW); }
-		if (_metaTxt != null) { _metaTxt.x = textX; _metaTxt.fieldWidth = maxW; }
+		if (_metaTxt != null) { _metaTxt.x = textX; _metaTxt.fieldWidth = Math.max(80, maxW); }
 	}
 
-	function rebuildProfileAvatar(username:String, skin:String, avatarHash:String, pendingHash:String, ?role:String = '', isBanned:Bool = false)
+	function rebuildProfileAvatar(username:String, skin:String, avatarHash:String, pendingHash:String, ?role:String = '', isBanned:Bool = false, ?tags:Array<Dynamic> = null)
 	{
 		if (_avatarGroup == null) return;
 		for (m in _avatarGroup.members)
@@ -423,11 +426,11 @@ class OnlineUserProfileSubState extends MusicBeatSubstate
 		if (photoBmp != null)
 		{
 			_avatarGroup.add(online.OnlineAvatarManager.makeSquirclePhotoSprite(_avCenterX, _avCenterY, 88, photoBmp, cacheTag, borderCol, OnlineUiKit.BG_CARD, _camModal));
-			layoutHeaderText(true, role, isBanned);
+			layoutHeaderText(true, role, isBanned, tags);
 			return;
 		}
 
-		layoutHeaderText(false, role, isBanned);
+		layoutHeaderText(false, role, isBanned, tags);
 	}
 
 	function applyProfile(p:OnlineUserProfile)
@@ -437,7 +440,7 @@ class OnlineUserProfileSubState extends MusicBeatSubstate
 		var es:Bool = isEs();
 		var role:String = p.role != null ? p.role : '';
 		var isBan:Bool = (p.banned == true);
-		rebuildProfileAvatar(p.username, p.skin, p.avatarHash, p.avatarPendingHash, role, isBan);
+		rebuildProfileAvatar(p.username, p.skin, p.avatarHash, p.avatarPendingHash, role, isBan, p.tags);
 
 		var st = p.status != null ? p.status : 'offline';
 		var stCol:Int = OnlineUiKit.TXT_MUTED;
@@ -545,7 +548,7 @@ class OnlineUserProfileSubState extends MusicBeatSubstate
 							_noticeTxt.color = ok ? OnlineUiKit.ACCENT_CYAN : OnlineUiKit.ACCENT_RED_TXT;
 						}
 						if (_curProfile != null)
-							rebuildProfileAvatar(_curProfile.username, _curProfile.skin, _curProfile.avatarHash, _curProfile.avatarPendingHash, _curProfile.role, _curProfile.banned == true);
+							rebuildProfileAvatar(_curProfile.username, _curProfile.skin, _curProfile.avatarHash, _curProfile.avatarPendingHash, _curProfile.role, _curProfile.banned == true, _curProfile.tags);
 					});
 				}
 			});
@@ -696,7 +699,7 @@ class OnlineUserProfileSubState extends MusicBeatSubstate
 	{
 		super.update(elapsed);
 		if (_curProfile != null && online.OnlineAvatarManager.version != _lastAvatarVer)
-			rebuildProfileAvatar(_curProfile.username, _curProfile.skin, _curProfile.avatarHash, _curProfile.avatarPendingHash, _curProfile.role, _curProfile.banned == true);
+			rebuildProfileAvatar(_curProfile.username, _curProfile.skin, _curProfile.avatarHash, _curProfile.avatarPendingHash, _curProfile.role, _curProfile.banned == true, _curProfile.tags);
 		if (controls.BACK || FlxG.keys.justPressed.ESCAPE #if android || FlxG.android.justReleased.BACK #end)
 		{
 			FlxG.sound.play(Paths.sound('cancelMenu'), 0.55);

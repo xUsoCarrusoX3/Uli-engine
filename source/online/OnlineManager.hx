@@ -18,6 +18,7 @@ typedef OnlinePlayer =
 	@:optional var avatarHash:String;
 	@:optional var globalRank:Null<Int>;
 	@:optional var globalFP:Null<Float>;
+	@:optional var tags:Array<Dynamic>;
 	@:optional var voiceDeafened:Null<Bool>;
 	@:optional var mutedPeerIds:Array<String>;
 	@:optional var showCustomSkins:Null<Bool>;
@@ -268,6 +269,7 @@ typedef OnlineUserProfile =
 	@:optional var globalFP:Null<Float>;
 	@:optional var avgAccuracy:Null<Float>;
 	@:optional var role:String;
+	@:optional var tags:Array<Dynamic>;
 	@:optional var banned:Null<Bool>;
 	@:optional var lastSeenAt:Null<Float>;
 	@:optional var lastSeenAgoSec:Null<Int>;
