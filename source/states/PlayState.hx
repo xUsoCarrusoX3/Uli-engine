@@ -407,7 +407,9 @@ class PlayState extends MusicBeatState
 		lastGroupX:Float,
 		lastGroupY:Float,
 		lastCharName:String,
-		lastRefColor:Int
+		lastRefColor:Int,
+		lastRefShader:flixel.system.FlxAssets.FlxShader,
+		mirroredShader:flixel.system.FlxAssets.FlxShader
 	}> = new Map();
 	var _onlineExtraTrackCount:Int = 0;
 	var _onlineInfoBannerTimer:FlxTimer = null;
@@ -773,6 +775,87 @@ class PlayState extends MusicBeatState
 			{
 				extraChar.color = mainRef.color;
 				tr.lastRefColor = mainRef.color;
+			}
+			syncSingleOnlineExtraShader(extraChar, mainRef, tr);
+		}
+	}
+
+	function syncSingleOnlineExtraShader(extraChar:Character, mainRef:Character, tr:Dynamic)
+	{
+		if (extraChar == null || mainRef == null || tr == null) return;
+		var refSh:flixel.system.FlxAssets.FlxShader = mainRef.shader;
+		var lastRefSh:flixel.system.FlxAssets.FlxShader = tr.lastRefShader;
+		var mirSh:flixel.system.FlxAssets.FlxShader = tr.mirroredShader;
+
+		if (refSh != lastRefSh || (refSh != null && extraChar.shader == null))
+		{
+			if (refSh == null)
+			{
+				if (extraChar.shader == mirSh)
+					extraChar.shader = null;
+				tr.lastRefShader = null;
+				tr.mirroredShader = null;
+			}
+			else if (Std.isOfType(refSh, backend.VSliceModCompat.VSliceDropShadowShader))
+			{
+				var src:backend.VSliceModCompat.VSliceDropShadowShader = cast refSh;
+				var ds = new backend.VSliceModCompat.VSliceDropShadowShader();
+				ds.color = src.color;
+				ds.angle = src.angle;
+				ds.angleOffset = src.angleOffset;
+				ds.distance = src.distance;
+				ds.strength = src.strength;
+				ds.threshold = src.threshold;
+				ds.baseHue = src.baseHue;
+				ds.baseSaturation = src.baseSaturation;
+				ds.baseBrightness = src.baseBrightness;
+				ds.baseContrast = src.baseContrast;
+				ds.maskThreshold = src.maskThreshold;
+				var sameChar:Bool = (extraChar.curCharacter == mainRef.curCharacter);
+				if (sameChar && src.useAltMask && src.altMaskImage != null)
+				{
+					ds.altMaskImage = src.altMaskImage;
+					ds.useAltMask = true;
+				}
+				ds.attachedSprite = extraChar;
+				extraChar.shader = ds;
+				if (extraChar.frame != null) ds.updateFrameInfo(extraChar.frame);
+				tr.lastRefShader = refSh;
+				tr.mirroredShader = ds;
+			}
+			else
+			{
+				extraChar.shader = refSh;
+				tr.lastRefShader = refSh;
+				tr.mirroredShader = refSh;
+			}
+		}
+		else if (refSh != null && mirSh != null && mirSh != refSh
+			&& Std.isOfType(refSh, backend.VSliceModCompat.VSliceDropShadowShader)
+			&& Std.isOfType(mirSh, backend.VSliceModCompat.VSliceDropShadowShader))
+		{
+			var src:backend.VSliceModCompat.VSliceDropShadowShader = cast refSh;
+			var dst:backend.VSliceModCompat.VSliceDropShadowShader = cast mirSh;
+			if (dst.color != src.color) dst.color = src.color;
+			if (dst.angle != src.angle) dst.angle = src.angle;
+			if (dst.angleOffset != src.angleOffset) dst.angleOffset = src.angleOffset;
+			if (dst.distance != src.distance) dst.distance = src.distance;
+			if (dst.strength != src.strength) dst.strength = src.strength;
+			if (dst.threshold != src.threshold) dst.threshold = src.threshold;
+			if (dst.baseHue != src.baseHue) dst.baseHue = src.baseHue;
+			if (dst.baseSaturation != src.baseSaturation) dst.baseSaturation = src.baseSaturation;
+			if (dst.baseBrightness != src.baseBrightness) dst.baseBrightness = src.baseBrightness;
+			if (dst.baseContrast != src.baseContrast) dst.baseContrast = src.baseContrast;
+			if (dst.maskThreshold != src.maskThreshold) dst.maskThreshold = src.maskThreshold;
+			var sameChar:Bool = (extraChar.curCharacter == mainRef.curCharacter);
+			if (sameChar && src.useAltMask && src.altMaskImage != null)
+			{
+				if (dst.altMaskImage != src.altMaskImage) dst.altMaskImage = src.altMaskImage;
+				if (!dst.useAltMask) dst.useAltMask = true;
+			}
+			else if (dst.useAltMask)
+			{
+				dst.useAltMask = false;
 			}
 		}
 	}
@@ -2803,7 +2886,9 @@ class PlayState extends MusicBeatState
 					lastGroupX: trackGrp != null ? trackGrp.x : 0.0,
 					lastGroupY: trackGrp != null ? trackGrp.y : 0.0,
 					lastCharName: initMainCharName != null ? initMainCharName : '',
-					lastRefColor: mainRef != null ? mainRef.color : 0xFFFFFFFF
+					lastRefColor: mainRef != null ? mainRef.color : 0xFFFFFFFF,
+					lastRefShader: null,
+					mirroredShader: null
 				});
 				_onlineExtraTrackCount++;
 			}
@@ -4129,6 +4214,9 @@ class PlayState extends MusicBeatState
 				tr.lastRefX = mainRef.x;
 				tr.lastRefY = mainRef.y;
 				tr.lastRefColor = mainRef.color;
+				tr.lastRefShader = null;
+				tr.mirroredShader = null;
+				syncSingleOnlineExtraShader(nextEx, mainRef, tr);
 			}
 			tr.lastGroupX = grp.x;
 			tr.lastGroupY = grp.y;
