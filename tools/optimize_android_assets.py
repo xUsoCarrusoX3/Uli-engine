@@ -1,6 +1,6 @@
 """Shrinks staged Android APK assets (OGG songs/music + MP4 cutscenes + PNG sprites)
 while preserving original source assets on PC, keeping universal armv7+arm64 UliEngine.apk
-safely below 249.99 MB (and 32-bit Android's ~256 MiB PackageInstaller/libziparchive ceiling).
+safely below 255 MiB (and 32-bit Android's ~256 MiB PackageInstaller/libziparchive ceiling).
 """
 
 from __future__ import annotations

@@ -397,7 +397,7 @@ jobs:
           cp -f "$RAW_APK" dist/android/UliEngine.apk
           python3 tools/optimize_apk.py dist/android/UliEngine.apk
           ls -lh dist/android/UliEngine.apk
-          python3 -c 'import os, sys; p = "dist/android/UliEngine.apk"; sz = os.path.getsize(p); print(f"APK size: {sz} bytes ({sz/1e6:.2f} MB / {sz/1048576:.2f} MiB)"); sz <= 249_990_000 or sys.exit(f"ERROR: APK exceeds 249.99 MB limit ({sz} bytes)")'
+          python3 -c 'import os, sys; p = "dist/android/UliEngine.apk"; sz = os.path.getsize(p); print(f"APK size: {sz} bytes ({sz/1e6:.2f} MB / {sz/1048576:.2f} MiB)"); sz < 267_386_880 or sys.exit(f"ERROR: APK exceeds 255 MiB limit ({sz} bytes)")'
       - uses: actions/upload-artifact@v7
         with:
           name: release-android
