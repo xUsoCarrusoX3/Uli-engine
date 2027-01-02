@@ -298,7 +298,7 @@ class VideoSprite extends FlxSpriteGroup {
 
 		if(canSkip)
 		{
-			if(Controls.instance.pressed('accept'))
+			if(Controls.instance.pressed('accept') #if mobile || isTouchHoldSkipPressed() #end)
 			{
 				holdingTime = Math.max(0, Math.min(_timeToSkip, holdingTime + elapsed));
 			}
@@ -319,6 +319,22 @@ class VideoSprite extends FlxSpriteGroup {
 		}
 		super.update(elapsed);
 	}
+
+	#if mobile
+	function isTouchHoldSkipPressed():Bool
+	{
+		if (waiting) return false;
+		var ps = states.PlayState.instance;
+		if (ps != null && (ps.paused || (!ps.inCutscene && @:privateAccess ps.startedCountdown && !ps.endingSong))) return false;
+		if (FlxG.state != null && FlxG.state.subState != null) return false;
+		if (FlxG.touches != null && FlxG.touches.list != null)
+		{
+			for (t in FlxG.touches.list)
+				if (t != null && t.pressed) return true;
+		}
+		return FlxG.mouse != null && FlxG.mouse.pressed;
+	}
+	#end
 
 	function set_canSkip(newValue:Bool)
 	{
