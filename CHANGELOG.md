@@ -4,6 +4,8 @@
 - Better V slice compatibility
 - Stress (Pico Mix) Fixed
 - fixed P2P socket close race / Android SIGSEGV, improved uli-wt-client disconnect detection and voice chat stability, enabled Android cleartext HTTP for compatible endpoints, and added early crash breadcrumbs to AndroidCrashHandler.
+- GF new skin selector (Options -> Visuals -> GF Skin; put skin folders in `mods/gfSkins/<name>/`)
+- Listen CNE songs fixed
 
 # Uli Engine v5.7
 
