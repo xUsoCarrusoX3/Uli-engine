@@ -1914,7 +1914,7 @@ class Character extends FlxSprite
 			var normX = 0.0;
 			var normY = 0.0;
 			#if flxanimate
-			var activeSetB = getActiveVSliceAtlasBounds();
+			var activeSetB = getCurrentVSliceAtlasBounds();
 			if (activeSetB != null)
 			{
 				normX = flipX ? -activeSetB.x : activeSetB.x;
@@ -2621,7 +2621,7 @@ class Character extends FlxSprite
                                 }
                                 else if (isAnimateAtlas)
                                 {
-                                        var activeB = getActiveVSliceAtlasBounds();
+                                        var activeB = getCurrentVSliceAtlasBounds();
                                         if (activeB != null)
                                         {
                                                 normDx = flipX ? -activeB.x : activeB.x;
@@ -2710,6 +2710,36 @@ public function copyAtlasValues()
 			entry.spr.visible = visible;
 			entry.spr.alpha = alpha;
 		}
+	}
+
+	public function getCurrentVSliceAtlasBounds():flixel.math.FlxRect
+	{
+		#if flxanimate
+		if (isVSliceChar && isAnimateAtlas && atlas != null && activeSecondaryAtlas == null
+			&& _lastPlayedAnimation != null && vsliceAnimIsSymbol.get(_lastPlayedAnimation) == true)
+		{
+			var curSymName:String = vsliceAnimSymbolName.get(_lastPlayedAnimation);
+			if (curSymName == null && atlas.anim != null && atlas.anim.curSymbol != null)
+				curSymName = atlas.anim.curSymbol.name;
+			if (curSymName != null && curSymName.length > 0)
+			{
+				var csb = vsliceSymbolBounds.get(curSymName);
+				if (csb == null)
+				{
+					csb = flxanimate.PsychFlxAnimate.computeSymbolTimelineBoundsFor(atlas, curSymName, true);
+					if (csb != null && (csb.width > 0 || csb.height > 0))
+						vsliceSymbolBounds.set(curSymName, csb);
+					else
+					{
+						if (csb != null) csb.put();
+						csb = null;
+					}
+				}
+				if (csb != null) return csb;
+			}
+		}
+		#end
+		return getActiveVSliceAtlasBounds();
 	}
 
 	public function getActiveVSliceAtlasBounds():flixel.math.FlxRect

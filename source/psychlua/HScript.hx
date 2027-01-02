@@ -3960,7 +3960,35 @@ class CustomInterp extends crowplexus.hscript.Interp
 
 			if (Std.isOfType(o, flixel.group.FlxGroup.FlxTypedGroup))
 			{
-				if (f == 'strumlineNotes') return o;
+				if (f == 'strumlineNotes')
+				{
+					if (states.PlayState.instance != null && (o == states.PlayState.instance.playerStrums || o == states.PlayState.instance.opponentStrums))
+					{
+						var isPlrSn:Bool = (o == states.PlayState.instance.playerStrums);
+						var snKey:String = isPlrSn ? '_vslice_playerStrumNotesProxy' : '_vslice_oppStrumNotesProxy';
+						var snp:Dynamic = states.PlayState.instance.variables.get(snKey);
+						if (snp == null)
+						{
+							snp = new backend.VSliceModCompat.VSliceStrumlineNotesProxy(isPlrSn);
+							states.PlayState.instance.variables.set(snKey, snp);
+						}
+						return snp;
+					}
+					return o;
+				}
+				if (f == 'members' && isVSliceInterp && states.PlayState.instance != null
+					&& (o == states.PlayState.instance.playerStrums || o == states.PlayState.instance.opponentStrums))
+				{
+					var isPlrLayer:Bool = (o == states.PlayState.instance.playerStrums);
+					var lKey:String = isPlrLayer ? '_vslice_playerStrumLayers' : '_vslice_oppStrumLayers';
+					var layers:Dynamic = states.PlayState.instance.variables.get(lKey);
+					if (layers == null)
+					{
+						layers = backend.VSliceModCompat.VSliceStrumlineLayerProxy.buildLayers(isPlrLayer);
+						states.PlayState.instance.variables.set(lKey, layers);
+					}
+					return layers;
+				}
 				if (f == 'holdNotes' && states.PlayState.instance != null)
 				{
 					if (o == states.PlayState.instance.playerStrums)

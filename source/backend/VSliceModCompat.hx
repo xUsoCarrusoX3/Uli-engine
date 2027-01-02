@@ -10433,6 +10433,418 @@ class VSliceStrumNotesProxy extends flixel.FlxBasic
 }
 
 @:keep
+class VSliceStrumlineNotesProxy extends flixel.FlxBasic
+{
+	public var isPlayer:Bool;
+	var _scrollFactor:flixel.math.FlxPoint = null;
+	public var members(get, never):Array<objects.StrumNote>;
+	public var length(get, never):Int;
+	public var scrollFactor(get, never):flixel.math.FlxPoint;
+	@:isVar public var alpha(get, set):Float;
+	@:isVar public var x(get, set):Float;
+	@:isVar public var y(get, set):Float;
+	public var width(get, never):Float;
+	public var height(get, never):Float;
+
+	public function new(isPlayer:Bool)
+	{
+		super();
+		this.isPlayer = isPlayer;
+	}
+
+	inline function getGroup():flixel.group.FlxGroup.FlxTypedGroup<objects.StrumNote>
+	{
+		var ps = states.PlayState.instance;
+		if (ps == null) return null;
+		return isPlayer ? ps.playerStrums : ps.opponentStrums;
+	}
+
+	@:keep function get_members():Array<objects.StrumNote>
+	{
+		var g = getGroup();
+		return (g != null && g.members != null) ? g.members : [];
+	}
+
+	@:keep function get_length():Int
+	{
+		var g = getGroup();
+		return (g != null) ? g.length : 0;
+	}
+
+	@:keep public function iterator():Iterator<objects.StrumNote>
+	{
+		return get_members().iterator();
+	}
+
+	@:keep public function forEach(fn:Dynamic->Void, Recurse:Bool = false):Void
+	{
+		if (fn == null) return;
+		for (m in get_members())
+			if (m != null) fn(m);
+	}
+
+	@:keep public function forEachAlive(fn:Dynamic->Void, Recurse:Bool = false):Void
+	{
+		if (fn == null) return;
+		for (m in get_members())
+			if (m != null && m.alive) fn(m);
+	}
+
+	@:keep function get_scrollFactor():flixel.math.FlxPoint
+	{
+		if (_scrollFactor == null)
+		{
+			_scrollFactor = new flixel.math.FlxPoint.FlxCallbackPoint(function(p:flixel.math.FlxPoint)
+			{
+				for (m in get_members())
+					if (m != null) m.scrollFactor.set(p.x, p.y);
+			});
+			_scrollFactor.set(0, 0);
+		}
+		return _scrollFactor;
+	}
+
+	@:keep function get_alpha():Float
+	{
+		for (m in get_members())
+			if (m != null) return m.alpha;
+		return 1.0;
+	}
+
+	@:keep function set_alpha(v:Float):Float
+	{
+		alpha = v;
+		for (m in get_members())
+			if (m != null) m.alpha = v;
+		return v;
+	}
+
+	@:keep override function set_visible(Value:Bool):Bool
+	{
+		for (m in get_members())
+			if (m != null) m.visible = Value;
+		return super.set_visible(Value);
+	}
+
+	@:keep override function set_cameras(Value:Array<flixel.FlxCamera>):Array<flixel.FlxCamera>
+	{
+		var res = super.set_cameras(Value);
+		if (Value != null)
+		{
+			for (m in get_members())
+				if (m != null) m.cameras = Value.copy();
+		}
+		return res;
+	}
+
+	function computeBound(kind:Int):Float
+	{
+		var minX:Float = Math.POSITIVE_INFINITY;
+		var minY:Float = Math.POSITIVE_INFINITY;
+		var maxR:Float = Math.NEGATIVE_INFINITY;
+		var maxB:Float = Math.NEGATIVE_INFINITY;
+		var found = false;
+		for (m in get_members())
+		{
+			if (m == null) continue;
+			var fx:Float = !Math.isNaN(m.vsliceBaseX) ? m.vsliceBaseX : m.x;
+			var fy:Float = !Math.isNaN(m.vsliceBaseY) ? m.vsliceBaseY : m.y;
+			var fw:Float = Math.isNaN(m.width) ? 0.0 : m.width;
+			var fh:Float = Math.isNaN(m.height) ? 0.0 : m.height;
+			found = true;
+			if (fx < minX) minX = fx;
+			if (fy < minY) minY = fy;
+			if (fx + fw > maxR) maxR = fx + fw;
+			if (fy + fh > maxB) maxB = fy + fh;
+		}
+		if (!found) return 0.0;
+		return switch (kind)
+		{
+			case 0: minX;
+			case 1: minY + VSliceStrumlineDummy.INITIAL_OFFSET;
+			case 2: Math.max(0.0, maxR - minX);
+			default: Math.max(0.0, maxB - minY);
+		};
+	}
+
+	@:keep function get_x():Float return computeBound(0);
+	@:keep function get_y():Float return computeBound(1);
+	@:keep function get_width():Float return computeBound(2);
+	@:keep function get_height():Float return computeBound(3);
+
+	@:keep function set_x(v:Float):Float
+	{
+		x = v;
+		if (!Math.isFinite(v)) return get_x();
+		var ps = states.PlayState.instance;
+		if (ps != null && ps.isOnlineModchartLocked()) return v;
+		var cur = get_x();
+		var delta = v - cur;
+		for (m in get_members())
+		{
+			if (m == null) continue;
+			m.x += delta;
+			if (!Math.isNaN(m.vsliceBaseX)) m.vsliceBaseX += delta;
+		}
+		return v;
+	}
+
+	@:keep function set_y(v:Float):Float
+	{
+		y = v;
+		if (!Math.isFinite(v)) return get_y();
+		var ps = states.PlayState.instance;
+		if (ps != null && ps.isOnlineModchartLocked()) return v;
+		var cur = get_y();
+		var delta = v - cur;
+		for (m in get_members())
+		{
+			if (m == null) continue;
+			m.y += delta;
+			if (!Math.isNaN(m.vsliceBaseY)) m.vsliceBaseY += delta;
+		}
+		return v;
+	}
+}
+
+@:keep
+class VSliceStrumlineLayerProxy extends flixel.FlxBasic
+{
+	public var isPlayer:Bool;
+	public var layerIndex:Int;
+	public var anchorLayer:VSliceStrumlineLayerProxy = null;
+	public var _offX:Float = 0.0;
+	public var _offY:Float = 0.0;
+	var _alpha:Float = 1.0;
+	var _visible:Bool = true;
+	var _scrollFactor:flixel.math.FlxPoint = null;
+	@:isVar public var x(get, set):Float;
+	@:isVar public var y(get, set):Float;
+	@:isVar public var alpha(get, set):Float;
+	public var scrollFactor(get, never):flixel.math.FlxPoint;
+
+	public function new(isPlayer:Bool, layerIndex:Int)
+	{
+		super();
+		this.isPlayer = isPlayer;
+		this.layerIndex = layerIndex;
+	}
+
+	public static function getOrCreateHoldProxy(isPlayer:Bool):VSliceHoldNotesProxy
+	{
+		var ps = states.PlayState.instance;
+		if (ps == null || ps.variables == null) return new VSliceHoldNotesProxy(isPlayer);
+		var key:String = isPlayer ? '_vslice_playerHoldProxy' : '_vslice_oppHoldProxy';
+		var hp:Dynamic = ps.variables.get(key);
+		if (hp == null)
+		{
+			hp = new VSliceHoldNotesProxy(isPlayer);
+			ps.variables.set(key, hp);
+		}
+		return cast hp;
+	}
+
+	public static function getOrCreateNotesProxy(isPlayer:Bool):VSliceStrumNotesProxy
+	{
+		var ps = states.PlayState.instance;
+		if (ps == null || ps.variables == null) return new VSliceStrumNotesProxy(isPlayer);
+		var key:String = isPlayer ? '_vslice_playerNotesProxy' : '_vslice_oppNotesProxy';
+		var np:Dynamic = ps.variables.get(key);
+		if (np == null)
+		{
+			np = new VSliceStrumNotesProxy(isPlayer);
+			ps.variables.set(key, np);
+		}
+		return cast np;
+	}
+
+	public static function buildLayers(isPlayer:Bool):Array<VSliceStrumlineLayerProxy>
+	{
+		var out:Array<VSliceStrumlineLayerProxy> = [];
+		for (i in 0...8)
+			out.push(new VSliceStrumlineLayerProxy(isPlayer, i));
+		var anchor = out[0];
+		for (l in out)
+			l.anchorLayer = anchor;
+		return out;
+	}
+
+	inline function getGroup():flixel.group.FlxGroup.FlxTypedGroup<objects.StrumNote>
+	{
+		var ps = states.PlayState.instance;
+		if (ps == null) return null;
+		return isPlayer ? ps.playerStrums : ps.opponentStrums;
+	}
+
+	function getAnchorCoord(isX:Bool):Float
+	{
+		var g = getGroup();
+		if (g == null || g.members == null) return 0.0;
+		var minVal:Float = Math.POSITIVE_INFINITY;
+		for (m in g.members)
+		{
+			if (m == null) continue;
+			var fv:Float = isX ? (!Math.isNaN(m.vsliceBaseX) ? m.vsliceBaseX : m.x) : (!Math.isNaN(m.vsliceBaseY) ? m.vsliceBaseY : m.y);
+			if (Math.isFinite(fv) && fv < minVal) minVal = fv;
+		}
+		if (!Math.isFinite(minVal)) return 0.0;
+		if (!isX) minVal += VSliceStrumlineDummy.INITIAL_OFFSET;
+		if (anchorLayer != null)
+			minVal -= (isX ? anchorLayer._offX : anchorLayer._offY);
+		return minVal;
+	}
+
+	@:keep function get_x():Float return getAnchorCoord(true) + _offX;
+	@:keep function get_y():Float return getAnchorCoord(false) + _offY;
+
+	@:keep function set_x(v:Float):Float
+	{
+		x = v;
+		if (!Math.isFinite(v)) return get_x();
+		var ps = states.PlayState.instance;
+		if (ps != null && ps.isOnlineModchartLocked()) return v;
+		var delta:Float = v - get_x();
+		_offX += delta;
+		if (layerIndex == 0)
+		{
+			var g = getGroup();
+			if (g != null && g.members != null)
+			{
+				for (m in g.members)
+				{
+					if (m == null) continue;
+					m.x += delta;
+					if (!Math.isNaN(m.vsliceBaseX)) m.vsliceBaseX += delta;
+				}
+			}
+		}
+		return v;
+	}
+
+	@:keep function set_y(v:Float):Float
+	{
+		y = v;
+		if (!Math.isFinite(v)) return get_y();
+		var ps = states.PlayState.instance;
+		if (ps != null && ps.isOnlineModchartLocked()) return v;
+		var delta:Float = v - get_y();
+		_offY += delta;
+		if (layerIndex == 0)
+		{
+			var g = getGroup();
+			if (g != null && g.members != null)
+			{
+				for (m in g.members)
+				{
+					if (m == null) continue;
+					m.y += delta;
+					if (!Math.isNaN(m.vsliceBaseY)) m.vsliceBaseY += delta;
+				}
+			}
+		}
+		return v;
+	}
+
+	@:keep function get_alpha():Float
+	{
+		if (layerIndex == 0)
+		{
+			var g = getGroup();
+			if (g != null && g.members != null)
+				for (m in g.members)
+					if (m != null) return m.alpha;
+		}
+		return _alpha;
+	}
+
+	@:keep function set_alpha(v:Float):Float
+	{
+		_alpha = v;
+		alpha = v;
+		switch (layerIndex)
+		{
+			case 0:
+				var g = getGroup();
+				if (g != null && g.members != null)
+					for (m in g.members)
+						if (m != null) m.alpha = v;
+			case 1:
+				getOrCreateHoldProxy(isPlayer).alpha = v;
+			case 3:
+				getOrCreateNotesProxy(isPlayer).alpha = v;
+			default:
+		}
+		return v;
+	}
+
+	@:keep override function set_visible(Value:Bool):Bool
+	{
+		_visible = Value;
+		switch (layerIndex)
+		{
+			case 0:
+				var g = getGroup();
+				if (g != null && g.members != null)
+					for (m in g.members)
+						if (m != null) m.visible = Value;
+			case 1:
+				getOrCreateHoldProxy(isPlayer).visible = Value;
+			case 3:
+				getOrCreateNotesProxy(isPlayer).visible = Value;
+			default:
+		}
+		return super.set_visible(Value);
+	}
+
+	@:keep override function set_cameras(Value:Array<flixel.FlxCamera>):Array<flixel.FlxCamera>
+	{
+		var res = super.set_cameras(Value);
+		if (Value != null)
+		{
+			switch (layerIndex)
+			{
+				case 0:
+					var g = getGroup();
+					if (g != null && g.members != null)
+						for (m in g.members)
+							if (m != null) m.cameras = Value.copy();
+				case 1:
+					getOrCreateHoldProxy(isPlayer).cameras = Value.copy();
+				case 3:
+					getOrCreateNotesProxy(isPlayer).cameras = Value.copy();
+				default:
+			}
+		}
+		return res;
+	}
+
+	@:keep function get_scrollFactor():flixel.math.FlxPoint
+	{
+		if (_scrollFactor == null)
+		{
+			_scrollFactor = new flixel.math.FlxPoint.FlxCallbackPoint(function(p:flixel.math.FlxPoint)
+			{
+				switch (layerIndex)
+				{
+					case 0:
+						var g = getGroup();
+						if (g != null && g.members != null)
+							for (m in g.members)
+								if (m != null) m.scrollFactor.set(p.x, p.y);
+					case 1:
+						getOrCreateHoldProxy(isPlayer).scrollFactor.set(p.x, p.y);
+					case 3:
+						getOrCreateNotesProxy(isPlayer).scrollFactor.set(p.x, p.y);
+					default:
+				}
+			});
+			_scrollFactor.set(0, 0);
+		}
+		return _scrollFactor;
+	}
+}
+
+@:keep
 class VSliceStrumlineDummy extends flixel.FlxBasic
 {
 	public static var KEY_COUNT:Int = 4;
