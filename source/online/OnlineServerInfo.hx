@@ -119,6 +119,14 @@ typedef ServerNetPolicy =
 	var dropFallbackToStore:Bool;
 	var dropCompress:Bool;
 	var readyTimeoutMs:Int;
+	var dropCacheReuse:Bool;
+	var dropCacheTtlSec:Int;
+	var dropDlWorkers:Int;
+	var dropDlRetries:Int;
+	var guestRetryLimit:Int;
+	var guestRetryDelayMs:Int;
+	var preferTempCache:Bool;
+	var cacheMaxMb:Int;
 }
 
 typedef ServerInfoData =
@@ -355,6 +363,14 @@ class OnlineServerInfo
 		var dropFallbackToStore = (raw.dropFallbackToStore == null) ? true : (raw.dropFallbackToStore == true);
 		var dropCompress = (raw.dropCompress == null) ? true : (raw.dropCompress == true);
 		var readyTimeoutMs = clampInt(raw.readyTimeoutMs, 35000, 10000, 120000);
+		var dropCacheReuse = (raw.dropCacheReuse == null) ? true : (raw.dropCacheReuse == true);
+		var dropCacheTtlSec = clampInt(raw.dropCacheTtlSec, 1800, 0, 3600);
+		var dropDlWorkers = clampInt(raw.dropDlWorkers, 3, 1, 8);
+		var dropDlRetries = clampInt(raw.dropDlRetries, 4, 1, 6);
+		var guestRetryLimit = clampInt(raw.guestRetryLimit, 3, 0, 5);
+		var guestRetryDelayMs = clampInt(raw.guestRetryDelayMs, 500, 200, 10000);
+		var preferTempCache = (raw.preferTempCache == null) ? true : (raw.preferTempCache == true);
+		var cacheMaxMb = clampInt(raw.cacheMaxMb, 600, 100, 4096);
 		return {
 			pingSource: pingSource,
 			transferPolicy: transferPolicy,
@@ -368,7 +384,15 @@ class OnlineServerInfo
 			dropProgressMs: dropProgressMs,
 			dropFallbackToStore: dropFallbackToStore,
 			dropCompress: dropCompress,
-			readyTimeoutMs: readyTimeoutMs
+			readyTimeoutMs: readyTimeoutMs,
+			dropCacheReuse: dropCacheReuse,
+			dropCacheTtlSec: dropCacheTtlSec,
+			dropDlWorkers: dropDlWorkers,
+			dropDlRetries: dropDlRetries,
+			guestRetryLimit: guestRetryLimit,
+			guestRetryDelayMs: guestRetryDelayMs,
+			preferTempCache: preferTempCache,
+			cacheMaxMb: cacheMaxMb
 		};
 	}
 

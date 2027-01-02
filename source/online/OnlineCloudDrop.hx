@@ -26,6 +26,14 @@ class OnlineCloudDrop
 	public static var dynamicProgressMs:Int = 120;
 	public static var dynamicFallbackToStore:Bool = true;
 	public static var dynamicCompress:Bool = true;
+	public static var dynamicDropCacheReuse:Bool = true;
+	public static var dynamicDropCacheTtlSec:Int = 1800;
+	public static var dynamicDropDlWorkers:Int = 3;
+	public static var dynamicDropDlRetries:Int = 4;
+	public static var dynamicGuestRetryLimit:Int = 3;
+	public static var dynamicGuestRetryDelayMs:Int = 500;
+	public static var dynamicPreferTempCache:Bool = true;
+	public static var dynamicCacheMaxMb:Int = 600;
 
 	public static function clearServerPolicy():Void
 	{
@@ -41,6 +49,14 @@ class OnlineCloudDrop
 		dynamicProgressMs = 120;
 		dynamicFallbackToStore = true;
 		dynamicCompress = true;
+		dynamicDropCacheReuse = true;
+		dynamicDropCacheTtlSec = 1800;
+		dynamicDropDlWorkers = 3;
+		dynamicDropDlRetries = 4;
+		dynamicGuestRetryLimit = 3;
+		dynamicGuestRetryDelayMs = 500;
+		dynamicPreferTempCache = true;
+		dynamicCacheMaxMb = 600;
 	}
 
 	public static function applyServerPolicy(
@@ -55,7 +71,15 @@ class OnlineCloudDrop
 		?timeoutSec:Int = 120,
 		?progressMs:Int = 120,
 		?fallbackToStore:Bool = true,
-		?compress:Bool = true
+		?compress:Bool = true,
+		?dropCacheReuse:Bool = true,
+		?dropCacheTtlSec:Int = 1800,
+		?dropDlWorkers:Int = 3,
+		?dropDlRetries:Int = 4,
+		?guestRetryLimit:Int = 3,
+		?guestRetryDelayMs:Int = 500,
+		?preferTempCache:Bool = true,
+		?cacheMaxMb:Int = 600
 	):Void
 	{
 		dynamicRelayUrl = (relayUrl != null && StringTools.startsWith(relayUrl.trim().toLowerCase(), 'https://')) ? relayUrl.trim() : '';
@@ -72,6 +96,14 @@ class OnlineCloudDrop
 		dynamicProgressMs = (progressMs >= 50 && progressMs <= 1000) ? progressMs : 120;
 		dynamicFallbackToStore = fallbackToStore;
 		dynamicCompress = compress;
+		dynamicDropCacheReuse = (dropCacheReuse != false);
+		dynamicDropCacheTtlSec = (dropCacheTtlSec >= 0 && dropCacheTtlSec <= 3600) ? dropCacheTtlSec : 1800;
+		dynamicDropDlWorkers = (dropDlWorkers >= 1 && dropDlWorkers <= 8) ? dropDlWorkers : 3;
+		dynamicDropDlRetries = (dropDlRetries >= 1 && dropDlRetries <= 6) ? dropDlRetries : 4;
+		dynamicGuestRetryLimit = (guestRetryLimit >= 0 && guestRetryLimit <= 5) ? guestRetryLimit : 3;
+		dynamicGuestRetryDelayMs = (guestRetryDelayMs >= 200 && guestRetryDelayMs <= 10000) ? guestRetryDelayMs : 500;
+		dynamicPreferTempCache = (preferTempCache != false);
+		dynamicCacheMaxMb = (cacheMaxMb >= 100 && cacheMaxMb <= 4096) ? cacheMaxMb : 600;
 		var cleanHosts:Array<String> = [];
 		if (allowedHosts != null)
 		{

@@ -1161,7 +1161,7 @@ class OnlineModSync
 					sweepBucket(cacheDir + '.opt_ext/');
 
 					remainingBytes = calcDirBytesRecursive(cacheDir);
-					var effectiveCap:Float = (maxTotalBytes < 0) ? CACHE_MAX_BYTES : maxTotalBytes;
+					var effectiveCap:Float = (maxTotalBytes < 0) ? (OnlineCloudDrop.dynamicCacheMaxMb * 1024.0 * 1024.0) : maxTotalBytes;
 					if (effectiveCap > 0 && remainingBytes > effectiveCap && survivors.length > 0)
 					{
 						survivors.sort(function(a, b) return a.lastUsed < b.lastUsed ? -1 : (a.lastUsed > b.lastUsed ? 1 : 0));
@@ -7566,7 +7566,9 @@ class OnlineModSync
 			for (k => v in map) Reflect.setField(obj, k, v);
 			var path = targetRoot + '/.opt_crcs.json';
 			ensureParentDir(path);
-			File.saveContent(path, Json.stringify(obj));
+			var tmpPath = path + '.onlinepart';
+			File.saveContent(tmpPath, Json.stringify(obj));
+			atomicRenamePart(tmpPath, path);
 		}
 		catch (_:Dynamic) {}
 	}

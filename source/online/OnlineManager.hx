@@ -388,7 +388,15 @@ class OnlineManager
 					np.dropTimeoutSec,
 					np.dropProgressMs,
 					np.dropFallbackToStore,
-					np.dropCompress
+					np.dropCompress,
+					np.dropCacheReuse,
+					np.dropCacheTtlSec,
+					np.dropDlWorkers,
+					np.dropDlRetries,
+					np.guestRetryLimit,
+					np.guestRetryDelayMs,
+					np.preferTempCache,
+					np.cacheMaxMb
 				);
 			}
 		}
@@ -2348,6 +2356,7 @@ class OnlineManager
 
 	static function disconnectQuietly(stopHostedLan:Bool = true)
 	{
+		_hostDropUrlCache.clear();
 		_connectEpoch++;
 		stopHttpPollTransport();
 		#if sys
@@ -7175,7 +7184,7 @@ class OnlineManager
 		var syncMode:String = msg.syncMode != null ? Std.string(msg.syncMode) : 'song';
 		var streamOpt = (!isBase) && (msg.streamOptimized == true);
 		var streamExt:Bool = streamOpt && ((msg.streamOptExtreme != null) ? (msg.streamOptExtreme == true) : (room != null && room.streamOptExtreme == true));
-		var isTempCache = (!isBase);
+		var isTempCache = (!isBase) && OnlineCloudDrop.dynamicPreferTempCache;
 		var modFolder:String = msg.modFolder != null ? Std.string(msg.modFolder) : '';
 		var modTitle:String = msg.modTitle != null ? Std.string(msg.modTitle) : modFolder;
 		var mirrorUrl:String = msg.mirrorUrl != null ? online.mods.GameBananaClient.sanitizeExternalMirrorUrl(Std.string(msg.mirrorUrl)) : '';
@@ -7490,13 +7499,14 @@ class OnlineManager
 				var missSample:String = OnlineModSync.lastDownloadSampleMissing;
 				OnlineModSync.addTransferLog('[Net] Descarga incompleta ($dlMod): faltan $missCnt arch. ($missSample)', true);
 				sendJson({t: 'modComplete', transferId: doneTid});
-				if (!isPassiveSpectator() && _guestRetryAttempts < 3 && connected && room != null && !inMatch)
+				if (!isPassiveSpectator() && _guestRetryAttempts < OnlineCloudDrop.dynamicGuestRetryLimit && connected && room != null && !inMatch)
 				{
 					_guestRetryAttempts++;
 					var rEpoch = _manifestEpoch;
+					var retryDelaySec:Float = Math.max(0.2, OnlineCloudDrop.dynamicGuestRetryDelayMs / 1000.0);
 					sys.thread.Thread.create(function()
 					{
-						Sys.sleep(0.5);
+						Sys.sleep(retryDelaySec);
 						runOnMain(function()
 						{
 							if (rEpoch == _manifestEpoch && connected && room != null && !inMatch && !isSongProvider())
@@ -7625,7 +7635,6 @@ class OnlineManager
 			_cloudDropWatchdogGraceUntil = 0.0;
 			_hostDropMeta.clear();
 			_hostDropCachedKeyByTid.clear();
-			_hostDropUrlCache.clear();
 			_dropUsedSrcTid.clear();
 		}
 		_dropDlMutex.release();
@@ -7756,7 +7765,8 @@ class OnlineManager
 				var bufferedFrames:Array<Bytes> = streamDirect ? null : [];
 				var fedFramesRef = {count: 0};
 
-				for (attempt in 0...4)
+				var maxDlRetries:Int = OnlineCloudDrop.dynamicDropDlRetries;
+				for (attempt in 0...maxDlRetries)
 				{
 					if (isCloudDropCancelled(job.tid)) break;
 					outErr.err = '';
@@ -7932,7 +7942,7 @@ class OnlineManager
 		}
 		_dropDlQueue.push({tid: tid, url: dropUrl, partIdx: partIdx, totalParts: totalParts, stream: isStream});
 		_dropDlQueue.sort(function(a, b) return a.partIdx - b.partIdx);
-		var maxWorkers = isStream ? 1 : MAX_DROP_DL_WORKERS;
+		var maxWorkers = isStream ? 1 : OnlineCloudDrop.dynamicDropDlWorkers;
 		var toSpawn = 0;
 		while ((_dropDlWorkersActive + toSpawn) < maxWorkers && (toSpawn < _dropDlQueue.length))
 			toSpawn++;
@@ -8126,10 +8136,10 @@ class OnlineManager
 			retries: retryNum,
 			excluded: exList
 		});
-		if (dropReuse && dropCacheKey.length > 0 && _hostDropUrlCache.exists(dropCacheKey))
+		if (dropReuse && OnlineCloudDrop.dynamicDropCacheReuse && OnlineCloudDrop.dynamicDropCacheTtlSec > 0 && dropCacheKey.length > 0 && _hostDropUrlCache.exists(dropCacheKey))
 		{
 			var cachedDrop = _hostDropUrlCache.get(dropCacheKey);
-			if (cachedDrop != null && (Sys.time() - cachedDrop.createdAt) < 1800.0 && cachedDrop.urls != null && cachedDrop.urls.length == cachedDrop.totalParts && cachedDrop.totalParts > 0)
+			if (cachedDrop != null && (Sys.time() - cachedDrop.createdAt) < OnlineCloudDrop.dynamicDropCacheTtlSec && cachedDrop.urls != null && cachedDrop.urls.length == cachedDrop.totalParts && cachedDrop.totalParts > 0)
 			{
 				_hostDropCachedKeyByTid.set(tid, dropCacheKey);
 				if (!silent)
@@ -8507,7 +8517,7 @@ class OnlineManager
 					var totBps = finalTotal / totSec;
 					var summary = '[Net] Cloud Drop subido ($finalParts partes, ${OnlineModSync.formatBytes(finalTotal)} en ${Math.round(totSec * 10) / 10}s @ ${OnlineModSync.formatBytes(totBps)}/s)';
 					if (!silent) OnlineModSync.addTransferLog(summary);
-					if (dropCacheKey.length > 0 && emittedCount == finalParts && finalParts > 0 && cachedUrlsSnap.length == finalParts)
+					if (OnlineCloudDrop.dynamicDropCacheReuse && OnlineCloudDrop.dynamicDropCacheTtlSec > 0 && dropCacheKey.length > 0 && emittedCount == finalParts && finalParts > 0 && cachedUrlsSnap.length == finalParts)
 					{
 						uploadLock.acquire();
 						storeHostDropUrlCache(dropCacheKey, doneTid, cachedUrlsSnap, finalParts);
