@@ -7991,6 +7991,14 @@ class PlayState extends MusicBeatState
 		}
 	}
 
+	public var _songComboStackingOverride:Null<Bool> = null;
+	public static inline function isEffectiveComboStacking():Bool
+	{
+		return (instance != null && instance._songComboStackingOverride != null)
+			? instance._songComboStackingOverride
+			: (ClientPrefs.data != null ? ClientPrefs.data.comboStacking : true);
+	}
+
 	public inline function isNotesOnlyMode():Bool
 	{
 		return ClientPrefs.data.notesOnly || (isOnlineMatch() && online.OnlineManager.isNotesOnlyMode());
@@ -8682,7 +8690,7 @@ class PlayState extends MusicBeatState
 		var showMulti:Bool = (totalRemotes >= 2);
 		var maxCap:Int = Std.int(Math.min(96, 24 * Math.max(1, totalRemotes)));
 
-		if (!ClientPrefs.data.comboStacking && onlineRemoteComboGroup.members.length > 0)
+		if (!isEffectiveComboStacking() && onlineRemoteComboGroup.members.length > 0)
 		{
 			var i = onlineRemoteComboGroup.members.length - 1;
 			while (i >= 0)
@@ -15245,7 +15253,7 @@ public var transitioning = false;
 			if (Math.isNaN(popOffY)) popOffY = 0.0;
 		}
 
-		if (!ClientPrefs.data.comboStacking && comboGroup != null && comboGroup.members != null && comboGroup.members.length > 0)
+		if (!isEffectiveComboStacking() && comboGroup != null && comboGroup.members != null && comboGroup.members.length > 0)
 		{
 			for (i in 0...comboGroup.members.length)
 			{
@@ -15572,7 +15580,7 @@ public var transitioning = false;
 		var noteDiff = Math.abs(note.strumTime - Conductor.songPosition + effRatingOff);
 		vocals.volume = 1;
 
-		if (!ClientPrefs.data.comboStacking && comboGroup != null && comboGroup.members.length > 0)
+		if (!isEffectiveComboStacking() && comboGroup != null && comboGroup.members.length > 0)
 		{
 			while (comboGroup.members.length > 0)
 			{

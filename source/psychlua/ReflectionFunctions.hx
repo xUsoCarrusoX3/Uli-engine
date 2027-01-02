@@ -388,6 +388,21 @@ class ReflectionFunctions
 			var resolved = unwrapClientPrefsTarget(classVar, myClass, split);
 			var target:Dynamic = resolved.target;
 			split = resolved.split;
+			if (backend.ClientPrefs.data != null && target == backend.ClientPrefs.data)
+			{
+				if (split.length == 1 && split[0] == 'notesOnly')
+					return (backend.ClientPrefs.data.notesOnly : Dynamic);
+				if (split.length == 1 && split[0] == 'gameplaySettings')
+					return (backend.ClientPrefs.data.gameplaySettings : Dynamic);
+				if (split.length >= 2 && split[0] == 'gameplaySettings' && split[1].toLowerCase() == 'portkeys')
+					return ((backend.ClientPrefs.data.gameplaySettings != null ? backend.ClientPrefs.data.gameplaySettings.get('portkeys') : null) : Dynamic);
+				if (split.length == 1 && split[0] == 'comboStacking')
+				{
+					if (PlayState.instance != null)
+						PlayState.instance._songComboStackingOverride = (value == true);
+					return ((value == true) : Dynamic);
+				}
+			}
 			if(split.length > 1) {
 				var obj:Dynamic = LuaUtils.getVarInArray(target, split[0], allowMaps);
 				for (i in 1...split.length-1)

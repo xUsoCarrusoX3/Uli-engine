@@ -6509,7 +6509,7 @@ class VSliceModCompat
 						var rawPname:String = clsReg.matched(2);
 						var pname:String = (rawPname != null) ? rawPname.trim() : '';
 						var pLow = pname.toLowerCase();
-						var isInstantiableParent = (pLow.contains('sprite') || pLow.contains('bopper') || pLow.contains('atlas') || pLow.contains('shader') || pLow.contains('substate'));
+						var isInstantiableParent = (pLow.contains('sprite') || pLow.contains('bopper') || pLow.contains('atlas') || pLow.contains('shader') || pLow.contains('substate') || pLow.contains('group'));
 						var hasStaticFn = (scanContent.indexOf('static function') >= 0);
 						if (classIdx == 0 && (!item.secondaryOnly || isInstantiableParent || hasStaticFn))
 						{
@@ -9942,7 +9942,7 @@ class VSliceStageCharactersMap
 					VSliceModCompat.vsliceZIndexMap.set(ch, VSliceModCompat.vsliceZIndexMap.get(prev));
 
 				ch.isPlayer = isBf;
-				ch.cameras = [ps.camGame];
+				ch.cameras = null;
 				ch.revive();
 				ch.active = true;
 				ch.exists = true;
@@ -10985,6 +10985,12 @@ class VSliceSprite extends flixel.FlxSprite
 	public var shouldBop:Bool = true;
 	public var useRenderTexture:Bool = false;
 	public var applyStageMatrix:Bool = false;
+	public var localX:Float = 0.0;
+	public var localY:Float = 0.0;
+	public var localAngle:Float = 0.0;
+	public var localAlpha:Float = 1.0;
+	public var localVisible:Bool = true;
+	public var localScale:flixel.math.FlxPoint = flixel.math.FlxPoint.get(1.0, 1.0);
 	public var vsliceScript:Dynamic = null;
 	var _inScriptUpdate:Bool = false;
 	var _atlasNormX:Float = 0.0;
@@ -12548,7 +12554,7 @@ class VSliceStageProxy
 		{
 			ch.isPlayer = false;
 			ch.flipX = ch.originalFlipX;
-			ch.cameras = (_cameras != null && _cameras.length > 0) ? _cameras.copy() : [ps.camGame];
+			ch.cameras = (_cameras != null && _cameras.length > 0) ? _cameras.copy() : null;
 			ch.revive();
 			ch.active = true;
 			ch.visible = true;
@@ -12615,7 +12621,7 @@ class VSliceStageProxy
 		var wantPlayer = (charType == 0);
 		ch.isPlayer = wantPlayer;
 		ch.flipX = (ch.originalFlipX != wantPlayer);
-		ch.cameras = (_cameras != null && _cameras.length > 0) ? _cameras.copy() : [ps.camGame];
+		ch.cameras = (_cameras != null && _cameras.length > 0) ? _cameras.copy() : null;
 		ch.revive();
 		ch.active = true;
 		ch.visible = true;
@@ -17032,6 +17038,184 @@ class VSliceSpriteGroup extends flixel.group.FlxSpriteGroup
 			}
 		}
 		super.update(elapsed);
+	}
+}
+
+@:keep
+class VSliceFunkinGroup extends flixel.FlxSprite
+{
+	public var vsliceScript:Dynamic = null;
+	var _inScriptUpdate:Bool = false;
+	public var children:Null<Array<Dynamic>> = [];
+	public var size(get, never):Int;
+	public var length(get, never):Int;
+	public var maxSize:Int = 0;
+	public var customChildUpdate:Bool = false;
+	public var preciseScale:Bool = true;
+	public var preciseAngle:Bool = true;
+	public var zIndex:Float = 0;
+
+	public function new(?x:Float = 0, ?y:Float = 0, ?maxSize:Int = 0)
+	{
+		super(x != null ? x : 0.0, y != null ? y : 0.0);
+		this.maxSize = (maxSize != null && maxSize > 0) ? maxSize : 0;
+		makeGraphic(1, 1, 0x00000000);
+		origin.set(0, 0);
+	}
+
+	inline function get_size():Int return (children != null) ? children.length : 0;
+	inline function get_length():Int return get_size();
+
+	public function add(child:Dynamic):Dynamic
+	{
+		if (child == null || children == null) return null;
+		if (maxSize > 0 && children.length >= maxSize) return null;
+		children.push(child);
+		return child;
+	}
+
+	public function insert(child:Dynamic, index:Int):Dynamic
+	{
+		if (child == null || children == null || index < 0 || index > children.length) return null;
+		if (maxSize > 0 && children.length >= maxSize) return null;
+		children.insert(index, child);
+		return child;
+	}
+
+	public function remove(child:Dynamic, splice:Bool = false):Dynamic
+	{
+		if (child == null || children == null) return null;
+		var idx = children.indexOf(child);
+		if (idx < 0) return null;
+		if (splice) children.splice(idx, 1);
+		else children[idx] = null;
+		return child;
+	}
+
+	public function refresh():Void
+	{
+		if (children == null || children.length <= 1) return;
+		children.sort(function(a:Dynamic, b:Dynamic):Int {
+			var za:Float = 0.0;
+			var zb:Float = 0.0;
+			try { var ra:Dynamic = a != null ? Reflect.getProperty(a, 'zIndex') : null; if (ra != null) za = Std.parseFloat(Std.string(ra)); } catch (_:Dynamic) {}
+			try { var rb:Dynamic = b != null ? Reflect.getProperty(b, 'zIndex') : null; if (rb != null) zb = Std.parseFloat(Std.string(rb)); } catch (_:Dynamic) {}
+			if (Math.isNaN(za)) za = 0.0;
+			if (Math.isNaN(zb)) zb = 0.0;
+			return (za < zb) ? -1 : ((za > zb) ? 1 : 0);
+		});
+	}
+
+	public function updateChildren():Void
+	{
+		if (customChildUpdate || children == null) return;
+		var rad:Float = angle * (Math.PI / 180.0);
+		var cos:Float = Math.cos(rad);
+		var sin:Float = Math.sin(rad);
+		for (raw in children)
+		{
+			if (raw == null || !Std.isOfType(raw, flixel.FlxSprite)) continue;
+			var child:flixel.FlxSprite = cast raw;
+			if (!child.exists || !child.active) continue;
+			var vs:VSliceSprite = Std.isOfType(child, VSliceSprite) ? cast child : null;
+			var lx:Float = (vs != null) ? vs.localX : 0.0;
+			var ly:Float = (vs != null) ? vs.localY : 0.0;
+			var la:Float = (vs != null) ? vs.localAngle : 0.0;
+			var lAlpha:Float = (vs != null) ? vs.localAlpha : 1.0;
+			var lVis:Bool = (vs != null) ? vs.localVisible : true;
+			var lsx:Float = (vs != null && vs.localScale != null) ? vs.localScale.x : 1.0;
+			var lsy:Float = (vs != null && vs.localScale != null) ? vs.localScale.y : 1.0;
+
+			child.angle = angle + la;
+			child.scale.x = scale.x * lsx;
+			child.scale.y = scale.y * lsy;
+
+			var dx:Float = lx;
+			var dy:Float = ly;
+			if (preciseScale || preciseAngle)
+			{
+				var bx:Float = origin.x - child.width * 0.5;
+				var by:Float = origin.y - child.height * 0.5;
+				var rx:Float = lx - origin.x + child.width * 0.5;
+				var ry:Float = ly - origin.y + child.height * 0.5;
+				if (preciseScale && !preciseAngle)
+				{
+					dx = bx + scale.x * rx;
+					dy = by + scale.y * ry;
+				}
+				else if (preciseAngle && !preciseScale)
+				{
+					dx = bx + cos * rx - sin * ry;
+					dy = by + cos * ry + sin * rx;
+				}
+				else
+				{
+					dx = bx + scale.x * cos * rx - scale.y * sin * ry;
+					dy = by + scale.y * cos * ry + scale.x * sin * rx;
+				}
+			}
+			child.x = x + dx;
+			child.y = y + dy;
+			child.alpha = alpha * lAlpha;
+			child.visible = visible && lVis;
+			if (cameras != null && child.cameras != cameras)
+				child.cameras = cameras;
+		}
+	}
+
+	override public function update(elapsed:Float):Void
+	{
+		if (!_inScriptUpdate && Std.isOfType(vsliceScript, psychlua.HScript))
+		{
+			var hs:psychlua.HScript = cast vsliceScript;
+			if (hs.exists('update'))
+			{
+				_inScriptUpdate = true;
+				try { hs.call('update', [elapsed]); } catch (_:Dynamic) {}
+				_inScriptUpdate = false;
+			}
+		}
+		super.update(elapsed);
+		updateChildren();
+		if (children != null)
+		{
+			for (raw in children)
+			{
+				if (raw != null && Std.isOfType(raw, flixel.FlxBasic))
+				{
+					var b:flixel.FlxBasic = cast raw;
+					if (b.exists && b.active) b.update(elapsed);
+				}
+			}
+		}
+	}
+
+	override public function draw():Void
+	{
+		if (!visible || alpha <= 0 || children == null) return;
+		updateChildren();
+		for (raw in children)
+		{
+			if (raw != null && Std.isOfType(raw, flixel.FlxBasic))
+			{
+				var b:flixel.FlxBasic = cast raw;
+				if (b.exists && b.visible) b.draw();
+			}
+		}
+	}
+
+	override public function destroy():Void
+	{
+		if (children != null)
+		{
+			for (raw in children)
+			{
+				if (raw != null && Std.isOfType(raw, flixel.FlxBasic))
+					try { (cast raw : flixel.FlxBasic).destroy(); } catch (_:Dynamic) {}
+			}
+			children = null;
+		}
+		super.destroy();
 	}
 }
 

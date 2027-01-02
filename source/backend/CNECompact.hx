@@ -19080,7 +19080,7 @@ class CneSession {
 		var showMulti:Bool = (totalRemotes >= 2);
 		var maxCap:Int = Std.int(Math.min(72, 20 * totalRemotes));
 
-		if (ClientPrefs.data != null && !ClientPrefs.data.comboStacking && _onlineRemoteComboGroup.members.length > 0) {
+		if (!states.PlayState.isEffectiveComboStacking() && _onlineRemoteComboGroup.members.length > 0) {
 			for (spr in _onlineRemoteComboGroup.members) {
 				if (spr == null || !spr.alive) continue;
 				if (!showMulti || _onlineRemotePopupOwners.get(spr) == ownerKey) {

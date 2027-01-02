@@ -263,8 +263,9 @@ class HScript extends Iris
 		var parentLow:String = (clsInfo.parentClass != null) ? clsInfo.parentClass.toLowerCase() : '';
 		var isShaderClass = (expectedKind == 'shader' || parentLow.indexOf('shader') != -1);
 		var isSubStateClass = (!isShaderClass && (expectedKind == 'substate' || parentLow.indexOf('substate') != -1));
-		var isSpriteGroupClass = (!isShaderClass && !isSubStateClass && (parentLow.indexOf('spritegroup') != -1 || parentLow.indexOf('flxtypedgroup') != -1));
-		var isSpriteClass = (!isShaderClass && !isSubStateClass && !isSpriteGroupClass && (expectedKind == 'sprite' || parentLow.indexOf('sprite') != -1 || parentLow.indexOf('bopper') != -1 || parentLow.indexOf('atlas') != -1));
+		var isFunkinGroupClass = (!isShaderClass && !isSubStateClass && parentLow.indexOf('funkingroup') != -1);
+		var isSpriteGroupClass = (!isShaderClass && !isSubStateClass && !isFunkinGroupClass && (parentLow.indexOf('spritegroup') != -1 || parentLow.indexOf('flxtypedgroup') != -1));
+		var isSpriteClass = (!isShaderClass && !isSubStateClass && !isFunkinGroupClass && !isSpriteGroupClass && (expectedKind == 'sprite' || parentLow.indexOf('sprite') != -1 || parentLow.indexOf('bopper') != -1 || parentLow.indexOf('atlas') != -1));
 		var isStrumlineClass = (!isShaderClass && !isSubStateClass && !isSpriteGroupClass && !isSpriteClass && (parentLow == 'strumline' || parentLow.endsWith('.strumline')));
 		if (isSubStateClass)
 		{
@@ -311,6 +312,32 @@ class HScript extends Iris
 				trace('[VSliceCustomClass] Failed instantiating shader ${clsInfo.className}: $e');
 			}
 			return sh;
+		}
+		if (isFunkinGroupClass)
+		{
+			var hasNumXY:Bool = (args != null && args.length >= 2
+				&& (Std.isOfType(args[0], Float) || Std.isOfType(args[0], Int))
+				&& (Std.isOfType(args[1], Float) || Std.isOfType(args[1], Int)));
+			var gx:Float = hasNumXY ? (args[0] * 1.0) : 0.0;
+			var gy:Float = hasNumXY ? (args[1] * 1.0) : 0.0;
+			var fg = new backend.VSliceModCompat.VSliceFunkinGroup(gx, gy);
+			HScript._pendingCustomParent = fg;
+			try
+			{
+				var instHs = new HScript(null, clsInfo.path);
+				fg.vsliceScript = instHs;
+				if (instHs.exists('__vsliceNew_0'))
+					instHs.call('__vsliceNew_0', args != null ? args : []);
+				if (states.PlayState.instance != null && states.PlayState.instance.hscriptArray != null
+					&& (instHs.exists('onUpdate') || instHs.exists('onBeatHit') || instHs.exists('onStepHit')))
+					states.PlayState.instance.hscriptArray.push(instHs);
+			}
+			catch (e:Dynamic)
+			{
+				HScript._pendingCustomParent = null;
+				trace('[VSliceCustomClass] Failed instantiating funkingroup ${clsInfo.className}: $e');
+			}
+			return fg;
 		}
 		if (isSpriteGroupClass)
 		{
@@ -661,6 +688,17 @@ class HScript extends Iris
 						return;
 					vsSub.openSubState(cast ss);
 				}
+			});
+		}
+		else if (Std.isOfType(resolvedParent, backend.VSliceModCompat.VSliceFunkinGroup))
+		{
+			var vsFg:backend.VSliceModCompat.VSliceFunkinGroup = cast resolvedParent;
+			vsFg.vsliceScript = this;
+			set('this', vsFg);
+			set('__vsliceSpriteSuper', function(?px:Dynamic, ?py:Dynamic, ?maxSize:Dynamic):Void {
+				var nx:Float = (px != null && (Std.isOfType(px, Float) || Std.isOfType(px, Int))) ? (px * 1.0) : 0.0;
+				var ny:Float = (py != null && (Std.isOfType(py, Float) || Std.isOfType(py, Int))) ? (py * 1.0) : 0.0;
+				vsFg.setPosition(nx, ny);
 			});
 		}
 		else if (Std.isOfType(resolvedParent, backend.VSliceModCompat.VSliceSpriteGroup))
@@ -1030,6 +1068,13 @@ class HScript extends Iris
 			set('Std', backend.VSliceModCompat.VSliceStd);
 			set('Reflect', backend.VSliceModCompat.VSliceReflect);
 			set('FunkinSprite', backend.VSliceModCompat.VSliceSprite);
+			set('FunkinGroup', backend.VSliceModCompat.VSliceFunkinGroup);
+			set('ScriptedFunkinGroup', {
+				init: Reflect.makeVarArgs(function(a:Array<Dynamic>):Dynamic {
+					if (a == null || a.length < 1 || a[0] == null) return new backend.VSliceModCompat.VSliceFunkinGroup();
+					return HScript.instantiateVSliceScriptedClass(Std.string(a[0]), a.slice(1), 'group');
+				})
+			});
 			set('FlxAtlasSprite', backend.VSliceModCompat.VSliceFlxAtlasSprite);
 			set('ScriptedFunkinSprite', {
 				init: Reflect.makeVarArgs(function(a:Array<Dynamic>):Dynamic {
@@ -3226,6 +3271,8 @@ class CustomInterp extends crowplexus.hscript.Interp
 		{
 			if (f == 'keyBinds') return ClientPrefs.keyBinds;
 			if (f == 'gamepadBinds') return ClientPrefs.gamepadBinds;
+			if (f == 'comboStacking' && states.PlayState.instance != null && states.PlayState.instance._songComboStackingOverride != null)
+				return states.PlayState.instance._songComboStackingOverride;
 		}
 
 		// hxcpp Reflect.field(String, 'fromCharCode') returns null; expose static helper directly
@@ -4661,6 +4708,21 @@ class CustomInterp extends crowplexus.hscript.Interp
 			}
 		}
 
+		if (Std.isOfType(o, backend.VSliceModCompat.VSliceFunkinGroup) && !hasObjectField(o, f))
+		{
+			var vfg:backend.VSliceModCompat.VSliceFunkinGroup = cast o;
+			if (Std.isOfType(vfg.vsliceScript, HScript))
+			{
+				var vfgHs:HScript = cast vfg.vsliceScript;
+				if (vfgHs.exists('get_' + f))
+				{
+					var gFn:Dynamic = vfgHs.get('get_' + f);
+					if (Reflect.isFunction(gFn)) return Reflect.callMethod(null, gFn, []);
+				}
+				if (vfgHs.exists(f)) return vfgHs.get(f);
+			}
+		}
+
 		if (Std.isOfType(o, backend.VSliceModCompat.VSliceSpriteGroup) && !hasObjectField(o, f))
 		{
 			var vsg:backend.VSliceModCompat.VSliceSpriteGroup = cast o;
@@ -4771,6 +4833,21 @@ class CustomInterp extends crowplexus.hscript.Interp
 			recordNullAccess('writing', f);
 			return v;
 		}
+
+		// Protect user preferences: notesOnly and portkeys are user-only; comboStacking is song-scoped only.
+		if (ClientPrefs.data != null && o == ClientPrefs.data)
+		{
+			if (f == 'notesOnly') return ClientPrefs.data.notesOnly;
+			if (f == 'gameplaySettings') return ClientPrefs.data.gameplaySettings;
+			if (f == 'comboStacking')
+			{
+				if (states.PlayState.instance != null)
+					states.PlayState.instance._songComboStackingOverride = (v == true);
+				return (v == true);
+			}
+		}
+		if (ClientPrefs.data != null && ClientPrefs.data.gameplaySettings != null && o == ClientPrefs.data.gameplaySettings && f != null && f.toLowerCase() == 'portkeys')
+			return ClientPrefs.data.gameplaySettings.get('portkeys');
 
 		if (isVSliceInterp && f == 'currentStage' && states.PlayState.instance != null && o == states.PlayState.instance)
 		{
@@ -5725,11 +5802,13 @@ class CustomInterp extends crowplexus.hscript.Interp
 			}
 		}
 
-		if ((Std.isOfType(o, backend.VSliceModCompat.VSliceSprite) || Std.isOfType(o, backend.VSliceModCompat.VSliceSpriteGroup)) && !hasObjectField(o, f))
+		if ((Std.isOfType(o, backend.VSliceModCompat.VSliceSprite) || Std.isOfType(o, backend.VSliceModCompat.VSliceSpriteGroup) || Std.isOfType(o, backend.VSliceModCompat.VSliceFunkinGroup)) && !hasObjectField(o, f))
 		{
 			var scriptObj:Dynamic = Std.isOfType(o, backend.VSliceModCompat.VSliceSprite)
 				? (cast(o, backend.VSliceModCompat.VSliceSprite)).vsliceScript
-				: (cast(o, backend.VSliceModCompat.VSliceSpriteGroup)).vsliceScript;
+				: (Std.isOfType(o, backend.VSliceModCompat.VSliceSpriteGroup)
+					? (cast(o, backend.VSliceModCompat.VSliceSpriteGroup)).vsliceScript
+					: (cast(o, backend.VSliceModCompat.VSliceFunkinGroup)).vsliceScript);
 			if (Std.isOfType(scriptObj, psychlua.HScript))
 			{
 				var vsHs:psychlua.HScript = cast scriptObj;
@@ -5788,6 +5867,12 @@ class CustomInterp extends crowplexus.hscript.Interp
 	}
 
 	override function fcall(o:Dynamic, funcToRun:String, args:Array<Dynamic>):Dynamic {
+		if (ClientPrefs.data != null && ClientPrefs.data.gameplaySettings != null && o == ClientPrefs.data.gameplaySettings)
+		{
+			if (funcToRun == 'clear') return null;
+			if ((funcToRun == 'set' || funcToRun == 'remove') && args != null && args.length >= 1 && Std.string(args[0]).toLowerCase() == 'portkeys')
+				return null;
+		}
 		if ((funcToRun == 'getPixel32' || funcToRun == 'getPixel') && Std.isOfType(o, openfl.display.BitmapData))
 		{
 			var bmpPx:openfl.display.BitmapData = cast o;
@@ -6594,11 +6679,13 @@ class CustomInterp extends crowplexus.hscript.Interp
 				return stHs.scriptCall(funcToRun, args);
 		}
 
-		if ((Std.isOfType(o, backend.VSliceModCompat.VSliceSprite) || Std.isOfType(o, backend.VSliceModCompat.VSliceSpriteGroup)) && !hasObjectField(o, funcToRun))
+		if ((Std.isOfType(o, backend.VSliceModCompat.VSliceSprite) || Std.isOfType(o, backend.VSliceModCompat.VSliceSpriteGroup) || Std.isOfType(o, backend.VSliceModCompat.VSliceFunkinGroup)) && !hasObjectField(o, funcToRun))
 		{
 			var scriptObj:Dynamic = Std.isOfType(o, backend.VSliceModCompat.VSliceSprite)
 				? (cast(o, backend.VSliceModCompat.VSliceSprite)).vsliceScript
-				: (cast(o, backend.VSliceModCompat.VSliceSpriteGroup)).vsliceScript;
+				: (Std.isOfType(o, backend.VSliceModCompat.VSliceSpriteGroup)
+					? (cast(o, backend.VSliceModCompat.VSliceSpriteGroup)).vsliceScript
+					: (cast(o, backend.VSliceModCompat.VSliceFunkinGroup)).vsliceScript);
 			if (Std.isOfType(scriptObj, psychlua.HScript))
 			{
 				var vsHs:psychlua.HScript = cast scriptObj;
